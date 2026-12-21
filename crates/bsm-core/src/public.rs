@@ -14,7 +14,7 @@ use crate::firewall::{self, Answer};
 use crate::fsutil;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
-use crate::router::{is_internet_address, Router};
+use crate::router::{is_internet_address, Router, Way};
 use crate::server::{self, Env, SetupOptions, State};
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -35,9 +35,17 @@ pub struct Mapping {
     pub opened_at: u64,
     /// Seconds after which the router drops it by itself. 0 = never.
     pub lease: u32,
+    /// How the router was asked.
+    #[serde(default)]
+    pub way: Way,
 }
 
 impl Mapping {
+    /// Seconds after which to ask again at the latest, so that it never runs out.
+    pub fn renew_within(&self) -> Option<u64> {
+        (self.lease > 0).then_some(u64::from(self.lease) / 2)
+    }
+
     /// False once the router has dropped it: the port may be another device's now.
     fn still_ours(&self, now: u64) -> bool {
         self.lease == 0 || now < self.opened_at.saturating_add(self.lease.into())
@@ -311,11 +319,11 @@ impl Facts {
             )),
             RouterAnswer::Open { .. } => Verdict::Open { ip, port, confirmed: false },
             RouterAnswer::Silent => Verdict::Closed(format!(
-                "Your router did not answer the request to open the port. Switch on UPnP in the router's \
+                "Your router did not answer the request to open the port. Switch on UPnP or NAT-PMP in the router's \
                  settings and press Go public again, or {by_hand}. {OTHER_WAYS}"
             )),
             RouterAnswer::Refused(why) => Verdict::Closed(format!(
-                "Your router refused to open the port ({why}). Allow UPnP port forwarding in its settings, or \
+                "Your router refused to open the port ({why}). Allow UPnP or NAT-PMP port forwarding in its settings, or \
                  {by_hand}. {OTHER_WAYS}"
             )),
         }
@@ -497,7 +505,8 @@ fn open_router(
     match router.open(port, first) {
         Ok(open) => {
             log(&format!("The router sends UDP port {} to this PC.", open.external));
-            let mapping = Mapping { external: open.external, opened_at: now(), lease: open.lease };
+            let mapping =
+                Mapping { external: open.external, opened_at: now(), lease: open.lease, way: router.way() };
             let outside = router.outside_address();
             let address = format!("{}:{}", outside.unwrap_or(Ipv4Addr::UNSPECIFIED), open.external);
             saved.open = Some(Opening { address, port, mapping: Some(mapping.clone()) });
@@ -527,7 +536,7 @@ pub fn keep_open(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), Strin
     if status.state == State::Stopped {
         return Ok(());
     }
-    let router = Router::find().ok_or("The router does not answer")?;
+    let router = Router::find_by(mapping.way).ok_or("The router does not answer")?;
     let renewed = renew(&router, &open, mapping, status.port, now())?;
     if renewed.address != open.address {
         log(&format!("The public address of the server is now {}. Send a new invite.", renewed.address));
@@ -546,7 +555,7 @@ fn renew(
 ) -> std::result::Result<Opening, String> {
     let moved = port != open.port;
     if moved && mapping.still_ours(now) {
-        router.close(mapping.external)?;
+        router.close(mapping.external, open.port)?;
     }
     let got = router.open(port, if moved { port } else { mapping.external })?;
     let before = open.address.split(':').next().unwrap_or_default().to_string();
@@ -558,7 +567,12 @@ fn renew(
     Ok(Opening {
         address: format!("{ip}:{}", got.external),
         port,
-        mapping: Some(Mapping { external: got.external, opened_at: now, lease: got.lease }),
+        mapping: Some(Mapping {
+            external: got.external,
+            opened_at: now,
+            lease: got.lease,
+            way: router.way(),
+        }),
     })
 }
 
@@ -572,8 +586,8 @@ pub fn close(env: &Env, log: &dyn Fn(&str)) {
         log(&format!("Could not save that the server is no longer public: {e}"));
     }
     let Some(mapping) = open.mapping.filter(|m| m.still_ours(now())) else { return };
-    let closed =
-        Router::find().ok_or("it does not answer".to_string()).and_then(|r| r.close(mapping.external));
+    let router = Router::find_by(mapping.way).ok_or("it does not answer".to_string());
+    let closed = router.and_then(|r| r.close(mapping.external, open.port));
     match closed {
         Ok(()) => log(&format!("Closed UDP port {} on the router.", mapping.external)),
         Err(why) => log(&format!(
@@ -582,7 +596,7 @@ pub fn close(env: &Env, log: &dyn Fn(&str)) {
             if mapping.lease == 0 {
                 "Remove \"Boiii Server Maker\" from the port forwarding or UPnP list in the router's settings."
             } else {
-                "The router closes it by itself within a week."
+                "The router closes it by itself later, within a week at most."
             }
         )),
     }
@@ -732,7 +746,7 @@ mod tests {
 
     #[test]
     fn a_dropped_port_is_not_taken_from_someone_else() {
-        let week = Mapping { external: 27017, opened_at: 1000, lease: LEASE_SECONDS };
+        let week = Mapping { external: 27017, opened_at: 1000, lease: LEASE_SECONDS, way: Way::Upnp };
         assert!(week.still_ours(1000 + u64::from(LEASE_SECONDS) - 1));
         assert!(!week.still_ours(1000 + u64::from(LEASE_SECONDS)));
         assert!(Mapping { lease: 0, ..week }.still_ours(u64::MAX));
@@ -742,7 +756,7 @@ mod tests {
     fn renewing_follows_the_server_port_and_the_address() {
         let fake = FakeRouter::start(Behaviour { outside: PUBLIC.to_string(), ..Default::default() });
         let router = fake.find();
-        let mapping = Mapping { external: 27019, opened_at: 0, lease: 0 };
+        let mapping = Mapping { external: 27019, opened_at: 0, lease: 0, way: Way::Upnp };
         let open = Opening { address: "9.9.9.9:27019".into(), port: 27017, mapping: Some(mapping.clone()) };
 
         // The router restarted and forgot the port; the provider gave out a new address.
@@ -788,7 +802,7 @@ mod tests {
             ("100.72.1.9:27017", false),
             ("192.168.0.2:27017", false),
         ] {
-            let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0 });
+            let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0, way: Way::Upnp });
             let open = Some(Opening { address: address.into(), port: 27017, mapping });
             store(&env, &Saved { agreed: true, open: open.clone() }).unwrap();
             assert_eq!(current(&env).is_some(), shown, "{address}");

@@ -99,6 +99,18 @@ pub fn default_local_ip() -> Option<Ipv4Addr> {
     }
 }
 
+/// The router on this PC's way to the internet.
+pub fn default_gateway() -> Option<Ipv4Addr> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute, MIB_IPFORWARDROW};
+    let to = u32::from_ne_bytes([1, 1, 1, 1]);
+    let mut route: MIB_IPFORWARDROW = unsafe { std::mem::zeroed() };
+    if unsafe { GetBestRoute(to, 0, &mut route) } != 0 {
+        return None;
+    }
+    let next = Ipv4Addr::from(route.dwForwardNextHop.to_ne_bytes());
+    (!next.is_unspecified() && Some(next) != default_local_ip()).then_some(next)
+}
+
 /// Adapters that only connect this PC to programs on itself (virtual machines,
 /// WSL, containers). Nobody else can reach their addresses.
 fn is_virtual(adapter: &str) -> bool {

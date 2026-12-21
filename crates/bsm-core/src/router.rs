@@ -1,12 +1,14 @@
-//! Asks the home router to send players on the internet to this PC (UPnP
-//! port mapping), and to stop doing so.
+//! Asks the home router to send players on the internet to this PC (port
+//! mapping with UPnP or NAT-PMP), and to stop doing so.
 //!
 //! Only used by "Go public" (see [`crate::public`]). Everything here talks to
 //! the router on the local network, never to the internet.
 
+use crate::natpmp::{Failure, NatPmp};
 use crate::net::{self, AddrKind};
 use igd_next::PortMappingProtocol::UDP;
 use igd_next::{AddPortError, Gateway, RemovePortError, SearchOptions};
+use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
@@ -20,9 +22,22 @@ pub const LEASE_SECONDS: u32 = 7 * 24 * 3600;
 /// Ports tried after the server's own when another device already uses it.
 const OTHER_PORTS: u16 = 10;
 
+/// How the router is asked. A port has to be closed the way it was opened.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Way {
+    #[default]
+    Upnp,
+    NatPmp,
+}
+
+enum Line {
+    Upnp(Box<Gateway>),
+    NatPmp(NatPmp),
+}
+
 /// A router that accepts port requests.
 pub struct Router {
-    gateway: Gateway,
+    line: Line,
     /// This PC's address on the router's network.
     local_ip: Ipv4Addr,
 }
@@ -50,19 +65,44 @@ pub fn is_internet_address(ip: Ipv4Addr) -> bool {
         || ip.is_documentation())
 }
 
-/// Where the search is sent: everything on the local network, or the address
-/// in `BSM_UPNP_ADDRESS` (tests use a stand-in router on this PC).
-fn search_target() -> Option<SocketAddr> {
-    std::env::var("BSM_UPNP_ADDRESS").ok()?.parse().ok()
+/// Tests use a stand-in router on this PC: `BSM_UPNP_ADDRESS` and
+/// `BSM_NATPMP_ADDRESS` say where. With one of them set, the real network is
+/// not asked at all.
+fn stand_in(way: Way) -> Option<Option<SocketAddr>> {
+    let address = |name: &str| std::env::var(name).ok().and_then(|a| a.parse().ok());
+    let (upnp, natpmp) = (address("BSM_UPNP_ADDRESS"), address("BSM_NATPMP_ADDRESS"));
+    (upnp.is_some() || natpmp.is_some()).then_some(if way == Way::Upnp { upnp } else { natpmp })
 }
 
 impl Router {
-    /// Looks for the router on every home network this PC is in. Takes up to
-    /// [`SEARCH_TIME`] when there is none that answers.
+    /// Looks for a router that answers, in both ways. Takes up to
+    /// [`SEARCH_TIME`] when there is none.
     pub fn find() -> Option<Router> {
-        if let Some(target) = search_target() {
-            return Router::find_from(Ipv4Addr::LOCALHOST, Some(target), SEARCH_TIME);
+        std::thread::scope(|scope| {
+            let natpmp = scope.spawn(|| Router::find_by(Way::NatPmp));
+            Router::find_by(Way::Upnp).or_else(|| natpmp.join().ok().flatten())
+        })
+    }
+
+    pub fn find_by(way: Way) -> Option<Router> {
+        match (way, stand_in(way)) {
+            (_, Some(None)) => None,
+            (Way::Upnp, Some(target)) => Router::find_from(Ipv4Addr::LOCALHOST, target, SEARCH_TIME),
+            (Way::Upnp, None) => Router::find_upnp(),
+            (Way::NatPmp, Some(Some(target))) => Router::find_natpmp_at(target),
+            (Way::NatPmp, None) => {
+                NatPmp::find().map(|(line, local_ip)| Router { line: Line::NatPmp(line), local_ip })
+            }
         }
+    }
+
+    fn find_natpmp_at(target: SocketAddr) -> Option<Router> {
+        let local_ip = Ipv4Addr::LOCALHOST;
+        Some(Router { line: Line::NatPmp(NatPmp::at(target, local_ip)?), local_ip })
+    }
+
+    /// Looks on every home network this PC is in.
+    fn find_upnp() -> Option<Router> {
         // The network that leads to the internet first, then the others.
         let mut from: Vec<Ipv4Addr> = net::default_local_ip().into_iter().collect();
         for a in net::addresses().iter().filter(|a| a.kind == AddrKind::Lan) {
@@ -88,17 +128,28 @@ impl Router {
             options.allowed_gateway_ips = vec![target.ip()];
         }
         let gateway = igd_next::search_gateway(options).ok()?;
-        Some(Router { gateway, local_ip })
+        Some(Router { line: Line::Upnp(Box::new(gateway)), local_ip })
     }
 
     pub fn local_ip(&self) -> Ipv4Addr {
         self.local_ip
     }
 
+    pub fn way(&self) -> Way {
+        match self.line {
+            Line::Upnp(_) => Way::Upnp,
+            Line::NatPmp(_) => Way::NatPmp,
+        }
+    }
+
     /// The router's own address on its internet side. Behind carrier-grade NAT
     /// or a second router this is not an internet address.
     pub fn outside_address(&self) -> Option<Ipv4Addr> {
-        match self.gateway.get_external_ip().ok()? {
+        let gateway = match &self.line {
+            Line::Upnp(gateway) => gateway,
+            Line::NatPmp(router) => return router.outside_address(),
+        };
+        match gateway.get_external_ip().ok()? {
             IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
             _ => None,
         }
@@ -108,9 +159,16 @@ impl Router {
     /// the next one no other device has. Asking again for a port this PC
     /// already has renews it. The error is the router's reason, for people.
     pub fn open(&self, port: u16, first: u16) -> Result<OpenPort, String> {
+        let gateway = match &self.line {
+            Line::Upnp(gateway) => gateway,
+            Line::NatPmp(router) => {
+                let (external, lease) = router.open(port, first, LEASE_SECONDS).map_err(why)?;
+                return Ok(OpenPort { external, lease });
+            }
+        };
         let mut last = String::new();
         for external in (first..=u16::MAX).take(1 + usize::from(OTHER_PORTS)) {
-            match self.add(external, port) {
+            match self.add(gateway, external, port) {
                 Ok(lease) => return Ok(OpenPort { external, lease }),
                 // Another PC or console in the house has it: try the next one.
                 Err(AddPortError::PortInUse) => last = format!("UDP port {first} is used by another device"),
@@ -123,25 +181,37 @@ impl Router {
     }
 
     /// Adds one mapping; returns the lease the router agreed to.
-    fn add(&self, external: u16, port: u16) -> Result<u32, AddPortError> {
+    fn add(&self, gateway: &Gateway, external: u16, port: u16) -> Result<u32, AddPortError> {
         let to: SocketAddr = (self.local_ip, port).into();
-        match self.gateway.add_port(UDP, external, to, LEASE_SECONDS, DESCRIPTION) {
+        match gateway.add_port(UDP, external, to, LEASE_SECONDS, DESCRIPTION) {
             Ok(()) => Ok(LEASE_SECONDS),
             // Many home routers only know "until removed", and not all of them
             // use the right error for it.
             Err(AddPortError::OnlyPermanentLeasesSupported | AddPortError::RequestError(_)) => {
-                self.gateway.add_port(UDP, external, to, 0, DESCRIPTION).map(|()| 0)
+                gateway.add_port(UDP, external, to, 0, DESCRIPTION).map(|()| 0)
             }
             Err(e) => Err(e),
         }
     }
 
-    /// Stops forwarding a port. Fine if the router no longer had it.
-    pub fn close(&self, external: u16) -> Result<(), String> {
-        match self.gateway.remove_port(UDP, external) {
+    /// Stops forwarding `external` to `port` on this PC. Fine if the router
+    /// no longer had it.
+    pub fn close(&self, external: u16, port: u16) -> Result<(), String> {
+        let gateway = match &self.line {
+            Line::Upnp(gateway) => gateway,
+            Line::NatPmp(router) => return router.close(port).map_err(why),
+        };
+        match gateway.remove_port(UDP, external) {
             Ok(()) | Err(RemovePortError::NoSuchPortMapping) => Ok(()),
             Err(e) => Err(e.to_string()),
         }
+    }
+}
+
+fn why(failure: Failure) -> String {
+    match failure {
+        Failure::Silent => "it does not answer".into(),
+        Failure::Refused(why) => why,
     }
 }
 
@@ -340,9 +410,9 @@ mod tests {
         let to_this_pc = ("127.0.0.1".to_string(), 27017, LEASE_SECONDS);
         assert_eq!(fake.mappings.lock().unwrap().get(&27017), Some(&to_this_pc));
 
-        assert_eq!(router.close(27017), Ok(()));
+        assert_eq!(router.close(27017, 27017), Ok(()));
         assert!(fake.mappings.lock().unwrap().is_empty());
-        assert_eq!(router.close(27017), Ok(()), "closing twice is fine");
+        assert_eq!(router.close(27017, 27017), Ok(()), "closing twice is fine");
     }
 
     #[test]
@@ -389,5 +459,19 @@ mod tests {
         ] {
             assert!(!is_internet_address(ip.into()), "{ip:?}");
         }
+    }
+
+    #[test]
+    fn a_router_that_only_knows_natpmp() {
+        use crate::natpmp::fake;
+        let how = fake::Behaviour { outside: [51, 235, 8, 110], longest: 7200, ..Default::default() };
+        let (at, ports) = fake::start(how);
+        let router = Router::find_natpmp_at(at).unwrap();
+        assert_eq!((router.way(), router.local_ip()), (Way::NatPmp, Ipv4Addr::LOCALHOST));
+        assert_eq!(router.outside_address(), Some(Ipv4Addr::new(51, 235, 8, 110)));
+        // Its internet side differs from the port on this PC, and closing goes by the latter.
+        assert_eq!(router.open(27018, 27017), Ok(OpenPort { external: 27017, lease: 7200 }));
+        assert_eq!(router.close(27017, 27018), Ok(()));
+        assert!(ports.lock().unwrap().is_empty());
     }
 }

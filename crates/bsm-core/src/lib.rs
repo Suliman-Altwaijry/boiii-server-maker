@@ -13,6 +13,7 @@ pub mod error;
 pub mod firewall;
 pub mod fsutil;
 pub mod game;
+mod natpmp;
 pub mod net;
 pub mod netcheck;
 pub mod paths;

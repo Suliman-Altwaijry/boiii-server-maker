@@ -25,7 +25,7 @@ A Rust desktop app for the BOIII client: discover your Steam installation, choos
 | In-game menu | Manage weapons, perks, points, power-ups, movement, zombies, and player actions. Optionally restrict access by player name. |
 | Save and continue | Use three manual save slots or round autosaves; restore supported player and world state after restarting. |
 | Scoreboard | Review finished games by round and player statistics. |
-| One-click public server | **Go public** sets up and starts the server, lets it through the Windows Firewall, opens the router's port (UPnP) and copies the invite. It asks before the first change and explains what to do when a connection cannot be opened. |
+| One-click public server | **Go public** sets up and starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change and explains what to do when a connection cannot be opened. |
 | Keeps running | Starts a public server again when it crashes or stops answering, and, if you switch on **Start with Windows**, after a reboot. |
 | Players | See who is in the game, kick or ban somebody, and send everybody a message. |
 | Playing with friends | Copy connection commands, add Favorites, configure a tunnel address, and inspect network connectivity. |
@@ -60,14 +60,14 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 1. Prepares and starts the server, like **Start server**. If the UDP port is taken, it uses the next free one.
 2. Adds a Windows Firewall rule for `boiii.exe` (inbound, UDP). Windows asks for administrator permission; only Windows' own `netsh` command runs with it.
-3. Asks your router to forward the port (UPnP). The router drops it by itself after a week if it supports time limits, and **Stop server** closes it straight away.
+3. Asks your router to forward the port, with UPnP or NAT-PMP. The router drops it by itself after some time (a week with most, two hours with some), so keep the window or `bsm watch` open, which asks again in time. **Stop server** closes it straight away.
 4. Finds your public address, tries it, and copies the invite.
 
 While the window stays open, the app keeps the PC awake, asks for the port again every 10 minutes (a router forgets it when it restarts), and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. Without a window, `bsm watch` does the same from a terminal.
 
 For a server that is always on, switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
 
-If no way in can be opened, the server still runs for your home network and the app says why: UPnP is off, the router refused, or your provider shares one public address between customers (carrier-grade NAT, common on 4G/5G). In the last case no program can open a port; use a UDP tunnel such as playit.gg or a VPN.
+If no way in can be opened, the server still runs for your home network and the app says why: UPnP and NAT-PMP are off, the router refused, or your provider shares one public address between customers (carrier-grade NAT, common on 4G/5G). In the last case no program can open a port; use a UDP tunnel such as playit.gg or a VPN.
 
 The server's remote console gets a new random password at every start, known only to this PC. To use your own admin tool, put `set rcon_password "..."` into `servermaker_custom.cfg`; the app then uses the same one.
 

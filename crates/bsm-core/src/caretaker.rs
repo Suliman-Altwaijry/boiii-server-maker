@@ -128,7 +128,9 @@ impl Caretaker {
             return;
         };
         let now = Instant::now();
-        let due = now.saturating_duration_since(*self.renewed.get_or_insert(now)) >= RENEW_INTERVAL;
+        let lasts = open.mapping.as_ref().and_then(|m| m.renew_within()).map(Duration::from_secs);
+        let every = lasts.map_or(RENEW_INTERVAL, |lasts| lasts.min(RENEW_INTERVAL));
+        let due = now.saturating_duration_since(*self.renewed.get_or_insert(now)) >= every;
         // Restarted on another port: ask at once, but not over and over.
         let moved = status.port != open.port && self.asked_for != Some(status.port);
         if status.state == State::Stopped || !(due || moved) {
