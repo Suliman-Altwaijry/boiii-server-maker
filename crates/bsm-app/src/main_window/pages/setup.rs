@@ -2,7 +2,7 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{big_button, card, muted, status_dot};
+use crate::widgets::{big_button, card, example, muted, status_dot};
 use crate::App;
 use bsm_core::server::{Check, CheckState};
 use eframe::egui::{self, RichText};
@@ -79,7 +79,7 @@ impl App {
         ui.horizontal(|ui| {
             let login = egui::TextEdit::singleline(&mut self.settings.steam_user)
                 .desired_width(220.0)
-                .hint_text("Steam login name");
+                .hint_text(example("Steam login name"));
             ui.add(login);
             if ui.add_enabled(idle, egui::Button::new("Download with steamcmd")).clicked() {
                 actions.push(Action::Steamcmd);

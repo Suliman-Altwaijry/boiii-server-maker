@@ -169,6 +169,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
         ));
     }
     let _ = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
+    let _ = bsm_core::autostart::set(&dir.join(MAIN_EXE), false);
 
     // This program cannot delete itself while running: a short delayed
     // command removes it, the list and then the folder if it is empty.

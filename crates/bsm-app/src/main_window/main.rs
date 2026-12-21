@@ -27,14 +27,17 @@ use actions::Action;
 use background::Message;
 use bsm_core::content::Item;
 use bsm_core::netcheck::Level;
+use bsm_core::public::Opening;
+use bsm_core::rcon::{self, Banned, Player};
 use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
 use bsm_core::server::{self, Check, State, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, APP_TITLE, VERSION};
+use bsm_core::{autostart, net, paths, APP_TITLE, VERSION};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::Instant;
@@ -106,6 +109,20 @@ struct App {
     /// Set once the first look at the PC has come back.
     discovered: bool,
     status: Option<Status>,
+    /// How players on the internet reach the server, while it is public.
+    public: Option<Opening>,
+    /// This PC's addresses, kept up to date by the status poller.
+    addresses: Vec<net::Addr>,
+    /// Who is in the game, or why that cannot be told.
+    players: Vec<Player>,
+    players_error: Option<String>,
+    banned: Vec<Banned>,
+    /// The message being typed for the players.
+    message: String,
+    /// Windows opens this window at sign-in.
+    starts_with_windows: bool,
+    /// Tells the status poller that the player list is on screen.
+    players_visible: Arc<AtomicBool>,
     /// Last server state seen, so state changes can be written to the log.
     last_state: Option<State>,
     log: Vec<String>,
@@ -154,6 +171,14 @@ impl App {
             discovery: Discovery::default(),
             discovered: false,
             status: None,
+            public: None,
+            addresses: net::addresses(),
+            players: Vec::new(),
+            players_error: None,
+            banned: rcon::banned(&data),
+            message: String::new(),
+            starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
+            players_visible: Arc::default(),
             last_state: None,
             log: vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())],
             busy: None,
@@ -192,18 +217,20 @@ impl App {
             .unwrap_or(self.settings.port)
     }
 
+    /// The way in for players on the internet, while the server runs.
+    fn open_to_internet(&self) -> Option<&Opening> {
+        self.public.as_ref().filter(|_| self.running())
+    }
+
     /// The command a friend pastes into the game console.
     fn invite(&self) -> String {
         let port = self.server_port();
-        if let Some(tunnel) = self.settings.tunnel_address() {
-            return if self.settings.password.is_empty() {
-                format!("connect {tunnel}")
-            } else {
-                format!("password {}; connect {tunnel}", self.settings.password)
-            };
+        let public = self.open_to_internet().map(|o| o.address.as_str());
+        if let Some(address) = self.settings.tunnel_address().or(public) {
+            return net::connect_to(address, &self.settings.password);
         }
-        let addrs = net::addresses();
-        let ip = net::preferred(&addrs).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
+        let ip =
+            net::preferred(&self.addresses).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
         net::connect_command(&ip, port, &self.settings.password)
     }
 
@@ -229,7 +256,7 @@ impl App {
         }
     }
 
-    /// `BoiiiServerMaker.exe --do start` (also stop, setup, netcheck, favorite),
+    /// `BoiiiServerMaker.exe --do start` (also public, stop, resume, setup, netcheck, favorite),
     /// for shortcuts and scripts. Runs one queued action whenever the window is idle.
     fn run_queued_action(&mut self, ctx: &egui::Context) {
         let idle = self.discovered && self.busy.is_none() && self.dialog.is_none();
@@ -238,7 +265,9 @@ impl App {
         }
         let action = match self.queued.remove(0).as_str() {
             "start" => Action::Start,
+            "public" => Action::GoPublic,
             "stop" => Action::Stop,
+            autostart::ACTION => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
             "favorite" => Action::Favorite,
@@ -251,6 +280,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_messages(ctx);
+        self.players_visible.store(self.tab == Tab::Host, Ordering::Relaxed);
         let mut actions = Vec::new();
 
         self.sidebar(ctx);

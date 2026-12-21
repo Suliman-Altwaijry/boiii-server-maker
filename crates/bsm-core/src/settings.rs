@@ -1,4 +1,5 @@
 use crate::error::{io_ctx, Result};
+use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -88,6 +89,19 @@ impl Settings {
         } else {
             self.rotation.clone()
         }
+    }
+
+    /// Makes `map` the map to host. A rotation always starts on its first map,
+    /// so a rotation that starts on another one is dropped: picking a map
+    /// means playing that map. Returns true if a rotation was dropped.
+    pub fn choose_map(&mut self, map: &str) -> bool {
+        let map = map.trim().to_lowercase();
+        let dropped = self.rotation.first().is_some_and(|first| first.trim().to_lowercase() != map);
+        if dropped {
+            self.rotation.clear();
+        }
+        self.map = map;
+        dropped
     }
 
     /// The current game choices as a preset.
@@ -181,27 +195,16 @@ impl Settings {
     /// Missing file gives defaults. An unreadable file is kept as
     /// `settings.json.corrupt` and replaced by defaults so the tool still starts.
     pub fn load(data_dir: &Path) -> Settings {
-        let path = Self::file(data_dir);
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Settings::default();
-        };
-        match serde_json::from_str::<Settings>(&text) {
-            Ok(mut s) => {
-                s.sanitize();
-                s
-            }
-            Err(_) => {
-                let _ = fs::copy(&path, path.with_extension("json.corrupt"));
-                Settings::default()
-            }
-        }
+        let mut settings: Settings = fsutil::load_json(&Self::file(data_dir));
+        settings.sanitize();
+        settings
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
         let path = Self::file(data_dir);
         let text = serde_json::to_string_pretty(self)?;
-        io_ctx(fs::write(&path, text), "write", &path)
+        fsutil::write_whole(&path, &text)
     }
 
     pub fn sanitize(&mut self) {
@@ -252,9 +255,19 @@ impl Settings {
             || self.instakill_all
             || self.double_points
             || self.keep_perks
-            || self.scoreboard
+            || self.reports_finished_games()
             || self.autosave
             || !self.continue_save.is_empty()
+    }
+
+    /// True if the menu script must write each finished game into the server's
+    /// log: for the scoreboard, or because the rotation has a Workshop map and
+    /// this program changes the map itself when a game ends (see
+    /// `server::tool_rotates`). Official map names are never Workshop maps.
+    pub fn reports_finished_games(&self) -> bool {
+        let workshop_rotation = self.rotation.len() > 1
+            && self.rotation.iter().any(|m| !crate::content::OFFICIAL_MAPS.iter().any(|(name, _)| name == m));
+        self.scoreboard || workshop_rotation
     }
 
     /// Address to hand to friends through the tunnel, if one is set and switched on.
@@ -336,6 +349,26 @@ mod tests {
         assert!(loaded.any_script_option());
     }
 
+    #[test]
+    fn choosing_a_map_wins_over_a_rotation_that_starts_elsewhere() {
+        let rotation = vec!["zm_town".to_string(), "zm_zod".to_string()];
+        let mut s = Settings { rotation: rotation.clone(), ..Default::default() };
+        s.sanitize();
+        assert!(!s.choose_map(" ZM_Town "), "the rotation's own first map keeps the rotation");
+        assert_eq!((s.map.as_str(), &s.rotation), ("zm_town", &rotation));
+
+        assert!(s.choose_map("zm_factory"));
+        s.sanitize();
+        assert_eq!(
+            s.play_list(),
+            vec!["zm_factory".to_string()],
+            "the picked map is played, not the rotation"
+        );
+
+        assert!(!s.choose_map("zm_zod"), "no rotation, nothing dropped");
+        assert_eq!(s.map, "zm_zod");
+    }
+
     fn s_rotation_check() {
         let mut s =
             Settings { rotation: vec![" ZM_Town ".into(), "".into(), "zm_zod".into()], ..Default::default() };
@@ -373,6 +406,15 @@ mod tests {
         let mut off = s.clone();
         off.scoreboard = false;
         assert!(!off.any_script_option());
+        off.rotation = vec!["zm_zod".into(), "zm_factory".into()];
+        assert!(!off.reports_finished_games(), "the game rotates official maps itself");
+        off.rotation = vec!["zm_town".into()];
+        assert!(!off.reports_finished_games(), "one map is no rotation");
+        off.rotation = vec!["zm_zod".into(), "zm_town".into()];
+        assert!(
+            off.reports_finished_games() && off.any_script_option(),
+            "a Workshop rotation needs the game-over report"
+        );
         assert_eq!(s.play_list(), vec!["zm_zod".to_string()]);
         s_rotation_check();
 

@@ -3,7 +3,7 @@
 use crate::actions::Action;
 use crate::background::Message;
 use crate::theme::*;
-use crate::widgets::{card, field_label, muted, switch_row};
+use crate::widgets::{card, example, field_label, muted, switch_row};
 use crate::{thumbs, App};
 use bsm_core::content::{Item, Kind};
 use bsm_core::saves::Save;
@@ -29,6 +29,9 @@ const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots
     the start of every round. A save keeps the round, the power, and each player's points, weapons with \
     ammo, and perks. Doors, buildables and easter-egg progress are not saved.";
 
+const START_HINT: &str = "After you sign in, this window opens and starts the server. If it was public when \
+    the PC went off, it is public again.";
+
 const PICTURE_SIZE: egui::Vec2 = egui::vec2(288.0, 162.0);
 
 /// How a row of the rotation list should move.
@@ -40,8 +43,11 @@ enum RotationEdit {
 
 impl App {
     pub(crate) fn host_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        if self.running() || !self.banned.is_empty() {
+            card(ui, "Players", |ui| self.players_card(ui, actions));
+        }
         card(ui, "Map", |ui| self.map_card(ui, ctx));
-        card(ui, "Server", |ui| self.server_card(ui));
+        card(ui, "Server", |ui| self.server_card(ui, actions));
         card(ui, "Map rotation", |ui| self.rotation_card(ui));
         card(ui, "Saved games", |ui| self.saves_card(ui, actions));
         card(ui, "Presets", |ui| self.presets_card(ui, actions));
@@ -52,9 +58,11 @@ impl App {
         let mods = self.discovery.mods.clone();
         let current = maps.iter().find(|m| m.name == self.settings.map).cloned();
 
+        // In a narrow window the lists give way, so the picture stays inside.
+        let column = (ui.available_width() - PICTURE_SIZE.x - 32.0).clamp(300.0, 430.0);
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(430.0);
+                ui.set_width(column);
 
                 field_label(ui, "Map");
                 let rotating = !self.settings.rotation.is_empty();
@@ -67,7 +75,7 @@ impl App {
                 };
                 ui.add_enabled_ui(!rotating, |ui| {
                     egui::ComboBox::from_id_salt("map")
-                        .width(410.0)
+                        .width(column - 20.0)
                         .height(360.0)
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
@@ -95,15 +103,16 @@ impl App {
                         None => format!("{} (not installed)", self.settings.mod_id),
                     }
                 };
-                egui::ComboBox::from_id_salt("mod").width(410.0).height(360.0).selected_text(shown).show_ui(
-                    ui,
-                    |ui| {
+                egui::ComboBox::from_id_salt("mod")
+                    .width(column - 20.0)
+                    .height(360.0)
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.settings.mod_id, String::new(), "No mod");
                         for m in &mods {
                             ui.selectable_value(&mut self.settings.mod_id, m.id.clone(), m.title.clone());
                         }
-                    },
-                );
+                    });
                 ui.add_space(2.0);
                 muted(ui, WORKSHOP_HINT);
             });
@@ -154,7 +163,7 @@ impl App {
         existing
     }
 
-    fn server_card(&mut self, ui: &mut egui::Ui) {
+    fn server_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Grid::new("server").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
             ui.label("Name");
             ui.add(egui::TextEdit::singleline(&mut self.settings.server_name).desired_width(360.0));
@@ -163,7 +172,7 @@ impl App {
             ui.label("Password");
             let password = egui::TextEdit::singleline(&mut self.settings.password)
                 .desired_width(220.0)
-                .hint_text("none: anyone can join");
+                .hint_text(example("none: anyone can join"));
             ui.add(password);
             ui.end_row();
 
@@ -178,6 +187,12 @@ impl App {
             });
             ui.end_row();
         });
+        ui.add_space(6.0);
+        let mut on = self.starts_with_windows;
+        switch_row(ui, &mut on, "Start with Windows", START_HINT);
+        if on != self.starts_with_windows {
+            actions.push(Action::StartWithWindows(on));
+        }
     }
 
     fn rotation_card(&mut self, ui: &mut egui::Ui) {
@@ -323,7 +338,7 @@ impl App {
     }
 
     fn presets_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        muted(ui, "A preset remembers the map, the mod and the cheat switches.");
+        muted(ui, "A preset remembers the map, the mod, the rotation and the cheat switches.");
         ui.horizontal(|ui| {
             let names: Vec<String> = self.settings.presets.keys().cloned().collect();
             let shown = if self.preset_pick.is_empty() { "Choose a preset" } else { &self.preset_pick };
@@ -346,7 +361,7 @@ impl App {
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.preset_name)
                 .desired_width(240.0)
-                .hint_text("Name for the current choices");
+                .hint_text(example("Name for the current choices"));
             ui.add(name);
             if ui.button("Save as preset").clicked() {
                 actions.push(Action::SavePreset);

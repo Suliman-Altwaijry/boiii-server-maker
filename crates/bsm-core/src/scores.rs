@@ -7,6 +7,7 @@
 //! ```
 
 use crate::error::{io_ctx, Result};
+use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -50,13 +51,12 @@ pub fn log_file(server_dir: &Path) -> PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> Vec<Game> {
-    fs::read_to_string(file(data_dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    fsutil::load_json(&file(data_dir))
 }
 
 fn save(data_dir: &Path, games: &[Game]) -> Result<()> {
     io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
-    let path = file(data_dir);
-    io_ctx(fs::write(&path, serde_json::to_string_pretty(games)?), "write", &path)
+    fsutil::write_whole(&file(data_dir), &serde_json::to_string_pretty(games)?)
 }
 
 /// Reads the finished games out of a game log. Lines may carry the engine's

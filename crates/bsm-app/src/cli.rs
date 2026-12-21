@@ -1,10 +1,11 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
+use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, steamcmd, Error};
+use bsm_core::{net, netcheck, paths, public, rcon, steamcmd, Error};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HELP: &str = "\
@@ -13,10 +14,21 @@ Boiii Server Maker - command line
   bsm status                 Show what was found on this PC and whether the server runs
   bsm setup [options]        Prepare the server (files, BOIII client, Zombies files, config)
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
+  bsm public [options]       Start the server and open it to the internet: firewall,
+                             router port and the invite in one step. Asks first.
+  bsm watch                  Look after the running server until it is stopped (Ctrl+C
+                             ends this, not the server): start it again after a crash,
+                             keep the router port open, change workshop maps, keep
+                             banned players out. The window app does the same.
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
-  bsm stop                   Stop the server
+  bsm stop                   Stop the server (and close the port on the router)
+  bsm players                Show who is in the game (and who is banned)
+  bsm kick NUMBER            Remove a player (the number is shown by: bsm players)
+  bsm ban NUMBER             Remove a player for good; the window app or bsm watch
+                             keeps them out while it runs. Undo with: bsm unban NAME
+  bsm say TEXT               Show a message to everybody in the game
   bsm maps                   List the maps this PC can host (official and workshop)
   bsm mods                   List the workshop mods found on this PC
   bsm next                   Rotation with workshop maps: restart on the next map
@@ -47,6 +59,8 @@ Options (saved for next time):
   --start-perks on|off  Every player starts with all perks
   --server-dir DIR   Run the server from this folder (\"auto\" = default)
   --game-dir DIR     Black Ops III folder (\"auto\" = find through Steam)
+  --yes              (public) Do not ask before going public
+  --no-firewall      (public) Leave the Windows Firewall alone
   --no-download      Do not download boiii.exe if it is missing
   --repair           (setup) Compare every game file with its source and replace
                      damaged ones, for example after a power cut
@@ -60,6 +74,11 @@ struct Args {
     no_download: bool,
     repair: bool,
     install_client: bool,
+    yes: bool,
+    no_firewall: bool,
+    /// `--map`, applied once all options are read (see [`Settings::choose_map`]).
+    map: Option<String>,
+    rotation_given: bool,
 }
 
 fn parse(settings: &mut Settings) -> Result<Args, String> {
@@ -73,6 +92,10 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         no_download: false,
         repair: false,
         install_client: false,
+        yes: false,
+        no_firewall: false,
+        map: None,
+        rotation_given: false,
     };
     while let Some(arg) = it.next() {
         // A value that looks like another option means the real value went missing
@@ -92,7 +115,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                     .filter(|p| *p >= 1024)
                     .ok_or("--port must be a number from 1024 to 65535")?
             }
-            "--map" => settings.map = value("--map")?,
+            "--map" => a.map = Some(value("--map")?),
             "--name" => settings.server_name = value("--name")?,
             "--password" => settings.password = value("--password")?,
             "--players" => {
@@ -107,6 +130,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 settings.mod_id = if v.eq_ignore_ascii_case("none") { String::new() } else { v };
             }
             "--rotation" => {
+                a.rotation_given = true;
                 let v = value("--rotation")?;
                 settings.rotation = if v.eq_ignore_ascii_case("none") {
                     Vec::new()
@@ -153,8 +177,18 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
             "--install-client" => a.install_client = true,
+            "--yes" => a.yes = true,
+            "--no-firewall" => a.no_firewall = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => a.positional.push(other.to_string()),
+        }
+    }
+    if let Some(map) = &a.map {
+        if a.rotation_given {
+            // Both given: --rotation says what is played; --map only matters without one.
+            settings.map = map.clone();
+        } else if settings.choose_map(map) {
+            println!("Note: the saved map rotation was switched off, so {map} is played. Use --rotation to set one again.");
         }
     }
     Ok(a)
@@ -178,6 +212,9 @@ fn print_status(env: &Env) -> State {
     println!("{}", server::format_checks(&server::checks(env)));
     let st = server::status(env);
     println!("{}", st.summary());
+    if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
+        println!("Open to the internet at {}", open.address);
+    }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
         if st.state != State::Stopped && std::fs::metadata(l).map(|m| m.len() > 0).unwrap_or(false) {
@@ -185,6 +222,74 @@ fn print_status(env: &Env) -> State {
         }
     }
     st.state
+}
+
+/// "The server files are missing" with the ways to get them; other errors stay errors.
+fn missing_files(e: Error) -> Result<i32, Error> {
+    let Error::NeedServerFiles(why) = e else { return Err(e) };
+    eprintln!("{why}");
+    eprintln!("\nEither install it in Steam (steam://install/545990), or run:\n  bsm fetch-server --steam-user YOUR_STEAM_LOGIN");
+    Ok(2)
+}
+
+/// Exit codes: 0 open to the internet, 2 cancelled or files missing, 3 running but not reachable.
+fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> {
+    let plan = public::plan(env, change_firewall, &log);
+    if let Some(question) = plan.question() {
+        println!("\n{question}");
+        if !yes {
+            print!("Go public? [y/N] ");
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut answer);
+            if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                println!("Nothing was changed.");
+                return Ok(2);
+            }
+        }
+    }
+    let report = match public::go(env, &plan, &log) {
+        Ok(report) => report,
+        Err(e) => return missing_files(e),
+    };
+    println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
+    let Some(address) = &report.address else { return Ok(3) };
+    println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
+    println!("\nbsm stop closes it again. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch.");
+    Ok(0)
+}
+
+/// Looks after the server until it is stopped on purpose.
+fn watch(data: &Path) -> Result<i32, Error> {
+    let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
+    let mut care = Caretaker::of_every_server();
+    if server::load_run(&load()).is_none() {
+        return Err(Error::other("The server is not running. Start it first: bsm start, or bsm public."));
+    }
+    if !care.in_charge(data) {
+        println!("Another window of this program looks after the server already.");
+        return Ok(0);
+    }
+    println!("Looking after the server. Ctrl+C ends this; the server keeps running.");
+    let mut last = None;
+    let mut gone = 0;
+    // A restart from somewhere else is a stop, and a start a moment later.
+    while gone < 10 {
+        let env = load();
+        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
+        let status = server::status(&env);
+        if last != Some(status.state) {
+            log(&status.summary());
+            last = Some(status.state);
+        }
+        care.look(&env, &status, public::current(&env).as_ref(), false, &log);
+        if env.settings.scoreboard {
+            let _ = bsm_core::scores::import(&env.server_dir, &env.data_dir);
+        }
+        std::thread::sleep(caretaker::INTERVAL);
+    }
+    println!("The server was stopped.");
+    Ok(0)
 }
 
 fn run() -> Result<i32, Error> {
@@ -244,18 +349,19 @@ fn run() -> Result<i32, Error> {
                 &log,
             ) {
                 Ok(()) => Ok(0),
-                Err(e @ Error::NeedServerFiles(_)) => {
-                    eprintln!("{e}");
-                    eprintln!("\nEither install it in Steam (steam://install/545990), or run:\n  bsm fetch-server --steam-user YOUR_STEAM_LOGIN");
-                    Ok(2)
-                }
-                Err(e) => Err(e),
+                Err(e) => missing_files(e),
             }
+        }
+        "public" => {
+            server::validate_settings(&settings)?;
+            settings.save(&data)?;
+            go_public(&Env::discover(settings), args.yes, !args.no_firewall)
         }
         "start" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
             let env = Env::discover(settings);
+            public::close(&env, &log);
             server::start(&env, &log)?;
             if let Some(secs) = args.wait {
                 let st = server::wait_until_running(&env, Duration::from_secs(secs));
@@ -264,9 +370,52 @@ fn run() -> Result<i32, Error> {
             }
             Ok(0)
         }
+        "watch" => watch(&data),
         "stop" => {
             let env = Env::discover(settings);
-            server::stop(&env, &log)?;
+            public::stop(&env, &log)?;
+            Ok(0)
+        }
+        "players" => {
+            let env = Env::discover(settings);
+            let players = server::console(&env)?.players()?;
+            for p in &players {
+                let ping = p.ping.map_or("connecting".into(), |ping| format!("{ping} ms"));
+                println!("{:>3}  {:<20} {}", p.slot, p.name, if p.is_bot() { "bot".into() } else { ping });
+            }
+            if players.is_empty() {
+                println!("Nobody is in the game.");
+            }
+            for b in rcon::banned(&data) {
+                println!("Banned: {}   ({})", b.name, b.id);
+            }
+            Ok(0)
+        }
+        "kick" | "ban" => {
+            let slot = args.positional.first().and_then(|n| n.parse::<u8>().ok());
+            let slot = slot.ok_or_else(|| Error::other(format!("usage: bsm {} NUMBER", args.command)))?;
+            let console = server::console(&Env::discover(settings))?;
+            let player = console.players()?.into_iter().find(|p| p.slot == slot);
+            let player = player.ok_or_else(|| Error::other(format!("There is no player number {slot}.")))?;
+            if args.command == "ban" {
+                rcon::ban(&data, &player)?;
+            }
+            console.kick(&player)?;
+            println!("{} was removed from the game.", player.name);
+            Ok(0)
+        }
+        "unban" => {
+            let name = args.positional.join(" ");
+            let found =
+                rcon::banned(&data).into_iter().find(|b| b.name.eq_ignore_ascii_case(&name) || b.id == name);
+            let found = found.ok_or_else(|| Error::other(format!("\"{name}\" is not banned.")))?;
+            rcon::unban(&data, &found.id)?;
+            println!("{} may join again.", found.name);
+            Ok(0)
+        }
+        "say" => {
+            server::console(&Env::discover(settings))?.say(&args.positional.join(" "))?;
+            println!("Sent.");
             Ok(0)
         }
         "favorite" => {
@@ -359,7 +508,14 @@ fn run() -> Result<i32, Error> {
         }
         "join" => {
             let env = Env::discover(settings);
-            let port = server::status(&env).port;
+            let status = server::status(&env);
+            let port = status.port;
+            if let Some(open) = public::current(&env).filter(|_| status.state != State::Stopped) {
+                println!(
+                    "OPEN TO THE INTERNET\n\n  {}\n",
+                    net::connect_to(&open.address, &env.settings.password)
+                );
+            }
             println!(
                 "{}",
                 net::join_help(port, &env.settings.password, &net::addresses()).replace("\r\n", "\n")

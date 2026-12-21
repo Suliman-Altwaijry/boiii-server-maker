@@ -7,15 +7,15 @@
 
 extern crate native_windows_gui as nwg;
 
+use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, steamcmd, Error, APP_TITLE};
+use bsm_core::{net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -42,6 +42,8 @@ enum Msg {
     AskYesNo(String, String, Sender<bool>),
     /// Put this text on the clipboard.
     Clipboard(String),
+    /// The server moved to this UDP port because its own was taken.
+    Port(u16),
     Done,
 }
 
@@ -75,6 +77,7 @@ struct App {
     btn_auto: nwg::Button,
     btn_setup: nwg::Button,
     btn_start: nwg::Button,
+    btn_public: nwg::Button,
     btn_stop: nwg::Button,
     btn_copy: nwg::Button,
     btn_join: nwg::Button,
@@ -166,7 +169,13 @@ impl App {
             .ok()
             .filter(|p| (1..=8).contains(p))
             .ok_or("Players must be a number from 1 to 8.")?;
-        s.map = map_name(&self.map.selection_string().unwrap_or_else(|| s.map.clone()));
+        // This window has no rotation controls: the map picked here is the map played.
+        let picked = map_name(&self.map.selection_string().unwrap_or_else(|| s.map.clone()));
+        if s.choose_map(&picked) {
+            self.append_log(&format!(
+                "The map rotation was switched off: {picked} is played. Set up a rotation in the main window."
+            ));
+        }
         s.server_name = self.name.text().trim().to_string();
         s.password = self.password.text().trim().to_string();
         s.steam_user = self.steam_user.text().trim().to_string();
@@ -197,6 +206,7 @@ impl App {
         for b in [
             &self.btn_setup,
             &self.btn_start,
+            &self.btn_public,
             &self.btn_play,
             &self.btn_stop,
             &self.btn_steam,
@@ -284,6 +294,7 @@ impl App {
             });
         } else if handle == &self.btn_start.handle {
             self.run_job("Start server", |env, log, _| {
+                public::close(env, log);
                 server::start(env, log)?;
                 if env.settings.menu {
                     log("Mod menu in the game: hold AIM and press MELEE to open. FIRE = down, AIM = up, USE = select, MELEE = back.");
@@ -292,6 +303,8 @@ impl App {
                 log("You can close this window; the server keeps running until you press Stop server.");
                 Ok(())
             });
+        } else if handle == &self.btn_public.handle {
+            self.go_public();
         } else if handle == &self.btn_repair.handle {
             self.run_job("Repair files", |env, log, _| {
                 if server::status(env).state != State::Stopped {
@@ -300,7 +313,7 @@ impl App {
                 server::run_setup(env, SetupOptions { repair: true, ..SetupOptions::default() }, log)
             });
         } else if handle == &self.btn_stop.handle {
-            self.run_job("Stop server", |env, log, _| server::stop(env, log).map(|_| ()));
+            self.run_job("Stop server", |env, log, _| public::stop(env, log).map(drop));
         } else if handle == &self.btn_play.handle {
             let wake = self.notice.sender();
             self.run_job("Play", move |env, log, tx| {
@@ -337,7 +350,11 @@ impl App {
             let addrs = net::addresses();
             let ip = net::preferred(&addrs).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
             let port = self.last_port.get();
-            let cmd = net::connect_command(&ip, port, self.password.text().trim());
+            let password = self.password.text();
+            let cmd = match self.internet_address() {
+                Some(address) => net::connect_to(&address, password.trim()),
+                None => net::connect_command(&ip, port, password.trim()),
+            };
             nwg::Clipboard::set_data_text(&self.window, &cmd);
             self.append_log(&format!(
                 "Copied to the clipboard: {cmd}   (other addresses: press \"How friends join\")"
@@ -386,6 +403,41 @@ impl App {
             *self.game_override.borrow_mut() = None;
             self.refresh();
         }
+    }
+
+    /// The address for players on the internet, while there is one.
+    fn internet_address(&self) -> Option<String> {
+        let data = paths::data_dir();
+        let env = Env::new(Settings::load(&data), data, Vec::new());
+        let public = public::current(&env).filter(|_| self.last_state.get() != Some(State::Stopped));
+        env.settings.tunnel_address().map(str::to_string).or(public.map(|o| o.address))
+    }
+
+    fn go_public(&self) {
+        let wake = self.notice.sender();
+        self.run_job("Go public", move |env, log, tx| {
+            let plan = public::plan(env, true, log);
+            if let Some(question) = plan.question() {
+                let (reply_tx, reply_rx) = channel();
+                let text = format!("{question}\nGo public now?").replace('\n', "\r\n");
+                let _ = tx.send(Msg::AskYesNo("Go public".into(), text, reply_tx));
+                wake.notice();
+                if !reply_rx.recv().unwrap_or(false) {
+                    log("Going public was cancelled. Nothing was changed.");
+                    return Ok(());
+                }
+            }
+            let report = public::go(env, &plan, log)?;
+            let _ = tx.send(Msg::Port(report.port));
+            let mut text = netcheck::format_findings(&report.findings);
+            if let Some(address) = &report.address {
+                let invite = net::connect_to(address, &env.settings.password);
+                let _ = tx.send(Msg::Clipboard(invite.clone()));
+                text = format!("Invite (copied already):\r\n{invite}\r\n\r\n{text}");
+            }
+            let _ = tx.send(Msg::Info(report.title().into(), text));
+            Ok(())
+        });
     }
 
     fn steamcmd(&self) {
@@ -504,6 +556,7 @@ impl App {
                     let _ = reply.send(nwg::modal_message(&self.window, &params) == nwg::MessageChoice::Yes);
                 }
                 Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
+                Msg::Port(port) => self.port.set_text(&port.to_string()),
                 Msg::AskRetry(reply) => {
                     let params = nwg::MessageParams {
                         title: "steamcmd did not finish",
@@ -681,7 +734,8 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     button(&mut app.btn_steamcmd, "Download with steamcmd", 230, 486, 190)?;
     button(&mut app.btn_refresh, "Check again", 430, 486, 110)?;
     button(&mut app.btn_logs, "Open log folder", 550, 486, 130)?;
-    button(&mut app.btn_repair, "Repair files", 690, 486, 150)?;
+    button(&mut app.btn_repair, "Repair files", 690, 486, 110)?;
+    button(&mut app.btn_public, "Go public", 808, 486, 122)?;
 
     nwg::Label::builder()
         .text("Server: checking...")
@@ -706,8 +760,9 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
 }
 
 /// Reports the server state every two seconds, also when it was started or
-/// stopped from somewhere else.
+/// stopped from somewhere else, and looks after the server.
 fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
+    let mut care = Caretaker::default();
     std::thread::spawn(move || loop {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
@@ -716,7 +771,11 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
             break;
         }
         wake.notice();
-        std::thread::sleep(Duration::from_secs(2));
+        care.look(&env, &st, public::current(&env).as_ref(), false, &|line| {
+            let _ = tx.send(Msg::Log(line.to_string()));
+            wake.notice();
+        });
+        std::thread::sleep(caretaker::INTERVAL);
     });
 }
 

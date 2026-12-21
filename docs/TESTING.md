@@ -4,7 +4,7 @@ Historical validation recorded before the repository cleanup. These results were
 
 **Tested**
 
-- 63 unit tests.
+- 63 unit tests (at the time; see below for the current run).
 - Install to a clean folder, setup, start, status, stop and uninstall from the installed copy; a portable copy on another drive running a second server at the same time.
 - Starting an official map, a workshop map, and a workshop map together with a mod.
 - The mod menu, run on a bot inside the server on three setups (official map, workshop map, map with a mod): every menu opened, every action ran without a script error, every weapon of the map was given, every upgradable weapon was Pack-a-Punched, every power-up was dropped, perks and points changed as expected.
@@ -14,6 +14,27 @@ Historical validation recorded before the repository cleanup. These results were
 - Save and continue: points, all perks, the power and two weapons (one Pack-a-Punched with attachments) with their exact ammo were saved, wiped, and restored by Load; and restored again after a full server restart, both by Load from the menu and by Continue on start.
 - The game launch next to a running server.
 - The fallback to the classic window when the graphics driver was in an error state.
+
+**Go public, tested 22 December 2026 with stand-ins on one PC**
+
+A small program in place of `boiii.exe` and a UPnP router written for the test, both on 127.0.0.1. No real router, firewall or game was involved.
+
+- 100 unit tests, including the router requests against a stand-in router: open, renew, close, a port that belongs to another device, a router that only knows permanent ports, one that refuses, and none at all.
+- `bsm public`: declined, accepted, a second time without a question, and `bsm stop` closing the port.
+- A router behind carrier-grade NAT, and no router: the server keeps running, no invite is handed out, the port is closed again and the message says what to do.
+- The main window: the question, the public state, starting a killed server again (going on from the autosave the first time), trying again while another program holds the port, and asking the router again.
+- A server that is still there but answers nothing: ended and started again, by the main window and by `bsm watch` (with the limit shortened from 5 minutes to 12 seconds for the trial).
+- `bsm watch`: starting a killed server again, standing back while another window looks after the server, and ending by itself after a stop.
+- Players: the list, kick, ban (removed again on coming back), allow again and messages, in the window and with `bsm`, against a stand-in that answers like BOIII's source code (`rcon.cpp`, `status.cpp`). A remote console command with an empty or no password was refused.
+- The firewall query on a real Windows 11 PC (read-only).
+
+**Go public, not tested**
+
+- A real router, and a player joining from outside. This is the check that matters most.
+- Adding the firewall rule: the administrator question and the `netsh` command it runs. The command text is checked by a unit test only.
+- The classic window's "Go public" button.
+- A real reboot with "Start with Windows" on. The startup entry is checked by a unit test in a registry file of its own; what the window does when Windows opens it was run by hand (`--do resume`).
+- The player list, kick, ban and messages on a real BOIII server. That the remote console works with a password was seen in the menu self-test, not tried.
 
 **Not tested**
 

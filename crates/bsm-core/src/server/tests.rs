@@ -173,6 +173,19 @@ fn full_setup_on_a_fresh_data_folder() {
         assert!(!zone.join(f).exists(), "{f} must not be copied");
     }
     assert!(fsutil::is_reparse_point(&zone.join("snd")));
+    // The game was moved since: a link to its old sound folder is made again.
+    let gone = f.data.join("old game snd");
+    fs::create_dir_all(&gone).unwrap();
+    fs::remove_dir(zone.join("snd")).unwrap();
+    fsutil::make_junction(&gone, &zone.join("snd")).unwrap();
+    fs::remove_dir(&gone).unwrap();
+    assert!(fsutil::is_dangling_link(&zone.join("snd")));
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    assert_eq!(
+        norm(&fsutil::link_target(&zone.join("snd")).unwrap()),
+        norm(&f.game.join("zone").join("snd"))
+    );
+    assert!(zone.join("snd").join("zm.sabs").is_file());
     // Config.
     let cfg = fs::read_to_string(zone.join(CFG_NAME)).unwrap();
     assert!(cfg.contains("set sv_maprotation \"gametype zclassic map zm_zod\""));
@@ -324,6 +337,10 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
         "{cfg}"
     );
     assert!(lines.borrow().iter().any(|l| l.contains("Map 1 of 2")));
+    // The scoreboard is off, but the script must still report the end of each
+    // game: that is when this tool changes the map.
+    assert!(srv.join(MENU_SCRIPT_REL).is_file(), "the game-over report needs the script");
+    assert!(cfg.contains("set bsm_scoreboard \"1\""), "{cfg}");
     set_rotation_index(&env_r, 1).unwrap();
     run_setup(&env_r, no_download(), &|_| {}).unwrap();
     let cfg = fs::read_to_string(env_r.cfg_path()).unwrap();
@@ -348,6 +365,156 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
 }
 
 #[test]
+fn only_the_newest_server_logs_are_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // 9 and 10 digit stamps: sorted by number, not by text.
+    for stamp in [999_999_999u64, 1_700_000_000, 1_700_000_100, 1_700_000_050] {
+        fs::write(dir.join(format!("server-{stamp}.log")), b"x").unwrap();
+    }
+    for other in ["notes.txt", "server-abc.log", "server-1.txt"] {
+        fs::write(dir.join(other), b"keep").unwrap();
+    }
+    fs::create_dir(dir.join("server-5.log")).unwrap();
+    prune_server_logs(dir, 2);
+    let mut left: Vec<String> =
+        fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    left.sort();
+    assert_eq!(
+        left,
+        vec![
+            "notes.txt",
+            "server-1.txt",
+            "server-1700000050.log",
+            "server-1700000100.log",
+            "server-5.log",
+            "server-abc.log"
+        ]
+    );
+    prune_server_logs(&dir.join("missing"), 2);
+}
+
+#[test]
+fn the_remote_console_is_never_open_to_everybody() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let selection = official("zm_zod");
+    let quiet = |_: &str| {};
+    // What the server ends up with: later lines win, and the user's file is read in between.
+    let result = |env: &Env| {
+        let text = fs::read_to_string(env.cfg_path()).unwrap();
+        let (_, after_own) = text.split_once(&format!("exec {CUSTOM_CFG_NAME}")).unwrap();
+        crate::rcon::password_in(after_own).unwrap()
+    };
+    let first = write_config(&env, &selection, &quiet).unwrap();
+    assert_eq!((first.len(), result(&env)), (32, first.clone()));
+    assert_ne!(write_config(&env, &selection, &quiet).unwrap(), first, "a new one at every start");
+
+    let own = env.zone_dir().join(CUSTOM_CFG_NAME);
+    fs::write(&own, "set rcon_password \"\"\n").unwrap();
+    assert_eq!(write_config(&env, &selection, &quiet).unwrap().len(), 32);
+    fs::write(&own, "set rcon_password \"mytool\"\n").unwrap();
+    assert_eq!(
+        (write_config(&env, &selection, &quiet).unwrap(), result(&env)),
+        ("mytool".into(), "mytool".into())
+    );
+    assert!(config_text(&env.settings, &selection, "").is_err());
+}
+
+#[test]
+fn a_rotation_skips_maps_that_do_not_start() {
+    let tried = RefCell::new(Vec::new());
+    let start = |good: &'static [usize]| {
+        let tried = &tried;
+        move |index: usize| {
+            tried.borrow_mut().push(index);
+            good.contains(&index).then_some(()).ok_or(Error::other("damaged"))
+        }
+    };
+    first_that_starts(1, 4, &|_| {}, start(&[1, 2])).unwrap();
+    assert_eq!(tried.take(), [2]);
+    first_that_starts(1, 4, &|_| {}, start(&[0])).unwrap();
+    assert_eq!(tried.take(), [2, 3, 0]);
+    // Even the map that was just played is better than no server.
+    first_that_starts(1, 4, &|_| {}, start(&[1])).unwrap();
+    assert_eq!(tried.take(), [2, 3, 0, 1]);
+    let lines = RefCell::new(0);
+    let error = first_that_starts(0, 2, &|_| *lines.borrow_mut() += 1, start(&[])).unwrap_err();
+    assert_eq!((error.to_string().as_str(), lines.take(), tried.take().len()), ("damaged", 2, 2));
+}
+
+#[test]
+fn a_crashed_game_goes_on_only_from_its_own_autosave() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings { autosave: true, scoreboard: true, ..Settings::default() });
+    let slot = crate::saves::file(&env.server_dir, "auto");
+    fs::create_dir_all(slot.parent().unwrap()).unwrap();
+    fs::write(&slot, "BSMSAVE;1\nmap;zm_zod\nround;12\n").unwrap();
+    let saved_at = |seconds: u64| {
+        let time = UNIX_EPOCH + Duration::from_secs(seconds);
+        fs::File::options().write(true).open(&slot).unwrap().set_modified(time).unwrap();
+    };
+    assert_eq!(autosave_of_this_game(&env), None, "nothing is known about the game");
+
+    remember_last_game(&env).unwrap(); // the server starts, or a game ends
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    saved_at(now - 60);
+    assert_eq!(autosave_of_this_game(&env), None, "from the game before");
+    saved_at(now + 60);
+    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12));
+
+    let off = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
+    assert_eq!(autosave_of_this_game(&off), None);
+}
+
+#[test]
+fn a_server_stopped_on_purpose_is_not_restarted() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let run = RunInfo {
+        pid: 0,
+        created: 1,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+    };
+    // The note is gone: stopped on purpose.
+    assert!(!restart_crashed(&env, &run, true, &|_| {}).unwrap());
+    // Another server was started since.
+    fs::create_dir_all(&env.data_dir).unwrap();
+    let newer = RunInfo { created: 2, ..run.clone() };
+    fs::write(env.run_file(), serde_json::to_string(&newer).unwrap()).unwrap();
+    assert!(!restart_crashed(&env, &run, true, &|_| {}).unwrap());
+}
+
+#[test]
+fn each_finished_game_is_reported_once_for_the_rotation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = Settings { server_dir: Some(tmp.path().join("server")), ..plain() };
+    let env = Env::new(settings, tmp.path().join("data"), Vec::new());
+    let log = crate::scores::log_file(&env.server_dir);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+
+    // An older version started the server: what is in the log is taken as seen.
+    fs::write(&log, "BSM_GAME;1;zm_zod;5;1\n").unwrap();
+    assert!(!game_ended(&env), "an old game never counts as new");
+    fs::write(&log, "BSM_GAME;1;zm_zod;5;1\nBSM_GAME;2;zm_town;9;1\n").unwrap();
+    assert!(game_ended(&env));
+    assert!(!game_ended(&env), "reported once");
+
+    // A start notes the games already over, whatever the scoreboard does.
+    fs::write(&log, "BSM_GAME;1;zm_zod;5;1\nBSM_GAME;2;zm_town;9;1\nBSM_GAME;3;zm_zod;2;1\n").unwrap();
+    remember_last_game(&env).unwrap();
+    assert!(!game_ended(&env));
+    fs::write(&log, "").unwrap();
+    assert!(!game_ended(&env), "an emptied log is not a finished game");
+    fs::write(&log, "BSM_GAME;4;zm_town;3;1\n").unwrap();
+    assert!(game_ended(&env));
+}
+
+#[test]
 fn menu_script_is_complete_and_matches_the_config() {
     // Every dvar the config writes is read by the script, and the other way round.
     for dvar in [
@@ -367,7 +534,7 @@ fn menu_script_is_complete_and_matches_the_config() {
         assert!(MENU_SCRIPT.contains(&format!("(\"{dvar}\")")), "script does not read {dvar}");
         let s = Settings { menu: true, ..Default::default() };
         assert!(
-            config_text(&s, &official("zm_zod")).unwrap().contains(&format!("set {dvar} ")),
+            config_text(&s, &official("zm_zod"), "pw").unwrap().contains(&format!("set {dvar} ")),
             "config does not set {dvar}"
         );
     }
@@ -473,7 +640,7 @@ fn config_rejects_injection_and_honours_settings() {
         map: "zm_factory".into(),
         ..Default::default()
     };
-    let cfg = config_text(&s, &official("zm_factory")).unwrap();
+    let cfg = config_text(&s, &official("zm_factory"), "pw").unwrap();
     assert!(cfg.contains("set live_steam_server_name \"My ^1Red Server\""));
     assert!(cfg.contains("set g_password \"secret\""));
     assert!(cfg.contains("set com_maxclients \"2\""));
@@ -535,6 +702,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         port: 27017,
         map: "zm_zod".into(),
         log: PathBuf::from("x.log"),
+        console_password: String::new(),
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
     assert_eq!(status(&env).state, State::Stopped);
@@ -569,4 +737,20 @@ fn imports_boiii_data_archive() {
     assert_eq!(import_boiii_data(&zip_path, &target, &tmp.path().join("work")).unwrap(), 1);
     assert_eq!(fs::read(target.join("data").join("scripts").join("x.gsc")).unwrap(), b"script");
     assert!(!tmp.path().join("work").join("boiii-data-import").exists());
+}
+
+#[test]
+fn a_stop_waits_for_the_start_of_another_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
+    let theirs = fsutil::open_alone(&env.data_dir.join("server.lock")).unwrap();
+    let ours = std::thread::spawn(move || {
+        let began = Instant::now();
+        stop(&env, &|_| {}).unwrap();
+        began.elapsed()
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    drop(theirs);
+    let waited = ours.join().unwrap();
+    assert!(waited >= Duration::from_millis(400) && waited < Duration::from_secs(20), "{waited:?}");
 }

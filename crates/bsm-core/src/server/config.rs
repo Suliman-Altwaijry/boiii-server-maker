@@ -38,11 +38,16 @@ pub fn validate_settings(s: &Settings) -> Result<()> {
     if !s.mod_id.is_empty() && !s.mod_id.chars().all(|c| c.is_ascii_digit()) {
         return Err(Error::Other("The mod id must be a Steam Workshop number.".into()));
     }
-    config_text(s, &official).map(|_| ())
+    config_text(s, &official, "checking only").map(|_| ())
 }
 
-/// Text of the generated config.
-pub fn config_text(s: &Settings, sel: &Selection) -> Result<String> {
+/// Text of the generated config. `console_password` opens the server's remote
+/// console and must never be empty (see [`crate::rcon`]).
+pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Result<String> {
+    if console_password.is_empty() {
+        return Err(Error::other("The remote console needs a password."));
+    }
+    let console_password = cfg_quote(console_password, "The remote console password")?;
     let menu_players =
         cfg_quote(&crate::settings::normalize_players(&s.menu_players), "The list of menu players")?;
     let on = |b: bool| if b { 1 } else { 0 };
@@ -68,7 +73,7 @@ pub fn config_text(s: &Settings, sel: &Selection) -> Result<String> {
         on(s.instakill_all),
         on(s.double_points),
         on(s.keep_perks),
-        on(s.scoreboard),
+        on(s.reports_finished_games()),
         on(s.autosave),
         if crate::saves::valid_slot(&s.continue_save) { s.continue_save.as_str() } else { "" }
     );
@@ -94,7 +99,6 @@ pub fn config_text(s: &Settings, sel: &Selection) -> Result<String> {
          \n\
          set com_maxclients \"{players}\"\n\
          set lobby_min_players \"1\"\n\
-         set rcon_password \"\"\n\
          set g_password {password}\n\
          set sv_privateClients \"0\"\n\
          set sv_timeout \"30\"\n\
@@ -119,6 +123,9 @@ pub fn config_text(s: &Settings, sel: &Selection) -> Result<String> {
          {script_options}\
          \n\
          exec {CUSTOM_CFG_NAME}\n\
+         \n\
+         // Remote console. Never leave this empty.\n\
+         set rcon_password {console_password}\n\
          \n\
          set workshop_id \"{workshop_id}\"\n\
          set sv_maprotation \"{rotation}\"\n\

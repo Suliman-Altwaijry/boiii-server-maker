@@ -25,9 +25,12 @@ A Rust desktop app for the BOIII client: discover your Steam installation, choos
 | In-game menu | Manage weapons, perks, points, power-ups, movement, zombies, and player actions. Optionally restrict access by player name. |
 | Save and continue | Use three manual save slots or round autosaves; restore supported player and world state after restarting. |
 | Scoreboard | Review finished games by round and player statistics. |
+| One-click public server | **Go public** sets up and starts the server, lets it through the Windows Firewall, opens the router's port (UPnP) and copies the invite. It asks before the first change and explains what to do when a connection cannot be opened. |
+| Keeps running | Starts a public server again when it crashes or stops answering, and, if you switch on **Start with Windows**, after a reboot. |
+| Players | See who is in the game, kick or ban somebody, and send everybody a message. |
 | Playing with friends | Copy connection commands, add Favorites, configure a tunnel address, and inspect network connectivity. |
 
-The app does not change firewall or router settings. Network checks explain what needs to be allowed.
+Only **Go public** changes firewall or router settings, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
 
 ## Requirements
 
@@ -47,7 +50,28 @@ If a release is available, download `BoiiiServerMakerSetup.exe` from this reposi
 5. At the game's main menu, open the console with `~`, paste the copied connection command with **Ctrl+V**, and press **Enter**.
 6. Use **Copy invite** to share the appropriate connection command with friends.
 
+To play with people outside your home, press **Go public** instead of **Start server**: it does all of the above up to the invite. See [Going public](#going-public).
+
 See the [complete user guide](installer/README.txt) for setup, controls, and troubleshooting.
+
+### Going public
+
+**Go public** takes these steps, after asking once:
+
+1. Prepares and starts the server, like **Start server**. If the UDP port is taken, it uses the next free one.
+2. Adds a Windows Firewall rule for `boiii.exe` (inbound, UDP). Windows asks for administrator permission; only Windows' own `netsh` command runs with it.
+3. Asks your router to forward the port (UPnP). The router drops it by itself after a week if it supports time limits, and **Stop server** closes it straight away.
+4. Finds your public address, tries it, and copies the invite.
+
+While the window stays open, the app keeps the PC awake, asks for the port again every 10 minutes (a router forgets it when it restarts), and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. Without a window, `bsm watch` does the same from a terminal.
+
+For a server that is always on, switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
+
+If no way in can be opened, the server still runs for your home network and the app says why: UPnP is off, the router refused, or your provider shares one public address between customers (carrier-grade NAT, common on 4G/5G). In the last case no program can open a port; use a UDP tunnel such as playit.gg or a VPN.
+
+The server's remote console gets a new random password at every start, known only to this PC. To use your own admin tool, put `set rcon_password "..."` into `servermaker_custom.cfg`; the app then uses the same one.
+
+Before you open a server to strangers, set a password or leave the mod menu off: with the menu on and no names listed, every player can use it, and names can be copied.
 
 ### Command line
 
@@ -58,6 +82,9 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe maps
 .\bsm.exe setup --map zm_zod --port 27017
 .\bsm.exe start --wait 180
+.\bsm.exe public
+.\bsm.exe watch
+.\bsm.exe players
 .\bsm.exe play
 .\bsm.exe scores
 .\bsm.exe saves
@@ -78,7 +105,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 
 - **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map. Keep the app open; players rejoin using the same invite. Official-only rotations use the game's rotation system.
 - **Save coverage:** saves restore the round, power, and supported player state, including points, weapons, ammo, attachments, and perks. Doors, buildables, Easter egg progress, GobbleGums, shields, and other equipment are not saved. Players are matched by name.
-- **Network access:** the default server port is UDP `27017`; the local game uses another free port. Friends need a reachable LAN, VPN, or public/tunnel address. If your connection uses carrier-grade NAT, consider a VPN or UDP tunnel.
+- **Network access:** the default server port is UDP `27017`; the local game uses another free port. Friends need a reachable LAN, VPN, or public/tunnel address. **Go public** opens the way in where the router allows it. If your connection uses carrier-grade NAT, use a VPN or UDP tunnel.
 - **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Cheats page.
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.
@@ -127,4 +154,4 @@ Bug reports, compatibility reports, and focused pull requests are welcome. Read 
 
 ## License and acknowledgments
 
-Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. Game content and third-party software remain the property of their respective owners.
+Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. Router support uses [igd-next](https://github.com/dariusc93/rust-igd) (MIT) and, through it, [attohttpc](https://github.com/sbstp/attohttpc) (MPL-2.0), both unmodified. Game content and third-party software remain the property of their respective owners.

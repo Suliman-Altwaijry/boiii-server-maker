@@ -122,6 +122,15 @@ pub fn keep_std_handles_private() {
     }
 }
 
+/// Keeps the PC from going to sleep by itself for as long as the calling
+/// thread runs, or until it is called with false. The screen may still turn off.
+pub fn keep_awake(on: bool) {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    unsafe {
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+
 /// Ends a process and waits up to five seconds for it to be gone.
 pub fn terminate(pid: u32) -> bool {
     unsafe {

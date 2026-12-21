@@ -5,14 +5,16 @@
 //! applies at the start of the next frame.
 
 use crate::{App, Dialog, Discovery, Tab};
+use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::netcheck::Level;
-use bsm_core::server::{self, CheckState, Env, State, Status};
+use bsm_core::public::{self, Opening};
+use bsm_core::server::{self, CheckState, Env, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{content, paths, saves, scores, Error, APP_TITLE};
+use bsm_core::{net, paths, saves, scores, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
 
 /// What a job returns; an error is shown to the user in a dialog.
 pub type JobResult = Result<(), Error>;
@@ -25,6 +27,12 @@ pub enum Message {
     Discovered(Discovery),
     /// The status poller's latest view of the server.
     Status(Status),
+    /// The server was opened to the internet, or closed again.
+    Public(Option<Opening>),
+    /// Who is in the game, or why that cannot be told.
+    Players(Players),
+    /// This PC joined or left a network.
+    Addresses(Vec<net::Addr>),
     /// A job failed; shown as a dialog and logged.
     Error(String),
     /// A notice with a title, shown as a dialog.
@@ -69,42 +77,42 @@ pub fn scan_pc(settings: Settings) -> Discovery {
 /// The Log tab keeps at most this many lines.
 const MAX_LOG_LINES: usize = 3000;
 
-/// How often the status poller looks at the server.
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-
-/// Time the players get to see the end-of-game screen before the map changes.
-const GAME_OVER_PAUSE: Duration = Duration::from_secs(8);
-
-/// A rotation with workshop maps is switched by this program rather than the
-/// game (see [`server::tool_rotates`]): restart the server on the next map.
-fn advance_rotation(settings: Settings, tx: &Sender<Message>) {
-    let env = Env::discover(settings);
-    let selection = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id);
-    let tool_rotates = selection.map(|s| server::tool_rotates(&s)).unwrap_or(false);
-    if !tool_rotates || server::status(&env).state == State::Stopped {
-        return;
-    }
-    std::thread::sleep(GAME_OVER_PAUSE);
-    let log = |line: &str| {
-        let _ = tx.send(Message::Log(line.to_string()));
-    };
-    log("--- Game over: changing to the next map of the rotation ---");
-    if let Err(e) = server::next_map(&env, &log) {
-        log(&format!("ERROR: {e}"));
-    }
-}
-
 impl App {
     /// Keeps the status header, saved games and scoreboard up to date for as
     /// long as the window is open.
     pub(crate) fn start_status_poller(&self, ctx: egui::Context) {
         let tx = self.tx.clone();
         let mut last_saves: Option<Vec<saves::Save>> = None;
+        let mut last_open: Option<Opening> = None;
+        let mut last_addresses = self.addresses.clone();
+        let mut care = Caretaker::default();
+        let mut last_players: Option<Players> = None;
+        let players_visible = self.players_visible.clone();
         std::thread::spawn(move || loop {
             let data = paths::data_dir();
             let env = Env::new(Settings::load(&data), data, Vec::new());
-            if tx.send(Message::Status(server::status(&env))).is_err() {
+            let status = server::status(&env);
+            if tx.send(Message::Status(status.clone())).is_err() {
                 break; // the window is gone
+            }
+            let addresses = net::addresses();
+            if addresses != last_addresses {
+                let _ = tx.send(Message::Addresses(addresses.clone()));
+                last_addresses = addresses;
+            }
+            let open = public::current(&env);
+            if open != last_open {
+                let _ = tx.send(Message::Public(open.clone()));
+                last_open = open.clone();
+            }
+            let log = |line: &str| {
+                let _ = tx.send(Message::Log(line.to_string()));
+            };
+            let players =
+                care.look(&env, &status, open.as_ref(), players_visible.load(Ordering::Relaxed), &log);
+            if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
+                let _ = tx.send(Message::Players(players.clone()));
+                last_players = Some(players);
             }
 
             // Saved games are written by the game; show new ones as they appear.
@@ -114,15 +122,14 @@ impl App {
                 last_saves = Some(saves);
             }
 
-            // Finished games the server wrote to its log go onto the scoreboard.
-            let finished_games = scores::import(&env.server_dir, &env.data_dir).unwrap_or(0);
-            if finished_games > 0 {
+            // Finished games the server wrote to its log go onto the scoreboard,
+            // if it is switched on.
+            if env.settings.scoreboard && scores::import(&env.server_dir, &env.data_dir).unwrap_or(0) > 0 {
                 let _ = tx.send(Message::Scores(scores::best(scores::load(&env.data_dir))));
-                advance_rotation(env.settings.clone(), &tx);
             }
 
             ctx.request_repaint();
-            std::thread::sleep(POLL_INTERVAL);
+            std::thread::sleep(caretaker::INTERVAL);
         });
     }
 
@@ -205,6 +212,10 @@ impl App {
                     }
                     self.status = Some(status);
                 }
+                Message::Public(open) => self.public = open,
+                Message::Addresses(addresses) => self.addresses = addresses,
+                Message::Players(Ok(players)) => (self.players, self.players_error) = (players, None),
+                Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),
                 Message::Error(e) => {
                     self.log.push(format!("ERROR: {e}"));
                     self.dialog = Some(Dialog::notice("That did not work", e));
@@ -232,6 +243,11 @@ impl App {
                     let disk = Settings::load(&paths::data_dir());
                     self.settings.continue_save = disk.continue_save.clone();
                     self.saved.continue_save = disk.continue_save;
+                    // Going public moves the server to a free port when its own is taken.
+                    if disk.port != self.saved.port {
+                        self.settings.port = disk.port;
+                        self.saved.port = disk.port;
+                    }
                     self.busy = None;
                     self.net_check_running = false;
                 }

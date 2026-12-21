@@ -1,12 +1,17 @@
 //! Friends tab: invite commands, tunnel address and the network check.
 
 use crate::actions::Action;
+use crate::shell::open_url;
 use crate::theme::*;
-use crate::widgets::{card, field_label, muted, status_dot, switch_row};
+use crate::widgets::{big_button, card, example, field_label, muted, status_dot, switch_row};
 use crate::App;
 use bsm_core::net::{self, AddrKind};
 use bsm_core::netcheck::{self, Level};
 use eframe::egui::{self, RichText, Rounding};
+
+const PUBLIC_HINT: &str =
+    "Starts the server, lets players through the Windows Firewall and asks your router to \
+    open the port. You are asked before anything changes, and Stop server closes the port again.";
 
 const TUNNEL_HINT: &str = "For friends over the internet when your provider shares one public address \
     (4G/5G) and you do not use a VPN: a free UDP tunnel such as playit.gg, pointing to 127.0.0.1 and \
@@ -35,9 +40,31 @@ fn level_color(level: Level) -> egui::Color32 {
 
 impl App {
     pub(crate) fn friends_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        card(ui, "Play over the internet", |ui| self.public_card(ui, actions));
         card(ui, "Invite", |ui| self.invite_card(ui, actions));
         card(ui, "Tunnel address (Playit)", |ui| self.tunnel_card(ui));
         card(ui, "Can friends reach me?", |ui| self.net_check_card(ui, actions));
+    }
+
+    fn public_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let idle = self.busy.is_none();
+        let Some(open) = self.open_to_internet() else {
+            muted(ui, PUBLIC_HINT);
+            ui.add_space(4.0);
+            if big_button(ui, "Go public", ACCENT, idle) {
+                actions.push(Action::GoPublic);
+            }
+            return;
+        };
+        ui.horizontal(|ui| {
+            status_dot(ui, egui::vec2(14.0, 20.0), 5.0, GOOD);
+            ui.label(RichText::new(format!("Open to the internet at {}", open.address)).size(15.0));
+        });
+        muted(ui, "Keep this window open: it keeps the PC awake, the port open, and restarts the server after a crash.");
+        ui.add_space(4.0);
+        if ui.add_enabled(idle, egui::Button::new("Close to the internet")).clicked() {
+            actions.push(Action::GoPrivate);
+        }
     }
 
     fn invite_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -57,11 +84,10 @@ impl App {
 
         ui.add_space(6.0);
         let port = self.server_port();
-        let addresses = net::addresses();
-        if !addresses.is_empty() {
+        if !self.addresses.is_empty() {
             field_label(ui, "Other addresses of this PC");
         }
-        for address in &addresses {
+        for address in &self.addresses {
             ui.horizontal(|ui| {
                 let command = net::connect_command(&address.ip.to_string(), port, &self.settings.password);
                 if ui.small_button("Copy").clicked() {
@@ -78,11 +104,14 @@ impl App {
         ui.horizontal(|ui| {
             let address = egui::TextEdit::singleline(&mut self.settings.playit_address)
                 .desired_width(300.0)
-                .hint_text("name.joinmc.link:12345");
+                .hint_text(example("name.joinmc.link:12345"));
             ui.add(address);
             let valid = netcheck::normalize_tunnel(&self.settings.playit_address).is_some();
             if !self.settings.playit_address.trim().is_empty() && !valid {
                 ui.label(RichText::new("Needs the form host:port").color(WARN));
+            }
+            if ui.button("Open playit.gg").clicked() {
+                open_url("https://playit.gg");
             }
         });
 

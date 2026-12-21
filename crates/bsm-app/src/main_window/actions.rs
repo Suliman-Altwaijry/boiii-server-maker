@@ -7,8 +7,9 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
-use bsm_core::{game, netcheck, saves, steam, steamcmd, Error};
+use bsm_core::{autostart, game, net, netcheck, paths, public, saves, steam, steamcmd, Error};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
@@ -20,8 +21,23 @@ const SERVER_APP_ID: u32 = 545990;
 pub enum Action {
     // Server
     Start,
+    /// Start if needed, and open the server to the internet.
+    GoPublic,
+    /// Close it to the internet again; the server keeps running.
+    GoPrivate,
     Stop,
     Restart,
+    /// Windows was started: start the server the way it was.
+    Resume,
+    /// Open this window at sign-in, or no longer.
+    StartWithWindows(bool),
+    Kick(Player),
+    /// Kick, now and whenever they come back.
+    Ban(Player),
+    /// Take somebody (by id) off the ban list.
+    Unban(String),
+    /// A message to everybody in the game.
+    Say(String),
     Play,
     Setup,
     Repair,
@@ -51,13 +67,60 @@ pub enum Action {
 }
 
 impl App {
+    fn kick(&mut self, ctx: &egui::Context, player: Player) {
+        self.run_job(ctx, "Remove a player", move |env, log, _| {
+            server::console(env)?.kick(&player)?;
+            log(&format!("{} was removed from the game.", player.name));
+            Ok(())
+        });
+    }
+
     pub(crate) fn perform(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Start => self.run_job(ctx, "Start server", start_job),
-            Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| server::stop(env, log).map(drop)),
+            Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| public::stop(env, log).map(drop)),
             Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
                 server::stop(env, log)?;
-                server::start(env, log).map(drop)
+                server::start(env, log)?;
+                // A public server stays public, also on another port.
+                public::keep_open(env, log).map_err(Error::other)
+            }),
+            Action::Resume => {
+                self.run_job(ctx, "Start with Windows", |env, log, _| autostart::resume(env, log))
+            }
+            Action::StartWithWindows(on) => {
+                let changed =
+                    std::env::current_exe().map_err(Error::from).and_then(|exe| autostart::set(&exe, on));
+                match changed {
+                    Ok(()) => self.starts_with_windows = on,
+                    Err(e) => self.dialog = Some(Dialog::notice("Start with Windows", e.to_string())),
+                }
+            }
+            Action::GoPublic => {
+                let wake = ctx.clone();
+                self.run_job(ctx, "Go public", move |env, log, tx| go_public_job(env, log, tx, &wake));
+            }
+            Action::GoPrivate => self.run_job(ctx, "Close to the internet", |env, log, _| {
+                public::close(env, log);
+                log("The server is no longer open to the internet. It keeps running for your home network.");
+                Ok(())
+            }),
+            Action::Kick(player) => self.kick(ctx, player),
+            Action::Ban(player) => match rcon::ban(&paths::data_dir(), &player) {
+                Ok(()) => {
+                    self.banned = rcon::banned(&paths::data_dir());
+                    self.kick(ctx, player);
+                }
+                Err(e) => self.dialog = Some(Dialog::notice("Ban", e.to_string())),
+            },
+            Action::Unban(id) => match rcon::unban(&paths::data_dir(), &id) {
+                Ok(()) => self.banned = rcon::banned(&paths::data_dir()),
+                Err(e) => self.dialog = Some(Dialog::notice("Allow again", e.to_string())),
+            },
+            Action::Say(text) => self.run_job(ctx, "Message to the players", move |env, log, _| {
+                server::console(env)?.say(&text)?;
+                log(&format!("Sent: {}", rcon::clean_message(&text)));
+                Ok(())
             }),
             Action::Setup => self.run_job(ctx, "Setup", |env, log, tx| setup_job(env, log, tx, false)),
             Action::Repair => self.run_job(ctx, "Repair files", |env, log, tx| setup_job(env, log, tx, true)),
@@ -242,8 +305,17 @@ fn ensure_setup(
     tx: &Sender<Message>,
     then: &str,
 ) -> Result<bool, Error> {
-    match server::run_setup(env, options, log) {
-        Ok(()) => Ok(true),
+    Ok(or_get_server_files(server::run_setup(env, options, log), tx, then)?.is_some())
+}
+
+/// Turns "the server files are missing" into instructions on the Setup page (None).
+fn or_get_server_files<T>(
+    result: Result<T, Error>,
+    tx: &Sender<Message>,
+    then: &str,
+) -> Result<Option<T>, Error> {
+    match result {
+        Ok(done) => Ok(Some(done)),
         Err(Error::NeedServerFiles(why)) => {
             let _ = tx.send(Message::GoTo(Tab::Setup));
             let _ = tx.send(Message::Info(
@@ -253,7 +325,7 @@ fn ensure_setup(
                      to finish, then {then}"
                 ),
             ));
-            Ok(false)
+            Ok(None)
         }
         Err(other) => Err(other),
     }
@@ -270,12 +342,44 @@ fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
     if !ensure_setup(env, SetupOptions::default(), log, tx, "press Start again.")? {
         return Ok(());
     }
+    // Start is for your own network: a port left open by a crash is closed.
+    public::close(env, log);
     server::start(env, log)?;
     if env.settings.menu {
         log("Mod menu in the game: hold AIM and press MELEE. FIRE = down, AIM = up, USE = select, MELEE = back.");
     }
     log("If Windows asks whether boiii.exe may use the network, choose Allow.");
     log("You can close this window; the server keeps running until you press Stop.");
+    Ok(())
+}
+
+fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
+    let plan = public::plan(env, true, log);
+    if let Some(question) = plan.question() {
+        if !ask(tx, wake, "Go public", question, "Go public") {
+            log("Going public was cancelled. Nothing was changed.");
+            return Ok(());
+        }
+    }
+    let done = or_get_server_files(public::go(env, &plan, log), tx, "press Go public again.")?;
+    let Some(report) = done else { return Ok(()) };
+
+    log(report.title());
+    log(&netcheck::format_findings(&report.findings));
+    let mut text = String::new();
+    if let Some(address) = &report.address {
+        let invite = net::connect_to(address, &env.settings.password);
+        let _ = tx.send(Message::Clipboard(invite.clone()));
+        text = format!(
+            "Send this to the people you want to play with. It is copied already:\n\n{invite}\n\n\
+             They press ~ in the game's main menu, paste it with Ctrl+V and press Enter.\n\n"
+        );
+    } else {
+        let _ = tx.send(Message::GoTo(Tab::Friends));
+    }
+    let findings: Vec<&str> = report.findings.iter().map(|(_, text)| text.as_str()).collect();
+    text.push_str(&findings.join("\n\n"));
+    let _ = tx.send(Message::Info(report.title().into(), text));
     Ok(())
 }
 

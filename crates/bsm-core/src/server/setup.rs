@@ -208,6 +208,10 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
 
             let snd_src = game_zone.join("snd");
             let snd_dst = zone.join("snd");
+            // A link left pointing at a game folder that was moved is made again.
+            if snd_src.is_dir() && fsutil::remove_dangling_link(&snd_dst).unwrap_or(false) {
+                log("Replacing the broken link to the game's sound folder.");
+            }
             if snd_src.is_dir() && fs::symlink_metadata(&snd_dst).is_err() {
                 match fsutil::make_junction(&snd_src, &snd_dst) {
                     Ok(()) => log("Linked the game's sound folder into the server."),
@@ -264,10 +268,16 @@ pub fn prepare_content(env: &Env, log: &dyn Fn(&str)) -> Result<Selection> {
     Ok(sel)
 }
 
-/// Step 4: write the config files.
-pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<()> {
-    let text = config_text(&env.settings, sel)?;
+/// Step 4: write the config files. Returns the password of the server's
+/// remote console: the one from the user's own config, or a new one.
+pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<String> {
     let zone = env.zone_dir();
+    let own = fs::read(zone.join(CUSTOM_CFG_NAME)).unwrap_or_default();
+    let console_password = match crate::rcon::password_in(&String::from_utf8_lossy(&own)) {
+        Some(own) => own,
+        None => crate::rcon::new_password()?,
+    };
+    let text = config_text(&env.settings, sel, &console_password)?;
     io_ctx(fs::create_dir_all(&zone), "create", &zone)?;
     let path = env.cfg_path();
     io_ctx(fs::write(&path, text), "write", &path)?;
@@ -285,7 +295,7 @@ pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<()
         env.settings.map,
         env.settings.port
     ));
-    Ok(())
+    Ok(console_password)
 }
 
 pub(super) fn damaged_error(damaged: &[PathBuf]) -> Error {

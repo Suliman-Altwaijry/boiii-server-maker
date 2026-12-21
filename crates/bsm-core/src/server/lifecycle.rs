@@ -10,6 +10,9 @@ pub struct RunInfo {
     pub port: u16,
     pub map: String,
     pub log: PathBuf,
+    /// Password of the remote console. Empty: started by an older version.
+    #[serde(default)]
+    pub console_password: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,12 +63,24 @@ pub fn launch_arguments(port: u16, fs_game: &str) -> String {
     format!("-headless +set fs_game \"{fs_game}\" +set net_port \"{port}\" +set logfile 2 +exec {CFG_NAME}")
 }
 
-pub(super) fn load_run(env: &Env) -> Option<RunInfo> {
+/// What the last start noted down. [`stop`] removes it; a crash does not.
+pub fn load_run(env: &Env) -> Option<RunInfo> {
     serde_json::from_str(&fs::read_to_string(env.run_file()).ok()?).ok()
 }
 
 pub(super) fn managed_process(run: &RunInfo) -> Option<proc::ProcInfo> {
     proc::info(run.pid).filter(|p| p.created == run.created && proc::same_file(&p.exe, &run.exe))
+}
+
+/// The remote console of the running server.
+pub fn console(env: &Env) -> Result<Rcon> {
+    let run = load_run(env).filter(|run| managed_process(run).is_some());
+    let run =
+        run.ok_or_else(|| Error::other("The server is not running, or was not started by this program."))?;
+    if run.console_password.is_empty() {
+        return Err(Error::other("The server was started by an older version. Restart it once."));
+    }
+    Ok(Rcon::new(run.port, run.console_password))
 }
 
 /// Whether the server is running, and on which port.
@@ -113,15 +128,100 @@ pub(super) fn spawn_server(env: &Env, fs_game: &str, log_path: &Path) -> Result<
     io_ctx(child, "start", &exe)
 }
 
+/// Server output logs kept in the logs folder; older ones are deleted at a start.
+pub const KEEP_SERVER_LOGS: usize = 30;
+
+/// Deletes all but the newest `keep` server logs (`server-<seconds>.log`).
+/// Nothing else in the folder is touched.
+pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut logs: Vec<(u64, PathBuf)> = rd
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let stamp = name.strip_prefix("server-")?.strip_suffix(".log")?.parse().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    logs.sort();
+    let excess = logs.len().saturating_sub(keep);
+    for (_, path) in logs.into_iter().take(excess) {
+        let _ = fs::remove_file(path);
+    }
+}
+
 pub(super) fn log_tail(path: &Path, lines: usize) -> String {
     let text = fs::read(path).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\r\n")
 }
 
+/// Starting and stopping never overlap, also not between a window and `bsm`.
+/// A stop during a start waits for it, so no server is left running that was
+/// just stopped.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// Longer than a start takes. After that the other one hangs: go on without it.
+const OTHERS_TURN: Duration = Duration::from_secs(60);
+
+pub(super) struct Turn {
+    _file: Option<fs::File>,
+    _here: MutexGuard<'static, ()>,
+}
+
+pub(super) fn one_at_a_time(env: &Env) -> Turn {
+    let here = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let deadline = Instant::now() + OTHERS_TURN;
+    let file = loop {
+        match fsutil::open_alone(&env.data_dir.join("server.lock")) {
+            Ok(file) => break Some(file),
+            Err(e) if fsutil::in_use(&e) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(_) => break None,
+        }
+    };
+    Turn { _file: file, _here: here }
+}
+
 /// Starts the server and returns once the process is up. The map then takes
 /// a while to load; poll [`status`] until it reports `Running`.
 pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
+    let _one = one_at_a_time(env);
+    start_now(env, log)
+}
+
+/// Starts the server again after a crash, or when it is still there but frozen.
+/// `run` is the one found in that state: returns false, and does nothing, if
+/// somebody stopped or started a server in the meantime.
+///
+/// `resume`: with autosave on, the players go on from the last round the
+/// crashed game saved.
+pub fn restart_crashed(env: &Env, run: &RunInfo, resume: bool, log: &dyn Fn(&str)) -> Result<bool> {
+    let _one = one_at_a_time(env);
+    if load_run(env).as_ref() != Some(run) || status(env).state == State::Running {
+        return Ok(false);
+    }
+    if let Some(frozen) = managed_process(run) {
+        if !proc::terminate(frozen.pid) {
+            return Err(Error::Other(format!(
+                "The frozen server (process {}) could not be ended.",
+                frozen.pid
+            )));
+        }
+        log(&format!("Ended the frozen server process {}.", frozen.pid));
+    }
+    let mut env = env.clone();
+    if resume && env.settings.continue_save.is_empty() {
+        if let Some(save) = autosave_of_this_game(&env) {
+            env.settings.continue_save = save.slot;
+        }
+    }
+    start_now(&env, log).map(|_| true)
+}
+
+fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let current = status(env);
     if current.state != State::Stopped {
         return Err(Error::Other(format!(
@@ -140,7 +240,7 @@ pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         return Err(damaged_error(&damaged));
     }
     install_scripts(env, log)?;
-    write_config(env, &sel, log)?;
+    let console_password = write_config(env, &sel, log)?;
     let fs_game = sel.fs_game();
     let port = env.settings.port;
     if !net::port_free(port) {
@@ -152,10 +252,14 @@ pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         )));
     }
     io_ctx(fs::create_dir_all(env.logs_dir()), "create", &env.logs_dir())?;
+    // Room for the new log: the newest ones stay for looking back.
+    prune_server_logs(&env.logs_dir(), KEEP_SERVER_LOGS - 1);
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let log_path = env.logs_dir().join(format!("server-{stamp}.log"));
     let exe = env.client_exe();
 
+    // Games already in the log are over; only new ones change the rotation's map.
+    remember_last_game(env)?;
     log(&format!("Starting: \"{}\" {}", exe.display(), launch_arguments(port, &fs_game)));
     let mut child = spawn_server(env, &fs_game, &log_path)?;
     let mut pid = child.id();
@@ -207,8 +311,9 @@ pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         port,
         map: env.settings.map.clone(),
         log: log_path,
+        console_password,
     };
-    io_ctx(fs::write(env.run_file(), serde_json::to_string_pretty(&run)?), "write", &env.run_file())?;
+    fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(&run)?)?;
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
     if !env.settings.continue_save.is_empty() {
         log(&format!(
@@ -237,6 +342,7 @@ pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
 /// Stops the server. Only processes started from this server folder's
 /// `boiii.exe` are touched. Returns how many were stopped.
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
+    let _one = one_at_a_time(env);
     let mut pids: Vec<u32> = Vec::new();
     if let Some(p) = load_run(env).as_ref().and_then(managed_process) {
         pids.push(p.pid);

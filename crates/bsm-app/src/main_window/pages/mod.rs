@@ -3,7 +3,7 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{big_button, status_dot};
+use crate::widgets::{big_button, big_button_with_hint, status_dot};
 use crate::{App, Tab};
 use bsm_core::server::State;
 use bsm_core::VERSION;
@@ -13,8 +13,13 @@ mod cheats;
 mod friends;
 mod host;
 mod log;
+mod players;
 mod scores;
 mod setup;
+
+const GO_PUBLIC_HINT: &str =
+    "Starts the server and opens it to the internet, so people outside your home can \
+    join. Asks before it changes anything.";
 
 const TABS: [(Tab, &str); 6] = [
     (Tab::Host, "Host"),
@@ -81,9 +86,10 @@ impl App {
                 let info = |key: &str| status.info.get(key).cloned().unwrap_or_else(|| "?".into());
                 let map = self.discovery.map_title(&info("mapname"));
                 let players = format!("{}/{} players", info("clients"), info("sv_maxclients"));
+                let public = self.open_to_internet().is_some();
                 StatusLine {
                     color: GOOD,
-                    headline: "Running",
+                    headline: if public { "Public" } else { "Running" },
                     detail: format!("{map}   -   {players}   -   UDP port {}", status.port),
                 }
             }
@@ -95,7 +101,7 @@ impl App {
             State::Stopped => StatusLine {
                 color: MUTED,
                 headline: "Stopped",
-                detail: "Choose a map and press Start server.".into(),
+                detail: "Choose a map, then press Start server or Go public.".into(),
             },
         }
     }
@@ -109,31 +115,32 @@ impl App {
             .inner_margin(egui::Margin::same(18.0));
         frame.show(ui, |ui| {
             ui.set_width(ui.available_width());
+            // The name gets what the buttons leave; the state has a line of its
+            // own, so nothing covers it in a narrow window.
             ui.horizontal(|ui| {
                 status_dot(ui, egui::vec2(16.0, 40.0), 7.0, status.color);
-
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    // The server's name, as players see it in the server list.
-                    let name = self.settings.server_name.trim();
-                    let name = if name.is_empty() { "Unnamed server" } else { name };
-                    ui.label(RichText::new(name).size(24.0).strong().color(Color32::WHITE));
-
-                    let detail = match &self.busy {
-                        Some(job) => format!("{job}..."),
-                        None => status.detail,
-                    };
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let headline = status.headline.to_uppercase();
-                        ui.label(RichText::new(headline).size(13.0).strong().color(status.color));
-                        ui.label(RichText::new(detail).color(MUTED).size(14.0));
-                    });
-                });
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.header_buttons(ui, actions);
+                    ui.add_space(8.0);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        // The server's name, as players see it in the server list.
+                        let name = self.settings.server_name.trim();
+                        let name = if name.is_empty() { "Unnamed server" } else { name };
+                        let name = RichText::new(name).size(24.0).strong().color(Color32::WHITE);
+                        ui.add(egui::Label::new(name).truncate());
+                    });
                 });
+            });
+            let detail = match &self.busy {
+                Some(job) => format!("{job}..."),
+                None => status.detail,
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(24.0);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let headline = status.headline.to_uppercase();
+                ui.label(RichText::new(headline).size(13.0).strong().color(status.color));
+                ui.label(RichText::new(detail).color(MUTED).size(14.0));
             });
         });
         ui.add_space(12.0);
@@ -154,7 +161,7 @@ impl App {
             actions.push(Action::Favorite);
         }
 
-        if big_button(ui, "Play", ACCENT, idle) {
+        if big_button(ui, "Play", FIELD, idle) {
             actions.push(Action::Play);
         }
         if self.running() {
@@ -163,6 +170,11 @@ impl App {
             }
         } else if big_button(ui, "Start server", GOOD_BUTTON, idle) {
             actions.push(Action::Start);
+        }
+        if self.open_to_internet().is_none()
+            && big_button_with_hint(ui, "Go public", ACCENT, idle, GO_PUBLIC_HINT)
+        {
+            actions.push(Action::GoPublic);
         }
         if !idle {
             ui.add(egui::Spinner::new().size(22.0));

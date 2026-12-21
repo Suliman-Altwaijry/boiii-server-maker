@@ -133,6 +133,8 @@ pub fn query_master(host: &str, target: Ipv4Addr, port: u16, protocol: u32) -> M
 pub enum Firewall {
     /// Number of enabled inbound allow rules for the server program.
     Allowed(u32),
+    /// The Windows Firewall is switched off for the network in use.
+    Off,
     /// No allow rule for the program (Windows asks on first start, or blocks silently).
     NoRule,
     /// An enabled block rule for the program exists.
@@ -141,6 +143,10 @@ pub enum Firewall {
 }
 
 /// Reads the firewall rules that name the server program. Read-only.
+///
+/// Only rules that matter to players are counted: inbound, for UDP, and for
+/// the kind of network (private, public) this PC reaches the internet with.
+/// Windows' own question often allows just one of the two kinds.
 pub fn firewall_for(exe: &Path) -> Firewall {
     let Some(ps) = crate::paths::system32()
         .map(|d| d.join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
@@ -148,10 +154,8 @@ pub fn firewall_for(exe: &Path) -> Firewall {
     else {
         return Firewall::Unknown("PowerShell not found".into());
     };
-    let program = exe.display().to_string().replace('\'', "''");
-    let script = format!(
-        "$a=0;$b=0;Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program '{program}' -ErrorAction SilentlyContinue | ForEach-Object {{ $r=$_ | Get-NetFirewallRule; if($r.Enabled -eq 'True' -and $r.Direction -eq 'Inbound'){{ if($r.Action -eq 'Allow'){{$a++}}else{{$b++}} }} }};Write-Output ('allow='+$a+' block='+$b)"
-    );
+    let program = crate::firewall::rule_path(exe).display().to_string().replace('\'', "''");
+    let script = FIREWALL_SCRIPT.replace("{program}", &program);
     let out = std::process::Command::new(ps)
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(script)
@@ -163,11 +167,40 @@ pub fn firewall_for(exe: &Path) -> Firewall {
     }
 }
 
+/// Prints `allow=<rules> block=<rules> off=<0 or 1>`.
+const FIREWALL_SCRIPT: &str = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$nets = @(Get-NetConnectionProfile)
+$online = @($nets | Where-Object { $_.IPv4Connectivity -eq 'Internet' })
+if ($online.Count) { $nets = $online }
+$kinds = @($nets | ForEach-Object { if ($_.NetworkCategory -eq 'DomainAuthenticated') { 'Domain' } else { [string]$_.NetworkCategory } } | Select-Object -Unique)
+$off = 0
+if ($kinds.Count) {
+  $on = @(Get-NetFirewallProfile -PolicyStore ActiveStore -Name $kinds | Where-Object { $_.Enabled -ne 'False' })
+  if ($? -and -not $on.Count) { $off = 1 }
+}
+$a = 0; $b = 0
+Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program '{program}' | ForEach-Object {
+  $r = $_ | Get-NetFirewallRule
+  if ($r.Enabled -ne 'True' -or $r.Direction -ne 'Inbound') { return }
+  $protocol = [string]($r | Get-NetFirewallPortFilter).Protocol
+  if ($protocol -and $protocol -ne 'UDP' -and $protocol -ne 'Any' -and $protocol -ne '17') { return }
+  $for = ([string]$r.Profile) -split ', '
+  $here = (-not $kinds.Count) -or ($for -contains 'Any') -or @($kinds | Where-Object { $for -contains $_ }).Count
+  if (-not $here) { return }
+  if ($r.Action -eq 'Allow') { $a++ } else { $b++ }
+}
+Write-Output "allow=$a block=$b off=$off"
+"#;
+
 pub fn parse_firewall(output: &str) -> Firewall {
     let grab = |key: &str| -> Option<u32> {
         let rest = output.split(key).nth(1)?;
         rest.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok()
     };
+    if grab("off=") == Some(1) {
+        return Firewall::Off;
+    }
     match (grab("allow="), grab("block=")) {
         (_, Some(b)) if b > 0 => Firewall::Blocked,
         (Some(a), _) if a > 0 => Firewall::Allowed(a),
@@ -235,11 +268,12 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
 
     match &r.firewall {
         Firewall::Allowed(_) => out.push((Level::Good, "Windows Firewall has an allow rule for the server program.".into())),
+        Firewall::Off => out.push((Level::Info, "Windows Firewall is switched off, so it does not keep players out.".into())),
         Firewall::NoRule => out.push((
             Level::Warn,
-            format!("Windows Firewall has no allow rule for the server program. Start the server and choose Allow when Windows asks, or add an inbound rule for UDP port {} yourself.", r.server_port),
+            format!("Windows Firewall has no allow rule for the server program on this network. Press Go public to add it, or choose Allow when Windows asks, or add an inbound rule for UDP port {} yourself.", r.server_port),
         )),
-        Firewall::Blocked => out.push((Level::Warn, "Windows Firewall has a rule that BLOCKS the server program. Remove or change it in Windows Security > Firewall > Advanced settings > Inbound Rules.".into())),
+        Firewall::Blocked => out.push((Level::Warn, "Windows Firewall has a rule that BLOCKS the server program. Press Go public to replace it, or change it in Windows Security > Firewall > Advanced settings > Inbound Rules.".into())),
         Firewall::Unknown(why) => out.push((Level::Info, format!("The firewall could not be read ({why})."))),
     }
 
@@ -270,7 +304,7 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
                 out.push((
                     Level::Info,
                     format!(
-                        "For friends over the internet without a VPN: forward UDP port {} in your router to this PC. Compare the router's WAN/internet address with {ip}: if they differ, the provider shares the address (common on 4G/5G) and forwarding cannot work.",
+                        "For friends over the internet without a VPN: press Go public, which asks your router to open the port, or forward UDP port {} in your router to this PC yourself. Compare the router's WAN/internet address with {ip}: if they differ, the provider shares the address (common on 4G/5G) and forwarding cannot work.",
                         r.server_port
                     ),
                 ));
@@ -297,7 +331,12 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
 }
 
 pub fn format(r: &Report) -> String {
-    findings(r)
+    format_findings(&findings(r))
+}
+
+/// Findings as lines of text, for the log and the terminal.
+pub fn format_findings(findings: &[(Level, String)]) -> String {
+    findings
         .iter()
         .map(|(level, text)| {
             let mark = match level {
@@ -360,6 +399,8 @@ mod tests {
         assert_eq!(parse_firewall("allow=2 block=0\r\n"), Firewall::Allowed(2));
         assert_eq!(parse_firewall("allow=0 block=0"), Firewall::NoRule);
         assert_eq!(parse_firewall("allow=3 block=1"), Firewall::Blocked);
+        assert_eq!(parse_firewall("allow=0 block=0 off=0"), Firewall::NoRule);
+        assert_eq!(parse_firewall("allow=0 block=0 off=1"), Firewall::Off);
         assert!(matches!(parse_firewall("something went wrong"), Firewall::Unknown(_)));
     }
 

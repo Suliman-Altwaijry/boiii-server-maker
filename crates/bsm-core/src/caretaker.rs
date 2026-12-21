@@ -1,0 +1,417 @@
+//! Looks after a running server for as long as a window or `bsm watch` is
+//! open: starts it again after a crash, keeps the router's port open and the
+//! PC awake while it is public, changes the map of a rotation the game cannot
+//! change itself, and keeps banned players out.
+
+use crate::public::{self, Opening};
+use crate::rcon::{self, Player};
+use crate::server::{self, Env, RunInfo, State, Status};
+use crate::{content, fsutil, proc};
+use std::fs::File;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How often [`Caretaker::look`] is meant to be called.
+pub const INTERVAL: Duration = Duration::from_secs(2);
+
+/// How often the player list is read while somebody wants it, and after the
+/// server did not answer.
+const PLAYERS_INTERVAL: Duration = Duration::from_secs(5);
+const PLAYERS_RETRY: Duration = Duration::from_secs(30);
+
+/// How often the router is asked again for the port of a public server. It
+/// forgets the port when it restarts.
+const RENEW_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Time the players get to see the end-of-game screen before the map changes.
+const GAME_OVER_PAUSE: Duration = Duration::from_secs(8);
+
+/// Who is in the game, or why that cannot be told.
+pub type Players = Result<Vec<Player>, String>;
+
+#[derive(Default)]
+pub struct Caretaker {
+    every_server: bool,
+    /// Held open by the one in charge.
+    lock: Option<File>,
+    watchdog: Watchdog,
+    awake: bool,
+    renewed: Option<Instant>,
+    /// Server port the router was last asked for.
+    asked_for: Option<u16>,
+    router_silent: bool,
+    players: PlayerWatch,
+}
+
+impl Caretaker {
+    /// Starts any server again after a crash, not only a public one.
+    pub fn of_every_server() -> Self {
+        Caretaker { every_server: true, ..Default::default() }
+    }
+
+    /// Only one looks after a server, even with two windows open. When that
+    /// one is closed, the next one takes over. Windows lets go of the file by
+    /// itself if the program crashes.
+    pub fn in_charge(&mut self, data_dir: &Path) -> bool {
+        if self.lock.is_none() {
+            self.lock = fsutil::open_alone(&data_dir.join("caretaker.lock")).ok();
+        }
+        self.lock.is_some()
+    }
+
+    /// Looks at the server once and does what is needed; that can take a
+    /// while. Returns the players when they were looked up: `want_players`
+    /// asks for that.
+    pub fn look(
+        &mut self,
+        env: &Env,
+        status: &Status,
+        open: Option<&Opening>,
+        want_players: bool,
+        log: &dyn Fn(&str),
+    ) -> Option<Players> {
+        if !self.in_charge(&env.data_dir) {
+            return self.players.look(env, status, want_players, None);
+        }
+        let awake = status.state != State::Stopped && (open.is_some() || self.every_server);
+        if awake != self.awake {
+            proc::keep_awake(awake);
+            self.awake = awake;
+        }
+        if open.is_none() && !self.every_server {
+            self.watchdog = Watchdog::default();
+        } else if self.repair(env, status, open, log) {
+            return None;
+        }
+        self.keep_port_open(env, status, open, log);
+        // A finished game moves a rotation with workshop maps on.
+        if server::game_ended(env) {
+            next_map(env, log);
+            return None;
+        }
+        self.players.look(env, status, want_players, Some(log))
+    }
+
+    /// Starts a crashed or frozen server again. Returns true if it did
+    /// something, so that what was seen of the server is out of date.
+    fn repair(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) -> bool {
+        let run = server::load_run(env);
+        match (self.watchdog.look(run.as_ref(), status.state, Instant::now()), &run) {
+            (Care::Nothing, _) | (Care::Restart { .. }, None) => false,
+            (Care::Restart { again, frozen }, Some(run)) => {
+                log(if frozen {
+                    "--- The server has not answered for minutes: starting it again ---"
+                } else {
+                    "--- The server stopped unexpectedly: starting it again ---"
+                });
+                // Not from the autosave a second time: that may be what crashes it.
+                let env = Env::discover(env.settings.clone());
+                if let Err(e) = server::restart_crashed(&env, run, !again, log) {
+                    log(&format!("ERROR: {e}"));
+                }
+                true
+            }
+            (Care::GiveUp, _) => {
+                log("ERROR: the server keeps crashing, so it is not started again.");
+                if open.is_some() {
+                    log("It is closed to the internet.");
+                    public::close(env, log);
+                }
+                true
+            }
+        }
+    }
+
+    fn keep_port_open(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) {
+        let Some(open) = open else {
+            (self.renewed, self.asked_for, self.router_silent) = (None, None, false);
+            return;
+        };
+        let now = Instant::now();
+        let due = now.saturating_duration_since(*self.renewed.get_or_insert(now)) >= RENEW_INTERVAL;
+        // Restarted on another port: ask at once, but not over and over.
+        let moved = status.port != open.port && self.asked_for != Some(status.port);
+        if status.state == State::Stopped || !(due || moved) {
+            return;
+        }
+        self.renewed = Some(now);
+        self.asked_for = Some(status.port);
+        let renewed = public::keep_open(env, log);
+        // Say it once, not every ten minutes.
+        if let (Err(why), false) = (&renewed, self.router_silent) {
+            log(&format!(
+                "The router could not be asked to keep the port open ({why}). Trying again every 10 minutes."
+            ));
+        }
+        self.router_silent = renewed.is_err();
+    }
+}
+
+/// A rotation with workshop maps is switched by this program rather than the
+/// game (see [`server::tool_rotates`]): restart the server on the next map.
+fn next_map(env: &Env, log: &dyn Fn(&str)) {
+    let env = Env::discover(env.settings.clone());
+    let selection = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id);
+    let tool_rotates = selection.map(|s| server::tool_rotates(&s)).unwrap_or(false);
+    if !tool_rotates || server::status(&env).state == State::Stopped {
+        return;
+    }
+    std::thread::sleep(GAME_OVER_PAUSE);
+    log("--- Game over: changing to the next map of the rotation ---");
+    if let Err(e) = server::next_map(&env, log) {
+        log(&format!("ERROR: {e}"));
+    }
+}
+
+/// Reads the player list when somebody wants to know, and removes the banned.
+#[derive(Default)]
+struct PlayerWatch {
+    next: Option<Instant>,
+    /// Players the server counted at the last look.
+    count: u32,
+}
+
+impl PlayerWatch {
+    /// `keep_out`: remove banned players, and say so there.
+    fn look(
+        &mut self,
+        env: &Env,
+        status: &Status,
+        wanted: bool,
+        keep_out: Option<&dyn Fn(&str)>,
+    ) -> Option<Players> {
+        let number = |key: &str| status.info.get(key).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        let count = number("clients").max(number("bots"));
+        if status.state != State::Running || count == 0 {
+            *self = PlayerWatch::default();
+            return Some(Ok(Vec::new()));
+        }
+        let banned = if keep_out.is_some() { rcon::banned(&env.data_dir) } else { Vec::new() };
+        let due = count != self.count || self.next.is_none_or(|next| Instant::now() >= next);
+        if !due || !(wanted || !banned.is_empty()) {
+            return None;
+        }
+        self.count = count;
+        let console = server::console(env);
+        let found = console.as_ref().map_err(|e| e.to_string());
+        let players = found.and_then(|c| c.players().map_err(|e| e.to_string()));
+        if let (Some(log), Ok(console), Ok(players)) = (keep_out, &console, &players) {
+            for player in players.iter().filter(|p| banned.iter().any(|b| b.id == p.id)) {
+                match console.kick(player) {
+                    Ok(()) => log(&format!("{} is banned and was removed.", player.name)),
+                    Err(e) => log(&format!("{} is banned: {e}", player.name)),
+                }
+            }
+        }
+        self.next = Some(Instant::now() + if players.is_ok() { PLAYERS_INTERVAL } else { PLAYERS_RETRY });
+        Some(players)
+    }
+}
+
+/// Notices when a server crashes or freezes, so that it can be started
+/// again.
+#[derive(Debug, Default)]
+struct Watchdog {
+    /// Process id and creation time of the server seen running.
+    seen: Option<(u32, u64)>,
+    /// A restart was asked for and no server has been seen since. The new one
+    /// may be gone before anybody looks.
+    restarting: bool,
+    looks_down: usize,
+    /// It has answered since it was started.
+    answered: bool,
+    /// How long the server has been there without answering.
+    silent: Duration,
+    last_look: Option<Instant>,
+    restarts: Vec<Instant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Care {
+    Nothing,
+    /// The server is gone and nobody stopped it, or it is `frozen`: start it
+    /// again. `again` if that was tried a moment ago.
+    Restart {
+        again: bool,
+        frozen: bool,
+    },
+    /// It keeps crashing; restarting does not help.
+    GiveUp,
+}
+
+impl Watchdog {
+    /// Looks at a stopped server in a row before the first restart, the second
+    /// and the third. At least two: a stop on purpose is between the first and
+    /// the second. More later on, so that whatever was in the way can pass.
+    const LOOKS: [usize; 3] = [2, 5, 15];
+    const WITHIN: Duration = Duration::from_secs(15 * 60);
+    /// Silence after which a server counts as frozen: when it has answered
+    /// before (a map change takes a minute or so), and while it loads its
+    /// first map.
+    const SILENT: Duration = Duration::from_secs(5 * 60);
+    const SILENT_AT_START: Duration = Duration::from_secs(15 * 60);
+    /// The most that counts between two looks. When a PC wakes up, its server
+    /// was asleep, not frozen.
+    const LONGEST_STEP: Duration = Duration::from_secs(10);
+
+    /// `run` is what the last start noted down; stopping the server on
+    /// purpose removes it. Only a server that this window saw running is
+    /// started again, so opening the program after a reboot starts nothing.
+    fn look(&mut self, run: Option<&RunInfo>, state: State, now: Instant) -> Care {
+        let id = run.map(|r| (r.pid, r.created));
+        let since = now.saturating_duration_since(self.last_look.replace(now).unwrap_or(now));
+        if id.is_none() && state != State::Stopped {
+            // Not started by this program, or the note could not be read just now.
+            return Care::Nothing;
+        }
+        if id.is_none() || state != State::Stopped {
+            if self.seen != id || state == State::Running {
+                self.answered = state == State::Running;
+                self.silent = Duration::ZERO;
+            }
+            self.seen = id;
+            self.restarting = false;
+            self.looks_down = 0;
+        } else if self.seen != id && !self.restarting {
+            return Care::Nothing;
+        }
+        self.restarts.retain(|t| now.saturating_duration_since(*t) < Self::WITHIN);
+        let tried = self.restarts.len();
+        let frozen = state == State::Starting;
+        let needed = match (id, state) {
+            (None, _) | (_, State::Running) => false,
+            (_, State::Stopped) => {
+                self.looks_down += 1;
+                self.looks_down >= Self::LOOKS.get(tried).copied().unwrap_or(2)
+            }
+            (_, State::Starting) => {
+                self.silent += since.min(Self::LONGEST_STEP);
+                self.silent >= if self.answered { Self::SILENT } else { Self::SILENT_AT_START }
+            }
+        };
+        if !needed {
+            return Care::Nothing;
+        }
+        (self.looks_down, self.silent) = (0, Duration::ZERO);
+        if tried >= Self::LOOKS.len() {
+            *self = Watchdog::default();
+            return Care::GiveUp;
+        }
+        self.restarts.push(now);
+        self.restarting = true;
+        Care::Restart { again: tried > 0, frozen }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn only_one_is_in_charge_and_the_next_takes_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut first, mut second) = (Caretaker::default(), Caretaker::default());
+        assert!(first.in_charge(tmp.path()) && !second.in_charge(tmp.path()));
+        assert!(first.in_charge(tmp.path()), "stays in charge");
+        drop(first);
+        assert!(second.in_charge(tmp.path()));
+        assert!(!Caretaker::default().in_charge(&tmp.path().join("missing")));
+    }
+
+    #[test]
+    fn a_crash_is_told_from_a_stop() {
+        let run = |pid: u32| RunInfo {
+            pid,
+            created: 1,
+            exe: PathBuf::new(),
+            port: 27017,
+            map: String::new(),
+            log: PathBuf::new(),
+            console_password: String::new(),
+        };
+        let start = Instant::now();
+        let mut dog = Watchdog::default();
+        // Left over from before a reboot: never seen running by this window.
+        for _ in 0..3 {
+            assert_eq!(dog.look(Some(&run(1)), State::Stopped, start), Care::Nothing);
+        }
+
+        // Stopped on purpose: the process goes first, then the note.
+        dog.look(Some(&run(2)), State::Running, start);
+        assert_eq!(dog.look(Some(&run(2)), State::Stopped, start), Care::Nothing);
+        assert_eq!(dog.look(None, State::Stopped, start), Care::Nothing);
+
+        // Looks until something is to be done; gives the number of looks too.
+        let wait = |dog: &mut Watchdog, pid: u32, now: Instant| {
+            (1..100).find_map(|n| match dog.look(Some(&run(pid)), State::Stopped, now) {
+                Care::Nothing => None,
+                care => Some((n, care)),
+            })
+        };
+        // Crashes: started again three times, each time a little later. Then it gives up.
+        dog.look(Some(&run(3)), State::Starting, start);
+        assert_eq!(wait(&mut dog, 3, start), Some((2, Care::Restart { again: false, frozen: false })));
+        // The start itself failed: the note is still the old one.
+        assert_eq!(wait(&mut dog, 3, start), Some((5, Care::Restart { again: true, frozen: false })));
+        // It started, and was gone before anybody looked.
+        assert_eq!(wait(&mut dog, 4, start), Some((15, Care::Restart { again: true, frozen: false })));
+        dog.look(Some(&run(5)), State::Running, start);
+        assert_eq!(wait(&mut dog, 5, start), Some((2, Care::GiveUp)));
+        assert_eq!(wait(&mut dog, 5, start), None, "that was the last word");
+
+        // Stopped by the user while a restart was due.
+        dog.look(Some(&run(6)), State::Running, start);
+        assert_eq!(wait(&mut dog, 6, start), Some((2, Care::Restart { again: false, frozen: false })));
+        assert_eq!(dog.look(None, State::Stopped, start), Care::Nothing);
+        assert_eq!(wait(&mut dog, 6, start), None);
+
+        // Frozen after it had answered. Loading a map is no reason yet.
+        let mut dog = Watchdog::default();
+        let frozen_after = |dog: &mut Watchdog, run: Option<&RunInfo>, step: u64| {
+            let mut now = start;
+            dog.look(run, State::Starting, now);
+            for _ in 0..1000 {
+                now += Duration::from_secs(step);
+                match dog.look(run, State::Starting, now) {
+                    Care::Nothing => {}
+                    care => return (care, now - start),
+                }
+            }
+            (Care::Nothing, Duration::ZERO)
+        };
+        let frozen = Care::Restart { again: false, frozen: true };
+        dog.look(Some(&run(8)), State::Running, start);
+        assert_eq!(frozen_after(&mut dog, Some(&run(8)), 3), (frozen, Watchdog::SILENT));
+        // A first map may take longer.
+        let mut dog = Watchdog::default();
+        assert_eq!(frozen_after(&mut dog, Some(&run(9)), 3), (frozen, Watchdog::SILENT_AT_START));
+        // The PC sleeps for an hour between two looks: 30 looks, not one.
+        let mut dog = Watchdog::default();
+        dog.look(Some(&run(8)), State::Running, start);
+        assert_eq!(frozen_after(&mut dog, Some(&run(8)), 3600).1, Duration::from_secs(30 * 3600));
+        // The next map is up in time: counts from zero.
+        let mut dog = Watchdog::default();
+        dog.look(Some(&run(8)), State::Running, start);
+        for minute in 0..60 {
+            for second in (0..60).step_by(5) {
+                let state = if minute % 4 == 0 { State::Running } else { State::Starting };
+                let at = start + Duration::from_secs(minute * 60 + second);
+                assert_eq!(dog.look(Some(&run(8)), state, at), Care::Nothing);
+            }
+        }
+        // The note cannot be read for a moment: no reason to forget anything.
+        let mut dog = Watchdog::default();
+        dog.look(Some(&run(8)), State::Running, start);
+        dog.look(None, State::Starting, start);
+        assert_eq!(frozen_after(&mut dog, Some(&run(8)), 3), (frozen, Watchdog::SILENT));
+        // Not started by this program: left alone.
+        assert_eq!(frozen_after(&mut Watchdog::default(), None, 3).0, Care::Nothing);
+
+        // A crash long after the last one starts counting again.
+        let mut dog = Watchdog { restarts: vec![start; 2], ..Default::default() };
+        let later = start + Watchdog::WITHIN * 2;
+        dog.look(Some(&run(7)), State::Running, later);
+        assert_eq!(wait(&mut dog, 7, later), Some((2, Care::Restart { again: false, frozen: false })));
+    }
+}

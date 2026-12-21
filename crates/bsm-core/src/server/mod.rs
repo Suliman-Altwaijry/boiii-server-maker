@@ -13,6 +13,7 @@ use crate::content::{self, Content, Selection};
 use crate::error::{io_ctx, Error, Result};
 use crate::fsutil;
 use crate::paths::norm;
+use crate::rcon::Rcon;
 use crate::settings::Settings;
 use crate::steam::{self, SERVER_EXE, SERVER_SUBDIR};
 use crate::{net, proc};
@@ -22,6 +23,7 @@ use std::fs;
 use std::net::Ipv4Addr;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const CLIENT_EXE: &str = "boiii.exe";

@@ -3,7 +3,6 @@
 
 use crate::error::{Error, Result};
 use crate::fsutil;
-use crate::paths::norm;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -204,23 +203,28 @@ pub fn server_link(server_dir: &Path, item: &Item) -> PathBuf {
 
 /// Makes every workshop map and mod reachable from the server folder through
 /// a link. The content itself stays where Steam put it; nothing is copied.
-/// Returns how many links were created.
+/// A link left pointing at a folder that no longer exists (the Steam library
+/// was moved, or the item was reinstalled elsewhere) is replaced.
+/// Returns how many links were created or replaced.
 pub fn link_workshop(server_dir: &Path, content: &Content, log: &dyn Fn(&str)) -> u32 {
     let mut created = 0;
     for item in content.workshop_items() {
         let link = server_link(server_dir, item);
         if fs::symlink_metadata(&link).is_ok() {
-            // Already there (a link from before, or a real folder the user made).
-            if let Some(target) = fsutil::link_target(&link) {
-                if norm(&target) != norm(&item.path) && !target.is_dir() {
-                    log(&format!(
-                        "  note: {} points to a folder that no longer exists ({}).",
-                        link.display(),
-                        target.display()
-                    ));
+            // Already there: a working link, a link to another folder that
+            // still exists, or a real folder the user made. Those stay.
+            match fsutil::remove_dangling_link(&link) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    log(&format!("  note: could not replace a broken link: {e}"));
+                    continue;
                 }
             }
-            continue;
+            log(&format!(
+                "  Replaced a broken link for \"{}\" (its old folder no longer exists).",
+                item.title
+            ));
         }
         match fsutil::make_junction(&item.path, &link) {
             Ok(()) => created += 1,
@@ -320,6 +324,7 @@ pub fn select_list(content: &Content, maps: &[String], mod_id: &str) -> Result<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::norm;
 
     fn workshop_item(
         root: &Path,
@@ -437,6 +442,54 @@ mod tests {
         assert!(fsutil::is_reparse_point(&map_link) && fsutil::is_reparse_point(&mod_link));
         assert!(map_link.join("zm_town.ff").is_file() && mod_link.join("core_mod.ff").is_file());
         assert_eq!(link_workshop(&server, &c, &|_| {}), 0, "existing links are left alone");
+    }
+
+    #[test]
+    fn broken_links_are_replaced_and_other_folders_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old_lib = tmp.path().join("old");
+        let new_lib = tmp.path().join("new");
+        let item = |id: &str, path: PathBuf| Item {
+            kind: Kind::WorkshopMap,
+            id: id.into(),
+            name: format!("zm_{id}"),
+            title: format!("Map {id}"),
+            path,
+        };
+        let server = tmp.path().join("server");
+
+        // The Steam library moved: the old link now points nowhere.
+        let old = workshop_item(&old_lib, "10", "map", "zm_10", "Map 10", true);
+        let c = Content { maps: vec![item("10", old.clone())], mods: Vec::new() };
+        assert_eq!(link_workshop(&server, &c, &|_| {}), 1);
+        fs::remove_dir_all(&old_lib).unwrap();
+        let moved = workshop_item(&new_lib, "10", "map", "zm_10", "Map 10", true);
+
+        // A link to another folder that still exists, and a real folder the user made.
+        let other = workshop_item(&tmp.path().join("other"), "20", "map", "zm_20", "Map 20", true);
+        fsutil::make_junction(&other, &server.join("usermaps").join("20").join("zone")).unwrap();
+        let real = server.join("usermaps").join("30").join("zone");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("keep.txt"), b"mine").unwrap();
+
+        let c = Content {
+            maps: vec![
+                item("10", moved.clone()),
+                item("20", workshop_item(&new_lib, "20", "map", "zm_20", "Map 20", true)),
+                item("30", workshop_item(&new_lib, "30", "map", "zm_30", "Map 30", true)),
+            ],
+            mods: Vec::new(),
+        };
+        let lines = std::cell::RefCell::new(Vec::<String>::new());
+        assert_eq!(link_workshop(&server, &c, &|l| lines.borrow_mut().push(l.to_string())), 1);
+        let link = server.join("usermaps").join("10").join("zone");
+        assert_eq!(norm(&fsutil::link_target(&link).unwrap()), norm(&moved));
+        assert!(link.join("zm_10.ff").is_file());
+        assert!(lines.borrow().iter().any(|l| l.contains("broken link") && l.contains("Map 10")));
+        let kept = fsutil::link_target(&server.join("usermaps").join("20").join("zone")).unwrap();
+        assert_eq!(norm(&kept), norm(&other), "a link to a folder that exists is the user's choice");
+        assert_eq!(fs::read(real.join("keep.txt")).unwrap(), b"mine", "real folders are never touched");
+        assert!(!fsutil::is_reparse_point(&real));
     }
 
     #[test]

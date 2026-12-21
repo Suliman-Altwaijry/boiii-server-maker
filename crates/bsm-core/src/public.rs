@@ -1,0 +1,770 @@
+//! "Go public": one step from a stopped server to one that players on the
+//! internet can join, and back.
+//!
+//! 1. [`plan`] looks at what has to change, and [`Plan::question`] puts it
+//!    in plain words for the user to agree to.
+//! 2. [`go`] sets up and starts the server, lets it through the Windows
+//!    Firewall, opens the router's port and works out the public address.
+//! 3. [`keep_open`] follows router restarts and a new address. The
+//!    [`Caretaker`](crate::caretaker::Caretaker) calls it.
+//! 4. [`stop`] stops the server and closes the router's port again.
+
+use crate::error::{io_ctx, Error, Result};
+use crate::firewall::{self, Answer};
+use crate::fsutil;
+use crate::net::{self, AddrKind};
+use crate::netcheck::{self, Firewall, Level};
+use crate::router::{is_internet_address, Router};
+use crate::server::{self, Env, SetupOptions, State};
+use crate::settings::Settings;
+use serde::{Deserialize, Serialize};
+use std::net::Ipv4Addr;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long [`go`] waits for the map to load before it reports.
+const LOADING_TIME: Duration = Duration::from_secs(120);
+
+/// A port the router forwards to this PC, as asked for by this program.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mapping {
+    /// Port on the router's internet side.
+    pub external: u16,
+    /// Seconds since 1970.
+    pub opened_at: u64,
+    /// Seconds after which the router drops it by itself. 0 = never.
+    pub lease: u32,
+}
+
+impl Mapping {
+    /// False once the router has dropped it: the port may be another device's now.
+    fn still_ours(&self, now: u64) -> bool {
+        self.lease == 0 || now < self.opened_at.saturating_add(self.lease.into())
+    }
+}
+
+/// The server is open to the internet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opening {
+    /// What players connect to, `address:port`.
+    pub address: String,
+    /// The server's port on this PC that it leads to.
+    pub port: u16,
+    /// None when no port had to be opened (a tunnel, or forwarded by hand).
+    pub mapping: Option<Mapping>,
+}
+
+/// `public.json` in the data folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    /// The user has agreed to going public before.
+    agreed: bool,
+    open: Option<Opening>,
+}
+
+/// Going public, closing and renewing never run at the same time.
+static ROUTER_WORK: Mutex<()> = Mutex::new(());
+
+fn router_work() -> MutexGuard<'static, ()> {
+    ROUTER_WORK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn file(env: &Env) -> PathBuf {
+    env.data_dir.join("public.json")
+}
+
+fn load(env: &Env) -> Saved {
+    fsutil::load_json(&file(env))
+}
+
+fn store(env: &Env, saved: &Saved) -> Result<()> {
+    io_ctx(std::fs::create_dir_all(&env.data_dir), "create", &env.data_dir)?;
+    fsutil::write_whole(&file(env), &serde_json::to_string_pretty(saved)?)
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// How players on the internet reach the server, if it is public.
+pub fn current(env: &Env) -> Option<Opening> {
+    load(env).open
+}
+
+// ----------------------------------------------------------------------------
+// Before: what changes, and asking for it.
+
+/// What going public takes on this PC.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    pub port: u16,
+    pub firewall: Firewall,
+    /// False: leave the Windows Firewall alone.
+    pub change_firewall: bool,
+    pub tunnel: Option<String>,
+    pub agreed_before: bool,
+    has_password: bool,
+    menu: bool,
+    menu_for_everyone: bool,
+}
+
+/// Looks at what has to change. Changes nothing. Takes a few seconds.
+pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
+    let settings = &env.settings;
+    let tunnel = settings.tunnel_address().map(str::to_string);
+    let firewall = if tunnel.is_some() || !change_firewall {
+        Firewall::Unknown("not looked at".into())
+    } else {
+        log("Reading the Windows firewall rules for the server...");
+        netcheck::firewall_for(&env.client_exe())
+    };
+    let status = server::status(env);
+    Plan {
+        port: status.port,
+        firewall,
+        change_firewall,
+        tunnel,
+        agreed_before: load(env).agreed,
+        has_password: !settings.password.is_empty(),
+        menu: settings.menu,
+        menu_for_everyone: settings.menu_players.is_empty(),
+    }
+}
+
+impl Plan {
+    /// The firewall keeps players out until a rule is added.
+    fn needs_rule(&self) -> bool {
+        let closed = matches!(self.firewall, Firewall::NoRule | Firewall::Blocked);
+        closed && self.change_firewall && self.tunnel.is_none()
+    }
+
+    /// Strangers can join, open the mod menu and use every cheat in it.
+    fn strangers_get_the_menu(&self) -> bool {
+        self.menu && self.menu_for_everyone && !self.has_password
+    }
+
+    /// What to ask before going public. None when there is nothing new to
+    /// agree to: then going public really is one click.
+    pub fn question(&self) -> Option<String> {
+        if self.agreed_before && !self.needs_rule() && !self.strangers_get_the_menu() {
+            return None;
+        }
+        let mut s = String::from(
+            "This starts the server and opens it to the internet, so people outside your home can join.\n\n\
+             What changes:\n",
+        );
+        match (&self.tunnel, &self.firewall) {
+            (Some(tunnel), _) => s.push_str(&format!(
+                "- Nothing on this PC or your router: players use your tunnel {tunnel}.\n"
+            )),
+            (None, firewall) => {
+                if self.needs_rule() {
+                    s.push_str(match firewall {
+                        Firewall::Blocked => {
+                            "- Windows Firewall blocks boiii.exe at the moment. The rules for boiii.exe are \
+                             replaced by one that lets players in. Windows asks for permission next.\n"
+                        }
+                        _ => "- Windows Firewall lets players reach boiii.exe. Windows asks for permission next.\n",
+                    });
+                }
+                s.push_str(&format!(
+                    "- Your router is asked to send UDP port {} to this PC. \"Stop server\" undoes that.\n",
+                    self.port
+                ));
+            }
+        }
+        s.push_str("\nGood to know:\n");
+        if self.tunnel.is_none() {
+            s.push_str("- Players can see your public internet address.\n");
+        }
+        if !self.has_password {
+            s.push_str("- No password is set: anyone who finds the server can join.\n");
+        }
+        if self.strangers_get_the_menu() {
+            s.push_str(
+                "- The mod menu is open to EVERYONE: strangers could use every cheat, kick players and end \
+                 the game. Set a password, switch the menu off, or list the names that may use it.\n",
+            );
+        } else if self.menu && !self.has_password {
+            s.push_str(
+                "- The mod menu checks player names only, and a stranger can use the same name. A password is safer.\n",
+            );
+        }
+        s.push_str("- This PC stays awake while the server is public and this program is open.\n");
+        Some(s)
+    }
+}
+
+// ----------------------------------------------------------------------------
+// Going public.
+
+/// What came of it.
+#[derive(Debug, Clone)]
+pub struct Report {
+    /// The server's port on this PC. Differs from the settings when that one was taken.
+    pub port: u16,
+    /// What players on the internet connect to. None if they cannot.
+    pub address: Option<String>,
+    /// The server answered at that address.
+    pub confirmed: bool,
+    pub findings: Vec<(Level, String)>,
+}
+
+impl Report {
+    pub fn title(&self) -> &'static str {
+        match (&self.address, self.confirmed) {
+            (Some(_), true) => "Your server is public",
+            (Some(_), false) => "Your server is open to the internet",
+            (None, _) => "The server runs, but not for the internet yet",
+        }
+    }
+}
+
+/// What the router said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RouterAnswer {
+    Silent,
+    Refused(String),
+    Open { external: u16, outside: Option<Ipv4Addr> },
+}
+
+/// Everything known about the way in from the internet.
+#[derive(Debug, Clone)]
+struct Facts {
+    port: u16,
+    /// This PC's address in the home network.
+    local_ip: Option<Ipv4Addr>,
+    /// This PC's address as a server on the internet sees it.
+    public_ip: Option<Ipv4Addr>,
+    /// That address belongs to this PC itself: there is no router in between.
+    own_address: bool,
+    router: RouterAnswer,
+    /// The server answered at the public address.
+    answered: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Verdict {
+    Open {
+        ip: Ipv4Addr,
+        port: u16,
+        confirmed: bool,
+    },
+    /// Players on the internet cannot get in; why, and what to do.
+    Closed(String),
+}
+
+impl Facts {
+    /// The address and port players would use, if there is a way in.
+    fn candidate(&self) -> Option<(Ipv4Addr, u16)> {
+        let (port, outside) = match &self.router {
+            RouterAnswer::Open { external, outside } => (*external, *outside),
+            _ => (self.port, None),
+        };
+        let ip = self.public_ip.or(outside).filter(|ip| is_internet_address(*ip))?;
+        Some((ip, port))
+    }
+
+    fn verdict(&self) -> Verdict {
+        const OTHER_WAYS: &str =
+            "Use a tunnel instead (Friends page, for example playit.gg, free), or Radmin VPN with \
+             friends you know: both work without the router.";
+        let Some((ip, port)) = self.candidate() else {
+            return Verdict::Closed(
+                "Your public internet address could not be found. Is this PC online? Friends in your home \
+                 network can join."
+                    .into(),
+            );
+        };
+        // An answer at the public address settles it, however the port got open.
+        // This PC's own address always answers here, so that proves nothing.
+        if self.own_address || self.answered {
+            return Verdict::Open { ip, port, confirmed: !self.own_address };
+        }
+        let by_hand = match self.local_ip {
+            Some(local) => format!("forward UDP port {} to {local} there by hand", self.port),
+            None => format!("forward UDP port {} to this PC there by hand", self.port),
+        };
+        match &self.router {
+            RouterAnswer::Open { outside: Some(outside), .. } if !is_internet_address(*outside) => {
+                Verdict::Closed(format!(
+                    "Your router's own address is {outside}, not a public one: your internet provider shares \
+                     one address between customers (common on 4G/5G), or there is a second router in between. \
+                     No port can be opened from here. {OTHER_WAYS}"
+                ))
+            }
+            RouterAnswer::Open { outside: Some(outside), .. } if *outside != ip => Verdict::Closed(format!(
+                "Your router's address is {outside}, but the internet sees this PC as {ip}. If a VPN is \
+                 running on this PC, switch it off and press Go public again. Otherwise your provider shares \
+                 the address. {OTHER_WAYS}"
+            )),
+            RouterAnswer::Open { .. } => Verdict::Open { ip, port, confirmed: false },
+            RouterAnswer::Silent => Verdict::Closed(format!(
+                "Your router did not answer the request to open the port. Switch on UPnP in the router's \
+                 settings and press Go public again, or {by_hand}. {OTHER_WAYS}"
+            )),
+            RouterAnswer::Refused(why) => Verdict::Closed(format!(
+                "Your router refused to open the port ({why}). Allow UPnP port forwarding in its settings, or \
+                 {by_hand}. {OTHER_WAYS}"
+            )),
+        }
+    }
+}
+
+/// Uses the next free port when another program (often the game) has the
+/// chosen one, and remembers it. A tunnel leads to a fixed port, so then the
+/// port stays and the start says what is wrong.
+fn use_free_port(env: &mut Env, log: &dyn Fn(&str)) -> Result<()> {
+    let wanted = env.settings.port;
+    if env.settings.tunnel_address().is_some() || net::port_free(wanted) {
+        return Ok(());
+    }
+    let Some(free) = net::next_free_port(wanted.saturating_add(1)) else { return Ok(()) };
+    log(&format!(
+        "UDP port {wanted} is in use on this PC (the game, perhaps); the server uses {free} instead."
+    ));
+    env.settings.port = free;
+    let mut saved = Settings::load(&env.data_dir);
+    saved.port = free;
+    saved.save(&env.data_dir)
+}
+
+/// Lets players through the Windows Firewall when the plan says so. Never
+/// fails: a server without the rule still works at home.
+fn open_firewall(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Option<(Level, String)> {
+    let hint =
+        "Players may not get in. Press Go public again, or choose Allow if Windows asks about boiii.exe.";
+    if plan.tunnel.is_some() || !plan.change_firewall {
+        return None;
+    }
+    match &plan.firewall {
+        Firewall::Unknown(why) => {
+            return Some((Level::Info, format!("The Windows Firewall could not be read ({why}). {hint}")))
+        }
+        Firewall::Allowed(_) | Firewall::Off => return None,
+        Firewall::NoRule | Firewall::Blocked => {}
+    }
+    log("Asking Windows to let players through the firewall (Windows wants your permission)...");
+    match firewall::allow(&env.client_exe(), plan.firewall == Firewall::Blocked) {
+        Ok(Answer::Added) => {
+            log("Windows Firewall now lets players reach the server.");
+            None
+        }
+        Ok(Answer::Declined) => Some((
+            Level::Warn,
+            format!("Windows Firewall was not changed, because permission was not given. {hint}"),
+        )),
+        Err(e) => Some((Level::Warn, format!("{e} {hint}"))),
+    }
+}
+
+/// Starts the server if needed and opens it to the internet. The user has
+/// agreed to [`Plan::question`] by now.
+///
+/// An error means the server does not run; then no port is left open either.
+/// When it runs but players on the internet cannot get in, the [`Report`]
+/// says why.
+pub fn go(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
+    let report = open_up(env, plan, log);
+    if report.is_err() && server::status(env).state == State::Stopped {
+        close(env, log);
+    }
+    report
+}
+
+fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
+    let mut env = env.clone();
+    let mut saved = load(&env);
+    saved.agreed = true;
+    store(&env, &saved)?;
+
+    let running = server::status(&env).state != State::Stopped;
+    let can_set_up = env.has_server_files() || env.steam_server_dir.is_some();
+    if !running && !can_set_up {
+        // Ends here, with an error that says how to get the files.
+        server::run_setup(&env, SetupOptions::default(), log)?;
+    }
+    // Early, while the user is still at the PC: setup can take a while.
+    let mut findings: Vec<_> = open_firewall(&env, plan, log).into_iter().collect();
+    if !running {
+        server::run_setup(&env, SetupOptions::default(), log)?;
+        use_free_port(&mut env, log)?;
+        server::start(&env, log)?;
+    }
+    let port = server::status(&env).port;
+
+    if let Some(tunnel) = &plan.tunnel {
+        // The router is not needed any more.
+        if saved.open.as_ref().is_some_and(|o| o.mapping.is_some()) {
+            close(&env, log);
+        }
+        saved.open = Some(Opening { address: tunnel.clone(), port, mapping: None });
+        store(&env, &saved)?;
+        findings.push((
+            Level::Info,
+            format!("Players use your tunnel address {tunnel}. Keep the tunnel program running, pointing to 127.0.0.1:{port}."),
+        ));
+        return Ok(Report { port, address: Some(tunnel.clone()), confirmed: false, findings });
+    }
+
+    log("Asking for the public address...");
+    let public_ip = netcheck::public_ip(&env.data_dir.join("tmp"));
+    let own_address = net::addresses().iter().any(|a| a.kind == AddrKind::Public && Some(a.ip) == public_ip);
+    let (router, mapping, local_ip) =
+        if own_address { (RouterAnswer::Silent, None, public_ip) } else { open_router(&env, port, log) };
+
+    log("Waiting for the map to load...");
+    let status = server::wait_until_running(&env, LOADING_TIME);
+    if status.state == State::Stopped {
+        return Err(Error::other(
+            "The server stopped while it was loading the map. The Log page and the logs folder may say why.",
+        ));
+    }
+
+    let mut facts = Facts { port, local_ip, public_ip, own_address, router, answered: false };
+    if let Some((ip, external)) = facts.candidate().filter(|_| !own_address && status.state == State::Running)
+    {
+        log("Trying the public address...");
+        let try_once = || net::query(ip.into(), external, Duration::from_millis(1500)).is_some();
+        facts.answered = try_once() || try_once();
+    }
+    let (address, confirmed) = match facts.verdict() {
+        Verdict::Open { ip, port: external, confirmed } => {
+            let address = format!("{ip}:{external}");
+            // Reachable although the router says nothing now: it may still have the port from before.
+            let mapping = mapping.or_else(|| saved.open.take()?.mapping.filter(|m| m.still_ours(now())));
+            saved.open = Some(Opening { address: address.clone(), port, mapping });
+            store(&env, &saved)?;
+            findings.insert(
+                0,
+                if confirmed {
+                    (Level::Good, "The server answers at its public address.".into())
+                } else {
+                    (
+                        Level::Info,
+                        "This PC cannot test its own public address (many routers do not allow that), so ask \
+                         one friend to join to be sure."
+                            .into(),
+                    )
+                },
+            );
+            (Some(address), confirmed)
+        }
+        Verdict::Closed(why) => {
+            // The port leads nowhere: do not leave it open.
+            close(&env, log);
+            findings.insert(0, (Level::Warn, why));
+            (None, false)
+        }
+    };
+    if status.state == State::Starting {
+        findings.push((
+            Level::Info,
+            "The map is still loading. Players can join when the header says Running.".into(),
+        ));
+    }
+    Ok(Report { port, address, confirmed, findings })
+}
+
+/// Asks the router for the port and notes it straight away, so that a crash
+/// of this program does not leave a port open that nobody knows of.
+fn open_router(
+    env: &Env,
+    port: u16,
+    log: &dyn Fn(&str),
+) -> (RouterAnswer, Option<Mapping>, Option<Ipv4Addr>) {
+    let _one_at_a_time = router_work();
+    log("Looking for your router...");
+    let Some(router) = Router::find() else {
+        log("No router answered.");
+        return (RouterAnswer::Silent, None, net::default_local_ip());
+    };
+    let local_ip = Some(router.local_ip());
+    let mut saved = load(env);
+    let before = saved.open.take().and_then(|o| o.mapping);
+    let first = before.as_ref().filter(|m| m.still_ours(now())).map_or(port, |m| m.external);
+    match router.open(port, first) {
+        Ok(open) => {
+            log(&format!("The router sends UDP port {} to this PC.", open.external));
+            let mapping = Mapping { external: open.external, opened_at: now(), lease: open.lease };
+            let outside = router.outside_address();
+            let address = format!("{}:{}", outside.unwrap_or(Ipv4Addr::UNSPECIFIED), open.external);
+            saved.open = Some(Opening { address, port, mapping: Some(mapping.clone()) });
+            if let Err(e) = store(env, &saved) {
+                log(&format!("Could not note the open port: {e}"));
+            }
+            (RouterAnswer::Open { external: open.external, outside }, Some(mapping), local_ip)
+        }
+        Err(why) => {
+            log(&format!("The router did not open the port: {why}."));
+            (RouterAnswer::Refused(why), None, local_ip)
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------
+// While it is public.
+
+/// Asks the router for the port again: it forgets it when it restarts, and
+/// after a week. Also follows a changed server port or public address.
+/// Does nothing when the server is not public or no port was opened.
+pub fn keep_open(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), String> {
+    let _one_at_a_time = router_work();
+    let Some(open) = load(env).open else { return Ok(()) };
+    let Some(mapping) = &open.mapping else { return Ok(()) };
+    let status = server::status(env);
+    if status.state == State::Stopped {
+        return Ok(());
+    }
+    let router = Router::find().ok_or("The router does not answer")?;
+    let renewed = renew(&router, &open, mapping, status.port, now())?;
+    if renewed.address != open.address {
+        log(&format!("The public address of the server is now {}. Send a new invite.", renewed.address));
+    }
+    let mut saved = load(env);
+    saved.open = Some(renewed);
+    store(env, &saved).map_err(|e| e.to_string())
+}
+
+fn renew(
+    router: &Router,
+    open: &Opening,
+    mapping: &Mapping,
+    port: u16,
+    now: u64,
+) -> std::result::Result<Opening, String> {
+    let moved = port != open.port;
+    if moved && mapping.still_ours(now) {
+        router.close(mapping.external)?;
+    }
+    let got = router.open(port, if moved { port } else { mapping.external })?;
+    let before = open.address.split(':').next().unwrap_or_default().to_string();
+    let ip = router
+        .outside_address()
+        .filter(|ip| is_internet_address(*ip))
+        .map(|ip| ip.to_string())
+        .unwrap_or(before);
+    Ok(Opening {
+        address: format!("{ip}:{}", got.external),
+        port,
+        mapping: Some(Mapping { external: got.external, opened_at: now, lease: got.lease }),
+    })
+}
+
+/// Closes the router's port and forgets the public address. The server, if
+/// it runs, stays reachable at home.
+pub fn close(env: &Env, log: &dyn Fn(&str)) {
+    let _one_at_a_time = router_work();
+    let mut saved = load(env);
+    let Some(open) = saved.open.take() else { return };
+    if let Err(e) = store(env, &saved) {
+        log(&format!("Could not save that the server is no longer public: {e}"));
+    }
+    let Some(mapping) = open.mapping.filter(|m| m.still_ours(now())) else { return };
+    let closed =
+        Router::find().ok_or("it does not answer".to_string()).and_then(|r| r.close(mapping.external));
+    match closed {
+        Ok(()) => log(&format!("Closed UDP port {} on the router.", mapping.external)),
+        Err(why) => log(&format!(
+            "UDP port {} could not be closed on the router ({why}). {}",
+            mapping.external,
+            if mapping.lease == 0 {
+                "Remove \"Boiii Server Maker\" from the port forwarding or UPnP list in the router's settings."
+            } else {
+                "The router closes it by itself within a week."
+            }
+        )),
+    }
+}
+
+/// Stops the server and closes what [`go`] opened on the router.
+pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
+    let stopped = server::stop(env, log);
+    close(env, log);
+    stopped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::router::fake::{Behaviour, FakeRouter};
+    use crate::router::LEASE_SECONDS;
+
+    const PUBLIC: Ipv4Addr = Ipv4Addr::new(51, 235, 8, 110);
+
+    fn facts() -> Facts {
+        Facts {
+            port: 27017,
+            local_ip: Some(Ipv4Addr::new(192, 168, 1, 20)),
+            public_ip: Some(PUBLIC),
+            own_address: false,
+            router: RouterAnswer::Open { external: 27017, outside: Some(PUBLIC) },
+            answered: false,
+        }
+    }
+
+    fn reason(f: &Facts) -> String {
+        match f.verdict() {
+            Verdict::Closed(why) => why,
+            open => panic!("expected no way in, got {open:?}"),
+        }
+    }
+
+    #[test]
+    fn an_open_port_is_public_and_an_answer_confirms_it() {
+        let mut f = facts();
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27017, confirmed: false });
+        f.answered = true;
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27017, confirmed: true });
+
+        // Another device had the port: players use the router's port, not the server's.
+        f.router = RouterAnswer::Open { external: 27019, outside: None };
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27019, confirmed: true });
+
+        // Forwarded by hand, on a router without UPnP.
+        f.router = RouterAnswer::Silent;
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27017, confirmed: true });
+
+        // The lookup service is down: the router knows its address too.
+        let f = Facts { public_ip: None, ..facts() };
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27017, confirmed: false });
+
+        // No router at all. An answer to this PC's own address proves nothing.
+        let f = Facts { own_address: true, router: RouterAnswer::Silent, answered: true, ..facts() };
+        assert_eq!(f.verdict(), Verdict::Open { ip: PUBLIC, port: 27017, confirmed: false });
+    }
+
+    #[test]
+    fn no_invite_is_handed_out_that_cannot_work() {
+        let shared = Ipv4Addr::new(100, 70, 1, 2);
+        let behind_nat = RouterAnswer::Open { external: 27017, outside: Some(shared) };
+        let why = reason(&Facts { router: behind_nat, ..facts() });
+        assert!(why.contains("100.70.1.2") && why.contains("shares") && why.contains("tunnel"), "{why}");
+
+        let vpn = RouterAnswer::Open { external: 27017, outside: Some(Ipv4Addr::new(81, 2, 69, 142)) };
+        let why = reason(&Facts { router: vpn, ..facts() });
+        assert!(why.contains("VPN") && why.contains("81.2.69.142"), "{why}");
+
+        let why = reason(&Facts { router: RouterAnswer::Silent, ..facts() });
+        assert!(why.contains("UPnP") && why.contains("UDP port 27017 to 192.168.1.20"), "{why}");
+        let why = reason(&Facts { router: RouterAnswer::Refused("not today".into()), ..facts() });
+        assert!(why.contains("not today"), "{why}");
+
+        let offline = Facts { public_ip: None, router: RouterAnswer::Silent, ..facts() };
+        assert!(reason(&offline).contains("online"));
+    }
+
+    fn a_plan() -> Plan {
+        Plan {
+            port: 27017,
+            firewall: Firewall::Allowed(1),
+            change_firewall: true,
+            tunnel: None,
+            agreed_before: true,
+            has_password: true,
+            menu: false,
+            menu_for_everyone: true,
+        }
+    }
+
+    #[test]
+    fn asks_only_when_there_is_something_new_to_agree_to() {
+        assert_eq!(a_plan().question(), None, "after the first time it is one click");
+
+        let first = Plan { agreed_before: false, ..a_plan() }.question().unwrap();
+        assert!(first.contains("UDP port 27017") && first.contains("public internet address"));
+        assert!(!first.contains("Firewall"), "the rule is there already: {first}");
+
+        let rule = Plan { firewall: Firewall::NoRule, ..a_plan() };
+        assert!(rule.question().unwrap().contains("lets players reach boiii.exe"));
+        let blocked = Plan { firewall: Firewall::Blocked, ..a_plan() };
+        assert!(blocked.question().unwrap().contains("replaced"));
+        assert_eq!(Plan { change_firewall: false, ..rule.clone() }.question(), None);
+        assert_eq!(Plan { firewall: Firewall::Off, ..a_plan() }.question(), None);
+
+        let tunnel = Plan { tunnel: Some("x.joinmc.link:1".into()), ..rule };
+        assert_eq!(tunnel.question(), None, "a tunnel needs neither firewall nor router");
+        let first_tunnel = Plan { agreed_before: false, ..tunnel }.question().unwrap();
+        assert!(first_tunnel.contains("x.joinmc.link:1") && !first_tunnel.contains("Firewall"));
+    }
+
+    #[test]
+    fn warns_every_time_when_strangers_would_get_the_cheats() {
+        let open_menu = Plan { menu: true, has_password: false, ..a_plan() };
+        assert!(open_menu.question().unwrap().contains("open to EVERYONE"));
+        assert_eq!(Plan { has_password: true, ..open_menu.clone() }.question(), None);
+        let names = Plan { menu_for_everyone: false, ..open_menu };
+        assert_eq!(names.question(), None);
+        assert!(Plan { agreed_before: false, ..names }.question().unwrap().contains("same name"));
+    }
+
+    fn env_in(dir: &std::path::Path, settings: Settings) -> Env {
+        Env::new(settings, dir.to_path_buf(), Vec::new())
+    }
+
+    #[test]
+    fn the_open_port_is_remembered_and_agreement_outlives_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = env_in(tmp.path(), Settings::default());
+        assert_eq!((current(&env), load(&env).agreed), (None, false));
+
+        // Forwarded by hand, so closing has nothing to ask the router.
+        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None };
+        store(&env, &Saved { agreed: true, open: Some(open.clone()) }).unwrap();
+        assert_eq!(current(&env), Some(open));
+        close(&env, &|_| {});
+        assert_eq!((current(&env), load(&env).agreed), (None, true));
+
+        std::fs::write(file(&env), "{ broken").unwrap();
+        assert_eq!(load(&env), Saved::default());
+    }
+
+    #[test]
+    fn a_dropped_port_is_not_taken_from_someone_else() {
+        let week = Mapping { external: 27017, opened_at: 1000, lease: LEASE_SECONDS };
+        assert!(week.still_ours(1000 + u64::from(LEASE_SECONDS) - 1));
+        assert!(!week.still_ours(1000 + u64::from(LEASE_SECONDS)));
+        assert!(Mapping { lease: 0, ..week }.still_ours(u64::MAX));
+    }
+
+    #[test]
+    fn renewing_follows_the_server_port_and_the_address() {
+        let fake = FakeRouter::start(Behaviour { outside: PUBLIC.to_string(), ..Default::default() });
+        let router = fake.find();
+        let mapping = Mapping { external: 27019, opened_at: 0, lease: 0 };
+        let open = Opening { address: "9.9.9.9:27019".into(), port: 27017, mapping: Some(mapping.clone()) };
+
+        // The router restarted and forgot the port; the provider gave out a new address.
+        let renewed = renew(&router, &open, &mapping, 27017, 500).unwrap();
+        assert_eq!(renewed.address, "51.235.8.110:27019", "players keep the same port");
+        assert_eq!(fake.mappings.lock().unwrap().get(&27019).map(|m| m.1), Some(27017));
+
+        // The server was restarted on another port.
+        let mapping = renewed.mapping.clone().unwrap();
+        assert_eq!((mapping.opened_at, mapping.lease), (500, LEASE_SECONDS));
+        let moved = renew(&router, &renewed, &mapping, 27030, 600).unwrap();
+        assert_eq!((moved.address.as_str(), moved.port), ("51.235.8.110:27030", 27030));
+        let ports: Vec<u16> = fake.mappings.lock().unwrap().keys().copied().collect();
+        assert_eq!(ports, [27030], "the old port is closed");
+    }
+
+    #[test]
+    fn a_taken_port_is_replaced_and_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let taken = game.local_addr().unwrap().port();
+        let settings = Settings { port: taken, ..Default::default() };
+        let mut env = env_in(tmp.path(), settings.clone());
+        use_free_port(&mut env, &|_| {}).unwrap();
+        assert_ne!(env.settings.port, taken);
+        assert_eq!(Settings::load(tmp.path()).port, env.settings.port);
+
+        // A tunnel leads to one port; moving the server would cut it off.
+        let tunnel = Settings { playit_address: "x.joinmc.link:1".into(), use_playit: true, ..settings };
+        let mut env = env_in(tmp.path(), tunnel);
+        use_free_port(&mut env, &|_| {}).unwrap();
+        assert_eq!(env.settings.port, taken);
+    }
+}

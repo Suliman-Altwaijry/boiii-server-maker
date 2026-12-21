@@ -20,6 +20,12 @@ pub fn card(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(12.0);
 }
 
+/// The example in an empty input. Dimmer than typed text, so it is not
+/// mistaken for a value that is already there.
+pub fn example(text: &str) -> RichText {
+    RichText::new(text).color(MUTED.gamma_multiply(0.7))
+}
+
 /// Secondary text: hints and explanations.
 pub fn muted(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).color(MUTED).size(13.5));
@@ -27,10 +33,19 @@ pub fn muted(ui: &mut egui::Ui, text: &str) {
 
 /// A filled call-to-action button. Returns true when clicked.
 pub fn big_button(ui: &mut egui::Ui, text: &str, fill: Color32, enabled: bool) -> bool {
+    add_big_button(ui, text, fill, enabled).clicked()
+}
+
+/// The same, with an explanation that shows while the mouse is on it.
+pub fn big_button_with_hint(ui: &mut egui::Ui, text: &str, fill: Color32, enabled: bool, hint: &str) -> bool {
+    add_big_button(ui, text, fill, enabled).on_hover_text(hint).clicked()
+}
+
+fn add_big_button(ui: &mut egui::Ui, text: &str, fill: Color32, enabled: bool) -> egui::Response {
     let button = egui::Button::new(RichText::new(text).color(Color32::WHITE).strong().size(15.5))
         .fill(fill)
         .min_size(egui::vec2(0.0, 38.0));
-    ui.add_enabled(enabled, button).clicked()
+    ui.add_enabled(enabled, button)
 }
 
 /// An on/off switch.

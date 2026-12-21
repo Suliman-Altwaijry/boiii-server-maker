@@ -2,12 +2,78 @@
 //! them, and zip extraction.
 
 use crate::error::{io_ctx, Error, Result};
+use serde::de::DeserializeOwned;
 use std::fs;
-use std::io::{Read, Seek};
-use std::os::windows::fs::MetadataExt;
+use std::io::{ErrorKind, Read, Seek, Write};
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+/// Opens a file for this program alone, as a sign to other programs. Windows
+/// takes it back by itself when the program ends or crashes.
+pub fn open_alone(path: &Path) -> std::io::Result<fs::File> {
+    fs::File::options().write(true).create(true).truncate(false).share_mode(0).open(path)
+}
+
+/// True if a file could not be opened because another program has it open.
+pub fn in_use(e: &std::io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    e.raw_os_error() == Some(ERROR_SHARING_VIOLATION)
+}
+
+/// Writes a file in one step: whoever reads it gets the old text or the new
+/// one, never half of it, and a crash, a full disk or a power cut in between
+/// leaves the old one in place.
+pub fn write_whole(path: &Path, text: &str) -> Result<()> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    let new = path.with_file_name(name);
+    let written = fs::File::create(&new).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    let moved = written.and_then(|()| replace(&new, path));
+    if moved.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    io_ctx(moved, "write", path)
+}
+
+/// Renames over an existing file. Virus scanners and backup programs hold a
+/// file for a moment; that is waited out.
+fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match fs::rename(new, path) {
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Reads a JSON file of this program. A missing one gives the defaults. So
+/// does a damaged one, which is kept next to it as `<name>.corrupt`, because
+/// the next save replaces it.
+pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let Ok(bytes) = fs::read(path) else {
+        return T::default();
+    };
+    // Some editors put an invisible mark in front of the text.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+    serde_json::from_slice(text).unwrap_or_else(|_| {
+        let mut kept = path.as_os_str().to_os_string();
+        kept.push(".corrupt");
+        let _ = fs::copy(path, kept);
+        T::default()
+    })
+}
 
 /// True for junctions and symbolic links (the entry itself, not its target).
 pub fn is_reparse_point(path: &Path) -> bool {
@@ -26,6 +92,22 @@ pub fn link_target(path: &Path) -> Option<PathBuf> {
     let s = s.strip_prefix(r"\??\").or_else(|| s.strip_prefix(r"\\?\")).unwrap_or(&s);
     let t = PathBuf::from(s);
     Some(if t.is_absolute() { t } else { path.parent()?.join(t) })
+}
+
+/// True for a junction or directory symlink whose target folder no longer
+/// exists (the folder was moved or deleted). Real folders are never dangling.
+pub fn is_dangling_link(path: &Path) -> bool {
+    is_reparse_point(path) && link_target(path).is_some_and(|t| !t.is_dir())
+}
+
+/// Removes a dangling link (only the link: its target is gone anyway), so a
+/// new one can be made. Returns false, and does nothing, for anything else.
+pub fn remove_dangling_link(path: &Path) -> Result<bool> {
+    if !is_dangling_link(path) {
+        return Ok(false);
+    }
+    io_ctx(fs::remove_dir(path), "remove the broken link", path)?;
+    Ok(true)
 }
 
 /// Creates a directory junction at `link` pointing to `target`.
@@ -245,7 +327,49 @@ pub fn extract_zip_file(zip_path: &Path, dest: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+
+    #[test]
+    fn a_reader_never_sees_half_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("list.json");
+        let long = |n: u32| serde_json::to_string(&vec![n; 20_000]).unwrap();
+        write_whole(&path, &long(0)).unwrap();
+        std::thread::scope(|s| {
+            let writer = s.spawn(|| (1..60).for_each(|n| write_whole(&path, &long(n)).unwrap()));
+            while !writer.is_finished() {
+                let seen: Vec<u32> = load_json(&path);
+                assert_eq!(seen.len(), 20_000);
+                assert!(seen.iter().all(|n| *n == seen[0]));
+            }
+        });
+        assert_eq!(load_json::<Vec<u32>>(&path)[0], 59);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A folder is in the way, so the new file cannot take its place.
+        let path = tmp.path().join("settings.json");
+        fs::create_dir_all(path.join("inside")).unwrap();
+        let error = write_whole(&path, "{}").unwrap_err().to_string();
+        assert!(error.starts_with(&format!("write {}:", path.display())), "{error}");
+        assert!(path.join("inside").is_dir());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn damaged_json_is_kept_and_an_editor_mark_is_no_damage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("list.json");
+        assert_eq!(load_json::<Vec<u32>>(&path), Vec::<u32>::new());
+        fs::write(&path, b"\xEF\xBB\xBF[1,2]").unwrap();
+        assert_eq!(load_json::<Vec<u32>>(&path), vec![1, 2]);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+        fs::write(&path, [0u8; 64]).unwrap(); // what a power cut can leave
+        assert_eq!(load_json::<Vec<u32>>(&path), Vec::<u32>::new());
+        assert_eq!(fs::read(tmp.path().join("list.json.corrupt")).unwrap(), [0u8; 64]);
+    }
 
     #[test]
     fn copy_recreates_junctions_instead_of_following_them() {
@@ -334,6 +458,17 @@ mod tests {
         let stats = copy_tree(&src, &tmp.path().join("dst"), None, &mut |_| {}).unwrap();
         assert_eq!(stats.warnings.len(), 1);
         assert!(!tmp.path().join("dst").join("link").exists());
+
+        // Only the dangling link itself is removed; real folders and working links stay.
+        let real = tmp.path().join("real");
+        fs::create_dir_all(&real).unwrap();
+        make_junction(&real, &src.join("working")).unwrap();
+        assert!(!remove_dangling_link(&real).unwrap());
+        assert!(!remove_dangling_link(&src.join("working")).unwrap());
+        assert!(!remove_dangling_link(&src.join("missing")).unwrap());
+        assert!(remove_dangling_link(&src.join("link")).unwrap());
+        assert!(fs::symlink_metadata(src.join("link")).is_err());
+        assert!(real.is_dir() && src.join("working").is_dir());
     }
 
     #[test]

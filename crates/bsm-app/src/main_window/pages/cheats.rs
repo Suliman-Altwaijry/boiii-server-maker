@@ -2,7 +2,7 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{card, muted, switch_row};
+use crate::widgets::{card, example, muted, switch_row};
 use crate::App;
 use bsm_core::net;
 use eframe::egui::{self, RichText, Rounding};
@@ -74,7 +74,7 @@ impl App {
             ui.label("Only for");
             let players = egui::TextEdit::singleline(&mut settings.menu_players)
                 .desired_width(280.0)
-                .hint_text("everyone");
+                .hint_text(example("everyone"));
             ui.add(players);
         });
         muted(ui, MENU_PLAYERS_HINT);

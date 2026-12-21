@@ -88,7 +88,35 @@ pub fn classify(adapter: &str, ip: Ipv4Addr) -> Option<AddrKind> {
     Some(AddrKind::Public)
 }
 
-/// IPv4 addresses of this PC that another player could connect to.
+/// This PC's address on the way to the internet. Nothing is sent: choosing
+/// the target of a UDP socket only looks up the route.
+pub fn default_local_ip() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(1, 1, 1, 1), 53)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+        _ => None,
+    }
+}
+
+/// Adapters that only connect this PC to programs on itself (virtual machines,
+/// WSL, containers). Nobody else can reach their addresses.
+fn is_virtual(adapter: &str) -> bool {
+    let name = adapter.to_lowercase();
+    ["vethernet", "virtualbox", "vmware", "docker", "wsl", "hyper-v"].iter().any(|v| name.contains(v))
+}
+
+/// Puts the address that leads to the internet first and drops those nobody
+/// can reach. The first kind can be on a virtual adapter: Hyper-V moves the
+/// real one there for a shared network.
+fn reachable(mut found: Vec<Addr>, main: Option<Ipv4Addr>) -> Vec<Addr> {
+    found.retain(|a| Some(a.ip) == main || !is_virtual(&a.adapter));
+    found.sort_by_key(|a| Some(a.ip) != main);
+    found
+}
+
+/// IPv4 addresses of this PC that another player could connect to, the most
+/// useful one first.
 pub fn addresses() -> Vec<Addr> {
     let mut out: Vec<Addr> = Vec::new();
     if let Ok(list) = local_ip_address::list_afinet_netifas() {
@@ -102,15 +130,20 @@ pub fn addresses() -> Vec<Addr> {
             }
         }
     }
-    out
+    reachable(out, default_local_ip())
 }
 
 /// Text a player pastes into the BOIII console (`~` key).
 pub fn connect_command(ip: &str, port: u16, password: &str) -> String {
+    connect_to(&format!("{ip}:{port}"), password)
+}
+
+/// The same for an address that already names its port (`host:port`).
+pub fn connect_to(address: &str, password: &str) -> String {
     if password.is_empty() {
-        format!("connect {ip}:{port}")
+        format!("connect {address}")
     } else {
-        format!("password {password}; connect {ip}:{port}")
+        format!("password {password}; connect {address}")
     }
 }
 
@@ -129,8 +162,8 @@ pub fn preferred(addrs: &[Addr]) -> Option<&Addr> {
         .or_else(|| addrs.first())
 }
 
-/// Plain-language explanation of how friends reach the server. The tool does
-/// not change the firewall or the router; it tells the user what to allow.
+/// Plain-language explanation of how friends reach the server, and what to
+/// allow by hand when "Go public" (see [`crate::public`]) is not used.
 pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
     let mut s = String::new();
     s.push_str("HOW FRIENDS JOIN\r\n\r\n");
@@ -158,10 +191,11 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
          communicate on the network. Choose Allow (private networks, and public if you use a VPN adapter). \
          If you never saw the question and friends time out, add an inbound rule yourself: \
          Windows Security > Firewall > Advanced settings > Inbound Rules > New Rule > Port > UDP {port} > Allow. \
-         This tool does not change firewall settings.\r\n"
+         \"Go public\" adds a rule for you.\r\n"
     ));
     s.push_str(&format!(
-        "\r\nOVER THE INTERNET WITHOUT A VPN\r\nForward UDP port {port} in your router to this PC, then friends use \
+        "\r\nOVER THE INTERNET WITHOUT A VPN\r\n\"Go public\" does this in one step: it asks your router to open the \
+         port and gives you the invite. By hand: forward UDP port {port} in your router to this PC, then friends use \
          your public IP address. This cannot work when the provider shares one public address between customers \
          (carrier-grade NAT, common on 4G/5G routers): the address shown in the router's WAN status then starts \
          with 100.64-100.127 or 10., or differs from what a \"what is my IP\" website shows. In that case use \
@@ -218,6 +252,26 @@ mod tests {
         let held_port = held.local_addr().unwrap().port();
         assert!(!port_free(held_port));
         assert_ne!(next_free_port(held_port), Some(held_port));
+    }
+
+    #[test]
+    fn invites_never_name_a_virtual_adapter() {
+        let addr = |adapter: &str, ip: [u8; 4]| {
+            let ip = Ipv4Addr::from(ip);
+            Addr { adapter: adapter.into(), ip, kind: classify(adapter, ip).unwrap() }
+        };
+        let wsl = addr("vEthernet (WSL (Hyper-V firewall))", [172, 27, 128, 1]);
+        let second = addr("Ethernet 2", [10, 0, 0, 5]);
+        let wifi = addr("Wi-Fi", [192, 168, 8, 28]);
+        let found = vec![wsl.clone(), second.clone(), wifi.clone()];
+        let list = reachable(found.clone(), Some(wifi.ip));
+        assert_eq!(list, [wifi.clone(), second.clone()]);
+        assert_eq!(preferred(&list), Some(&wifi));
+
+        // Without internet the order stays, still without the virtual one.
+        assert_eq!(reachable(found.clone(), None), [second.clone(), wifi.clone()]);
+        // A shared Hyper-V network: the virtual adapter carries the real address.
+        assert_eq!(reachable(found, Some(wsl.ip)), [wsl, second, wifi]);
     }
 
     #[test]
