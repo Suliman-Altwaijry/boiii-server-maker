@@ -1,0 +1,29 @@
+# Changelog
+
+## Unreleased
+
+**New**
+
+- **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
+- A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
+- **Start with Windows** (off by default): the server comes back after a reboot.
+- The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
+
+**Safer**
+
+- The server's remote console gets a random password at every start. Before, it had none.
+- Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside.
+- A start and a stop from two programs at once no longer leave a server running.
+
+**Fixed**
+
+- Workshop links that point to a folder that is gone are replaced.
+- A map chosen by hand wins over a rotation that starts with another map.
+- A rotation moves on with the scoreboard switched off, and skips a map that does not start.
+- Invites no longer name the address of a virtual adapter (WSL, Hyper-V, VMware, VirtualBox, Docker).
+- The status line and the map picture stay inside a narrow window.
+- Only the newest 30 server logs are kept.
+
+## 0.51.0
+
+- First public release.

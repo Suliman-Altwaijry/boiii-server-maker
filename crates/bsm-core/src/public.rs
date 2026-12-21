@@ -18,7 +18,7 @@ use crate::router::{is_internet_address, Router};
 use crate::server::{self, Env, SetupOptions, State};
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -53,6 +53,15 @@ pub struct Opening {
     pub port: u16,
     /// None when no port had to be opened (a tunnel, or forwarded by hand).
     pub mapping: Option<Mapping>,
+}
+
+impl Opening {
+    /// False for what the router said while it was not known yet whether
+    /// players can get in: its address may be one only the provider can reach.
+    fn can_be_reached(&self) -> bool {
+        // A tunnel has a name instead.
+        self.address.parse::<SocketAddrV4>().map_or(true, |a| is_internet_address(*a.ip()))
+    }
 }
 
 /// `public.json` in the data folder.
@@ -90,7 +99,7 @@ fn now() -> u64 {
 
 /// How players on the internet reach the server, if it is public.
 pub fn current(env: &Env) -> Option<Opening> {
-    load(env).open
+    load(env).open.filter(Opening::can_be_reached)
 }
 
 // ----------------------------------------------------------------------------
@@ -766,5 +775,24 @@ mod tests {
         let mut env = env_in(tmp.path(), tunnel);
         use_free_port(&mut env, &|_| {}).unwrap();
         assert_eq!(env.settings.port, taken);
+    }
+
+    #[test]
+    fn an_address_nobody_can_reach_is_never_shown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
+        for (address, shown) in [
+            ("51.235.8.110:27017", true),
+            ("abc.playit.gg:1234", true),
+            ("0.0.0.0:27017", false),
+            ("100.72.1.9:27017", false),
+            ("192.168.0.2:27017", false),
+        ] {
+            let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0 });
+            let open = Some(Opening { address: address.into(), port: 27017, mapping });
+            store(&env, &Saved { agreed: true, open: open.clone() }).unwrap();
+            assert_eq!(current(&env).is_some(), shown, "{address}");
+            assert_eq!(load(&env).open, open, "still known, so that Stop closes the port");
+        }
     }
 }
