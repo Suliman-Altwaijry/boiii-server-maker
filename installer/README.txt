@@ -61,7 +61,8 @@ takes the entry out of the startup apps.
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's
-  settings and press "Go public" again, or forward the UDP port to this PC by hand.
+  settings and press "Go public" again, or forward the UDP port to this PC
+  by hand.
 - "Your provider shares one address" (common on 4G/5G): no program can open
   a port then. Use a free UDP tunnel such as playit.gg (Friends page), or
   Radmin VPN with friends you know.
