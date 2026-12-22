@@ -2,11 +2,13 @@
 //! open: starts it again after a crash, keeps the router's port open and the
 //! PC awake while it is public, changes the map of a rotation the game cannot
 //! change itself, keeps banned players out, shows the state on Discord, and
-//! does what the Automation page promises.
+//! does what the Automation page promises. A public server also gets the new
+//! version of its Workshop map when Steam has it.
 
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
 use crate::left_out::Part;
+use crate::newer::{self, Newer};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::script_errors::{ScriptError, Watch};
@@ -79,6 +81,7 @@ pub struct Caretaker {
     /// The map being played and its title.
     title: (String, String),
     scripts: Watch,
+    versions: newer::Watch,
     /// Parts that ended the map once and were given another chance, and when.
     warned: Vec<(Part, Instant)>,
 }
@@ -131,12 +134,13 @@ impl Caretaker {
         }
         self.keep_port_open(env, status, open, log);
         self.look_for_script_errors(env, log);
+        self.look_for_newer_versions(env, status, log);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);
             return None;
         }
-        if self.steer(env, status, log) {
+        if self.steer(env, status, open.is_some() || self.every_server, log) {
             return None;
         }
         let shown = !env.settings.discord_webhook.is_empty();
@@ -172,12 +176,33 @@ impl Caretaker {
         }
     }
 
+    /// Maps and mods of the running server that have a newer version.
+    pub fn newer_versions(&self) -> &[Newer] {
+        &self.versions.found
+    }
+
+    fn look_for_newer_versions(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        // While a map loads it does not answer, and that is no new server.
+        if status.state == State::Starting {
+            return;
+        }
+        let run = server::load_run(env).filter(|_| status.managed && status.state == State::Running);
+        let Some(run) = run else {
+            self.versions = newer::Watch::default();
+            return;
+        };
+        for newer in self.versions.look(env, &run, &self.scripts.outdated, Instant::now()) {
+            log(&newer.explain());
+        }
+    }
+
     /// Restarts, stops and messages by the clock. Returns true if what was
     /// seen of the server is out of date now.
-    fn steer(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
+    fn steer(&mut self, env: &Env, status: &Status, cared_for: bool, log: &dyn Fn(&str)) -> bool {
         let seen = Seen {
             running: status.state == State::Running,
             players: count_players(status),
+            outdated: cared_for && self.versions.waits_for_restart(),
             started: server::load_run(env).map_or(0, |run| proc::since_1970(run.created)),
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             offset: autopilot::clock_offset(),
@@ -191,8 +216,12 @@ impl Caretaker {
                 }
                 return false;
             }
-            Some(Step::Restart) => {
-                log("--- Daily restart: nobody is playing ---");
+            Some(step @ (Step::Restart | Step::Renew)) => {
+                log(if step == Step::Renew {
+                    "--- Nobody is playing: starting the server with the new version of its map ---"
+                } else {
+                    "--- Daily restart: nobody is playing ---"
+                });
                 let done = server::restart(&Env::discover(env.settings.clone()), log);
                 if done.is_err() {
                     self.unfinished = true;

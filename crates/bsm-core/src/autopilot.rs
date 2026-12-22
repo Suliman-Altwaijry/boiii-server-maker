@@ -17,6 +17,8 @@ const YOUNGEST: i64 = 60 * 60;
 pub struct Seen {
     pub running: bool,
     pub players: u32,
+    /// A public server plays a map that is out of date.
+    pub outdated: bool,
     /// When the server was started, in seconds since 1970.
     pub started: u64,
     /// The time now, in seconds since 1970, and what this PC's clock adds to it.
@@ -26,7 +28,10 @@ pub struct Seen {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
+    /// It is the hour for it.
     Restart,
+    /// With the new version of its map.
+    Renew,
     Stop,
     Say(String),
 }
@@ -57,6 +62,10 @@ impl Autopilot {
         if minutes > 0 && empty >= Duration::from_secs(minutes * 60) {
             self.empty_since = None;
             return Some(Step::Stop);
+        }
+        if seen.outdated && empty >= EMPTY_BEFORE_RESTART {
+            self.empty_since = None;
+            return Some(Step::Renew);
         }
         if s.daily_restart && empty >= EMPTY_BEFORE_RESTART && restart_is_due(s.restart_hour, seen) {
             self.empty_since = None;
@@ -130,7 +139,14 @@ mod tests {
     const MIDNIGHT: i64 = 20_809 * DAY;
 
     fn seen(players: u32, started: i64, time: i64) -> Seen {
-        Seen { running: true, players, started: started as u64, time: time as u64, offset: 0 }
+        Seen {
+            running: true,
+            players,
+            outdated: false,
+            started: started as u64,
+            time: time as u64,
+            offset: 0,
+        }
     }
 
     #[test]
@@ -168,6 +184,19 @@ mod tests {
         assert!(!restart_is_due(5, &seen(0, ten_to, ten_to + 900)));
         assert!(restart_is_due(5, &seen(0, ten_to, ten_to + 2 * HOUR)));
         assert!(!restart_is_due(5, &seen(0, 0, MIDNIGHT)), "the start is not known");
+    }
+
+    #[test]
+    fn a_new_version_of_the_map_waits_for_the_players() {
+        let s = Settings::default();
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let seen = |players, outdated| Seen { outdated, ..seen(players, 1, 2) };
+        assert_eq!(pilot.look(&s, &seen(0, false), at(0)), None);
+        assert_eq!(pilot.look(&s, &seen(1, true), at(100)), None, "somebody plays");
+        assert_eq!(pilot.look(&s, &seen(0, true), at(200)), None, "they may come back");
+        assert_eq!(pilot.look(&s, &seen(0, true), at(260)), Some(Step::Renew));
     }
 
     #[test]

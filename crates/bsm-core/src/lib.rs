@@ -23,6 +23,7 @@ pub mod left_out;
 mod natpmp;
 pub mod net;
 pub mod netcheck;
+pub mod newer;
 pub mod paths;
 pub mod payload;
 pub mod proc;

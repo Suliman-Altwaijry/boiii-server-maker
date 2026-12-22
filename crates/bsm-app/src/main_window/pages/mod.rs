@@ -402,6 +402,30 @@ impl App {
         });
     }
 
+    /// Names the Workshop map or mod that is out of date.
+    fn newer_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // One is enough at a time; those that only need a restart come first.
+        let here = self.newer.iter().find(|newer| newer.here);
+        let Some(newer) = here.or(self.newer.first()) else { return };
+        let mut text = newer.explain();
+        if newer.here && self.public.is_some() {
+            text.push_str(" That happens by itself when nobody is playing.");
+        }
+        notice(ui, icons::DOWNLOAD, &text, WARN, |ui| {
+            if newer.here {
+                if button_if(ui, self.busy.is_none(), icons::RESTART, "Restart now").clicked() {
+                    actions.push(Action::Restart);
+                }
+                return;
+            }
+            let hint = "Steam updates it while it runs. If nothing is listed there, open the map's page \
+                        in the Workshop, unsubscribe and subscribe again.";
+            if button(ui, icons::DOWNLOAD, "Steam's downloads").on_hover_text(hint).clicked() {
+                actions.push(Action::OpenUrl("steam://open/downloads".into()));
+            }
+        });
+    }
+
     /// Says what a restart of the server would mend: a map that ended, parts
     /// that are left out, or settings that it does not follow yet.
     pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -410,6 +434,9 @@ impl App {
         }
         if !self.left_out.is_empty() {
             self.left_out_notice(ui, actions);
+        }
+        if self.running() {
+            self.newer_notice(ui, actions);
         }
         let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
         if !self.running() || !self.started_with.as_ref().is_some_and(changed) {

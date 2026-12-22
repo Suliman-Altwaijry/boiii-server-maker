@@ -125,6 +125,11 @@ To get more, subscribe in the Steam Workshop, let Steam finish downloading,
 and press F5. Workshop content is linked into the server folder, never
 copied.
 
+When a map gets a new version, players who have it cannot join a server with
+the old one. The window says so. Once Steam has updated the map on this PC, a
+public server restarts with it when nobody is playing; for other servers,
+press "Restart now".
+
 There are two kinds of mods (Mods page):
 
 Script mods   .gsc files that run on the server. Switch on as many as you

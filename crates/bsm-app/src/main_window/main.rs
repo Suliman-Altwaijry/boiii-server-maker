@@ -29,6 +29,7 @@ use background::Message;
 use bsm_core::content::Item;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
+use bsm_core::newer::Newer;
 use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
 use bsm_core::saves::Save;
@@ -162,6 +163,8 @@ struct App {
     script_errors: Vec<(ScriptError, Option<String>)>,
     /// Parts that the server goes without, because they ended the map.
     left_out: Vec<LeftOut>,
+    /// Maps and mods of the running server that have a newer version.
+    newer: Vec<Newer>,
     /// What had the keyboard's focus before a dialog came up.
     focus: Option<egui::Id>,
     /// The message being typed for the players.
@@ -244,6 +247,7 @@ impl App {
             vitals: None,
             started_with: None,
             script_errors: Vec::new(),
+            newer: Vec::new(),
             left_out: Vec::new(),
             focus: None,
             message: String::new(),

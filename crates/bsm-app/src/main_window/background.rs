@@ -8,6 +8,7 @@ use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
+use bsm_core::newer::Newer;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Status};
@@ -45,6 +46,8 @@ pub enum Message {
     StartedWith(Option<Box<Settings>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
+    /// Maps and mods of the running server that have a newer version.
+    Newer(Vec<Newer>),
     /// Mistakes in the scripts of the running server.
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
@@ -117,6 +120,7 @@ impl App {
         let mut last_start: Option<Settings> = None;
         let mut last_left_out = Vec::new();
         let mut last_errors = 0;
+        let mut last_newer = Vec::new();
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -162,6 +166,10 @@ impl App {
             if left_out != last_left_out {
                 let _ = tx.send(Message::LeftOut(left_out.clone()));
                 last_left_out = left_out;
+            }
+            if care.newer_versions() != last_newer {
+                last_newer = care.newer_versions().to_vec();
+                let _ = tx.send(Message::Newer(last_newer.clone()));
             }
             let errors = care.script_errors();
             if errors.len() != last_errors {
@@ -314,6 +322,7 @@ impl App {
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
+                Message::Newer(newer) => self.newer = newer,
                 Message::ScriptErrors(errors) => {
                     if errors.len() > self.script_errors.len() {
                         self.toast("A script has a mistake. The Mods page says which one");

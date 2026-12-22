@@ -3,7 +3,7 @@
 //! map does not have, a function that could not be replaced, and errors while
 //! the game runs. Some of them end the map.
 
-use crate::fsutil;
+use crate::{fsutil, newer};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -241,6 +241,9 @@ pub struct Watch {
     log: PathBuf,
     read_to: u64,
     pub found: Vec<ScriptError>,
+    /// Maps and mods, as title and id, that BOIII calls older than the ones in
+    /// the Workshop.
+    pub outdated: Vec<(String, String)>,
 }
 
 impl Watch {
@@ -251,6 +254,11 @@ impl Watch {
             *self = Watch { log: log.to_path_buf(), ..Watch::default() };
         }
         let Ok(text) = self.new_text() else { return Vec::new() };
+        for item in newer::warned_about(&text) {
+            if !self.outdated.contains(&item) {
+                self.outdated.push(item);
+            }
+        }
         let mut new = Vec::new();
         for error in parse(&text) {
             if self.found.len() < MOST && !self.found.contains(&error) {

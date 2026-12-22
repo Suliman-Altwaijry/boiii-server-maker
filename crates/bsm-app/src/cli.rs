@@ -4,8 +4,8 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, left_out, net, netcheck, paths, public, rcon, rules, scores, script_mods, server_log, steamcmd,
-    Error,
+    crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, server_log,
+    steamcmd, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -239,6 +239,11 @@ fn print_status(env: &Env) -> State {
         println!("{out}");
     }
     println!("{}", st.summary());
+    if st.state == State::Running {
+        for newer in newer::now(env) {
+            println!("Note: {}", newer.explain());
+        }
+    }
     if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
         println!("BOIII's report about it: {}", report.display());
     }

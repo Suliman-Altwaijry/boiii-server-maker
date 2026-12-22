@@ -257,15 +257,20 @@ impl Content {
     /// The Workshop maps and the mod that players of this server need, as
     /// title and id.
     pub fn needed_by_players(&self, s: &crate::settings::Settings) -> Vec<(String, String)> {
+        self.played_by(s).into_iter().map(|item| (item.title, item.id)).collect()
+    }
+
+    /// The Workshop maps and the mod of a server with these settings.
+    pub fn played_by(&self, s: &crate::settings::Settings) -> Vec<Item> {
         let play_list = s.play_list();
         let maps = play_list
             .iter()
             .filter_map(|name| self.maps.iter().find(|m| m.kind == Kind::WorkshopMap && m.name == *name));
         let mods = self.mods.iter().filter(|m| !s.mod_id.is_empty() && m.id == s.mod_id);
-        let mut items: Vec<(String, String)> = Vec::new();
+        let mut items: Vec<Item> = Vec::new();
         for item in maps.chain(mods) {
-            if !items.iter().any(|(_, id)| *id == item.id) {
-                items.push((item.title.clone(), item.id.clone()));
+            if !items.iter().any(|known| known.id == item.id) {
+                items.push(item.clone());
             }
         }
         items

@@ -15,6 +15,7 @@
 - **Automation** page: restart every day while nobody plays (tried again if the server does not come back), stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
 - **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
 - A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
+- **A Workshop map with a newer version no longer locks players out unnoticed.** Whoever has the newer one cannot join. The window, `bsm status` and `bsm watch` now say so. As soon as Steam has the new files on this PC, a public server (and one that `bsm watch` looks after) restarts with them when nobody is playing, and other servers get a "Restart now".
 - **Start with Windows** (off by default): the server comes back after a reboot.
 - The top of the window says what a running job is doing, and how much of a long copy is done.
 - The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
