@@ -701,7 +701,7 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE | nwg::WindowFlags::MINIMIZE_BOX)
         .build(&mut app.window)?;
     if let Some(window) = app.window.handle.hwnd() {
-        window_icon::set(window.cast());
+        window_icon::set(window as isize);
     }
     nwg::Notice::builder().parent(&app.window).build(&mut app.notice)?;
     nwg::Font::builder().family("Consolas").size(15).build(&mut app.mono)?;

@@ -304,7 +304,7 @@ impl App {
             Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as HWND,
             _ => std::ptr::null_mut(),
         };
-        bsm_core::window_icon::set(window);
+        bsm_core::window_icon::set(window as isize);
         let mut app = App {
             window,
             saved: settings.clone(),

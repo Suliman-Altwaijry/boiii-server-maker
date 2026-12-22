@@ -364,7 +364,7 @@ fn install_window(defaults: Options, there: Option<Copy>) -> Result<(), nwg::Nwg
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE)
         .build(&mut ui.window)?;
     if let Some(window) = ui.window.handle.hwnd() {
-        window_icon::set(window.cast());
+        window_icon::set(window as isize);
     }
     nwg::FileDialog::builder()
         .title("Install folder")
