@@ -499,6 +499,11 @@ fn or_get_server_files<T>(
 }
 
 fn setup_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, repair: bool) -> JobResult {
+    if repair && server::status(env).stopped_by.is_some() {
+        // Nobody can be on it, and it holds the files open. What ended the map
+        // is over then, also if it is gone already.
+        server::stop(env, log)?;
+    }
     let options = SetupOptions { repair, ..SetupOptions::default() };
     let then = "start again. Without the Steam client use \"Download with steamcmd\".";
     ensure_setup(env, options, log, tx, then).map(drop)

@@ -13,6 +13,7 @@ use crate::content::{self, Content, Selection};
 use crate::error::{io_ctx, Error, Result};
 use crate::fsutil::{self, size_text};
 use crate::game_crash::{self, GameCrash};
+use crate::game_error::{self, GameError};
 use crate::left_out::{self, Cause, LeftOut, Part};
 use crate::paths::norm;
 use crate::rcon::Rcon;

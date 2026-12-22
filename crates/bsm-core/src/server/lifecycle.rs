@@ -39,20 +39,31 @@ pub struct Status {
     pub managed: bool,
     pub info: BTreeMap<String, String>,
     pub log: Option<PathBuf>,
-    /// The mistake in a script, or the crash of the game, that ended the map.
+    /// The mistake in a script, the crash or the error of the game that ended the map.
     /// Nobody can join until the server starts again.
     pub stopped_by: Option<Culprit>,
+}
+
+/// How a map ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    /// A mistake in a script.
+    Mistake,
+    /// The game crashed while the script ran. That need not be its fault.
+    Crash,
+    /// The game gave up by itself. `files`: one of its files is missing or
+    /// damaged. Otherwise the map and the scripts are too much for it.
+    GameError { files: bool },
 }
 
 /// What ended the map, and the part that brings the script it happened in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Culprit {
-    /// For a crash without a known script, the file is empty.
+    /// Without a known script, the file is empty.
     pub error: ScriptError,
     /// None for a script of the game, or one put there by hand.
     pub part: Option<Part>,
-    /// The game crashed while the script ran. That need not be its fault.
-    pub crash: bool,
+    pub how: How,
     /// BOIII's own report of the crash.
     pub report: Option<PathBuf>,
 }
@@ -61,22 +72,39 @@ impl Culprit {
     pub fn new(env: &Env, error: ScriptError) -> Culprit {
         let script_mod = script_mods::owner(&env.server_dir, &error.file).map(Part::ScriptMod);
         let part = script_mod.or_else(|| Part::of_own_script(&error.file));
-        Culprit { error, part, crash: false, report: None }
+        Culprit { error, part, how: How::Mistake, report: None }
     }
 
     fn of_crash(env: &Env, crash: GameCrash) -> Culprit {
         let file = crash.script.unwrap_or_default();
         let error = ScriptError { file, line: 0, text: crash.what, stops: true };
-        Culprit { crash: true, report: crash.report, ..Culprit::new(env, error) }
+        Culprit { how: How::Crash, report: crash.report, ..Culprit::new(env, error) }
+    }
+
+    fn of_game_error(env: &Env, GameError { what, files }: GameError) -> Culprit {
+        let error = ScriptError { file: String::new(), line: 0, text: what, stops: true };
+        Culprit { how: How::GameError { files }, ..Culprit::new(env, error) }
+    }
+
+    /// Nobody knows which script it was, so any of the extras can be the
+    /// reason, or none.
+    pub fn can_be_any(&self) -> bool {
+        self.part.is_none() && self.can_repeat_without_the_part()
+    }
+
+    /// Also without the part that was named, if there is one.
+    pub(super) fn can_repeat_without_the_part(&self) -> bool {
+        matches!(self.how, How::Crash | How::GameError { files: false })
     }
 
     /// What happened, as a sentence.
     pub fn explain(&self) -> String {
         let what = self.error.describe();
-        match (self.crash, self.error.file.is_empty()) {
-            (false, _) => format!("A mistake in {} ended the map: {what}", self.whose()),
-            (true, true) => format!("The server crashed: {what}"),
-            (true, false) => format!("The server crashed while {} was running: {what}", self.whose()),
+        match (self.how, self.error.file.is_empty()) {
+            (How::Mistake, _) => format!("A mistake in {} ended the map: {what}", self.whose()),
+            (How::Crash, true) => format!("The server crashed: {what}"),
+            (How::Crash, false) => format!("The server crashed while {} was running: {what}", self.whose()),
+            (How::GameError { .. }, _) => format!("The game ended the map: {what}"),
         }
     }
 
@@ -86,17 +114,17 @@ impl Culprit {
     pub fn way_out(&self, out: &[LeftOut], settings: &Settings) -> Vec<Part> {
         match &self.part {
             Some(part) => Some(part.clone()).filter(|part| part.wanted(settings)).into_iter().collect(),
-            None if self.crash => left_out::in_use(out, settings),
+            None if self.can_be_any() => left_out::in_use(out, settings),
             None => Vec::new(),
         }
     }
 
     /// Why that is left out then.
     pub fn cause(&self) -> Cause {
-        match (self.crash, &self.part) {
-            (false, _) => Cause::Mistake,
-            (true, Some(_)) => Cause::Crash,
-            (true, None) => Cause::Suspicion,
+        match (self.how, &self.part) {
+            (How::Mistake, _) => Cause::Mistake,
+            (_, Some(_)) => Cause::Crash,
+            (_, None) => Cause::Suspicion,
         }
     }
 
@@ -117,7 +145,7 @@ impl Culprit {
 impl Status {
     pub fn summary(&self) -> String {
         if let Some(culprit) = &self.stopped_by {
-            let state = if culprit.crash { "CRASHED" } else { "NO MAP" };
+            let state = if culprit.how == How::Crash { "CRASHED" } else { "NO MAP" };
             return format!("Server: {state}, nobody can join. {}", culprit.explain());
         }
         match self.state {
@@ -248,7 +276,8 @@ pub fn status(env: &Env) -> Status {
     }
     let mistake = log.as_deref().and_then(script_errors::what_stopped_the_map);
     let crash = || Some(Culprit::of_crash(env, game_crash::find(log.as_deref()?, pid.is_none())?));
-    let stopped_by = mistake.map(|error| Culprit::new(env, error)).or_else(crash);
+    let game_error = || Some(Culprit::of_game_error(env, game_error::find(log.as_deref()?, pid.is_none())?));
+    let stopped_by = mistake.map(|error| Culprit::new(env, error)).or_else(crash).or_else(game_error);
     let (state, port) = match pid {
         Some(_) => (State::Starting, port),
         None => (State::Stopped, env.settings.port),
@@ -380,7 +409,7 @@ pub fn restart_without_culprit(env: &Env, status: &Status, log: &dyn Fn(&str)) -
     if !left_out::add(&env.data_dir, part, &culprit.error.describe(), culprit.cause())? {
         return Ok(false);
     }
-    let what = if culprit.crash { "The server crashed" } else { "A mistake ended the map" };
+    let what = if culprit.how == How::Crash { "The server crashed" } else { "A mistake ended the map" };
     log(&format!("--- {what}: starting again without {} ---", part.name()));
     restart_now(env, &run, false, log)
 }
@@ -534,8 +563,9 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             let error = server.last_words();
             let error = error.map(|code| format!(" Windows error 0x{code:08X}.")).unwrap_or_default();
             let tail = log_tail(&log_path, 15);
+            let why = game_error::find(&log_path, true).map(|e| format!(" {}", e.what)).unwrap_or_default();
             return Err(Error::Other(format!(
-                "boiii.exe exited right after starting.{error}{}\r\nFull log: {}",
+                "boiii.exe exited right after starting.{why}{error}{}\r\nFull log: {}",
                 if tail.is_empty() { String::new() } else { format!("\r\nLast output:\r\n{tail}") },
                 log_path.display()
             )));
@@ -607,7 +637,7 @@ pub fn wait_and_mend(env: &Env, timeout: Duration, log: &dyn Fn(&str)) -> Result
         }
         // Gone without a word, or a crash that names nobody.
         let crashed = match &status.stopped_by {
-            Some(culprit) => culprit.crash,
+            Some(culprit) => culprit.can_repeat_without_the_part(),
             None => status.state == State::Stopped && load_run(env).is_some(),
         };
         if crashed && without_extras {

@@ -1155,6 +1155,52 @@ fn a_crash_is_told_from_a_map_that_loads() {
 }
 
 #[test]
+fn an_error_of_the_game_is_no_map_that_loads() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings { menu: true, ..plain() });
+    let log = f.data.join("server-1.log");
+    let run = RunInfo {
+        pid: u32::MAX - 5,
+        created: 1,
+        exe: env.client_exe(),
+        port: 1,
+        map: "zm_zod".into(),
+        log: log.clone(),
+        console_password: String::new(),
+        announced: false,
+    };
+    fs::create_dir_all(&f.data).unwrap();
+    lifecycle::save_run(&env, &run).unwrap();
+    let ended_by = |help: &str| {
+        let text = format!("[Com][Error] Called from 0x1 with message: \"^1{help}\n^3Fix: ^7Use fewer mods together.\n\n^7Error: EXE_ERR\", code: 2\n\n");
+        fs::write(&log, text).unwrap();
+        status(&env)
+    };
+    let st = ended_by("Too many map and mod files are loaded at once.");
+    assert_eq!(
+        st.summary(),
+        "Server: NO MAP, nobody can join. The game ended the map: Too many map and mod files are loaded at \
+         once (EXE_ERR). Use fewer mods together."
+    );
+    // Perhaps it can go on without the menu.
+    let culprit = st.stopped_by.clone().unwrap();
+    assert!(culprit.can_be_any() && culprit.cause() == Cause::Suspicion);
+    assert_eq!(culprit.way_out(&[], &env.settings), [Part::Menu]);
+    assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap());
+
+    // With a damaged file, it cannot.
+    let culprit = ended_by("A game file is missing or damaged.").stopped_by.unwrap();
+    assert!(!culprit.can_be_any() && culprit.way_out(&[], &env.settings).is_empty());
+    assert!(culprit.explain().contains("Repair files"));
+
+    // What names more is told first.
+    let mistake = "*****GSC LINK ERROR*****\n  File: custom_scripts/zm/a.gsc\n  Error: Unresolved external\n*****\n********\n";
+    let before = fs::read_to_string(&log).unwrap();
+    fs::write(&log, format!("{before}{mistake}")).unwrap();
+    assert_eq!(status(&env).stopped_by.unwrap().how, How::Mistake);
+}
+
+#[test]
 fn what_is_left_out_is_not_in_the_server_folder() {
     let f = fake(true, true, true);
     let source = f.data.join("import/heads");

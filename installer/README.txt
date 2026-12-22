@@ -275,8 +275,12 @@ perks, and starting points.
 With everything switched off the server runs a normal game and no extra script
 is placed in the server folder.
 
-If the server stays at "loading the map"
-----------------------------------------
+If it says "No map" or "Crashed", or stays at "loading the map"
+---------------------------------------------------------------
+Nobody can join then. The notice in the window says why, as far as BOIII says
+it: a mistake in a script, a crash, too much for the game (a big map with many
+mods), or a damaged file. Its buttons are the way out.
+
 A power cut or a full disk during setup can leave game files in the server
 folder with the right size but damaged content. Stop the server and press
 "Repair files" (command line: bsm setup --repair). It compares every game

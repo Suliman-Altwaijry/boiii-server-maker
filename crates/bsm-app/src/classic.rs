@@ -464,7 +464,7 @@ impl App {
         }
         self.run_job("Start again", |env, log, _| {
             let status = server::status(env);
-            let done = match status.stopped_by.as_ref().is_some_and(|c| c.crash && c.part.is_none()) {
+            let done = match status.stopped_by.as_ref().is_some_and(Culprit::can_be_any) {
                 true => server::restart_without_extras(env, &status, log)?,
                 false => server::restart_without_culprit(env, &status, log)?,
             };

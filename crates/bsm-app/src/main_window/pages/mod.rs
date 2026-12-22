@@ -6,7 +6,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
-use bsm_core::server::{Culprit, State};
+use bsm_core::server::{Culprit, How, State};
 use bsm_core::VERSION;
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -197,7 +197,7 @@ impl App {
     fn status_line(&self) -> StatusLine {
         let line = |color, icon, headline| StatusLine { color, icon, headline };
         if let Some(culprit) = self.culprit() {
-            return line(BAD, icons::ERROR, if culprit.crash { "Crashed" } else { "No map" });
+            return line(BAD, icons::ERROR, if culprit.how == How::Crash { "Crashed" } else { "No map" });
         }
         match self.status.as_ref().map(|s| s.state) {
             None => line(MUTED, icons::CLOCK, "Checking"),
@@ -261,9 +261,10 @@ impl App {
         }
         let Some(status) = &self.status else { return };
         if let Some(culprit) = &status.stopped_by {
-            let text = match culprit.crash {
-                true => "The server crashed. Nobody can join.",
-                false => "A mistake in a script ended the map. Nobody can join.",
+            let text = match culprit.how {
+                How::Crash => "The server crashed. Nobody can join.",
+                How::Mistake => "A mistake in a script ended the map. Nobody can join.",
+                How::GameError { .. } => "The game ended the map. Nobody can join.",
             };
             ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
             return;
@@ -331,7 +332,7 @@ impl App {
         push(named(star, hint).on_hover_text(hint).clicked(), Action::Favorite);
     }
 
-    /// What ended the map, a mistake or a crash, if that is why there is none.
+    /// What ended the map, if that is why there is none.
     fn culprit(&self) -> Option<&Culprit> {
         self.status.as_ref()?.stopped_by.as_ref()
     }
@@ -340,8 +341,8 @@ impl App {
     fn culprit_notice(&self, ui: &mut egui::Ui, culprit: &Culprit, actions: &mut Vec<Action>) {
         // Without what was switched off by hand meanwhile.
         let parts = culprit.way_out(&self.left_out, &self.settings);
-        let label = match (&culprit.part, culprit.crash) {
-            (Some(Part::ScriptMod(_)), false) => "Switch it off and restart",
+        let label = match (&culprit.part, culprit.how) {
+            (Some(Part::ScriptMod(_)), How::Mistake) => "Switch it off and restart",
             (Some(_), _) => "Leave it out and restart",
             (None, _) => "Restart without extras",
         };
@@ -349,14 +350,14 @@ impl App {
             "Without {}. Your settings stay as they are, and \"Use it again\" brings it back.",
             left_out::names(&parts)
         );
-        let text = match (culprit.crash, culprit.error.file.is_empty()) {
-            (false, _) => culprit.explain(),
-            (true, true) => {
+        let text = match (culprit.how, culprit.error.file.is_empty()) {
+            (How::Mistake | How::GameError { .. }, _) => culprit.explain(),
+            (How::Crash, true) => {
                 "The server crashed, and BOIII does not say in which script. The Log page has the \
                              details."
                     .into()
             }
-            (true, false) => format!(
+            (How::Crash, false) => format!(
                 "The server crashed while {} was running. The Log page has the details.",
                 culprit.whose()
             ),
@@ -365,14 +366,20 @@ impl App {
             let idle = self.busy.is_none();
             if !parts.is_empty() {
                 let without = button_if(ui, idle, icons::RESTART, label);
-                let without = if culprit.crash { without.on_hover_text(hint) } else { without };
+                let mistake = culprit.how == How::Mistake;
+                let without = if mistake { without } else { without.on_hover_text(hint) };
                 if without.clicked() {
                     let why = culprit.error.describe();
                     actions.push(Action::RestartWithout(parts, why, culprit.cause()));
                 }
             }
+            if culprit.how == (How::GameError { files: true })
+                && button_if(ui, idle, icons::REPAIR, "Repair files").clicked()
+            {
+                actions.push(Action::Repair);
+            }
             // A crash may have been the only one.
-            let again = culprit.crash || culprit.part.is_none();
+            let again = culprit.how == How::Crash || culprit.part.is_none();
             if again && button_if(ui, idle, icons::RESTART, "Restart").clicked() {
                 actions.push(Action::Restart);
             }

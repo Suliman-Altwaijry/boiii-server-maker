@@ -12,7 +12,7 @@ use crate::newer::{self, Newer};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::script_errors::{ScriptError, Watch};
-use crate::server::{self, Culprit, Env, RunInfo, State, Status};
+use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::{content, crash, fsutil, net, proc};
 use std::fs::File;
 use std::path::Path;
@@ -287,7 +287,7 @@ impl Caretaker {
             (Care::Restart { again, frozen }, Some(run)) => {
                 let env = Env::discover(env.settings.clone());
                 let culprit = status.stopped_by.as_ref();
-                if let Some(culprit) = culprit.filter(|c| c.crash) {
+                if let Some(culprit) = culprit.filter(|c| c.how == How::Crash) {
                     log(&culprit.explain());
                     if let Some(report) = &culprit.report {
                         log(&format!("BOIII's report about it: {}", report.display()));
@@ -308,12 +308,15 @@ impl Caretaker {
                         }
                     }
                 }
-                log(if culprit.is_some_and(|c| !c.crash) {
-                    "--- A mistake in a script ended the map: starting the server again ---"
-                } else if frozen {
-                    "--- The server has not answered for minutes: starting it again ---"
-                } else {
-                    "--- The server stopped unexpectedly: starting it again ---"
+                log(match culprit.map(|c| c.how) {
+                    Some(How::Mistake) => {
+                        "--- A mistake in a script ended the map: starting the server again ---"
+                    }
+                    Some(How::GameError { .. }) => {
+                        "--- The game ended the map: starting the server again ---"
+                    }
+                    _ if frozen => "--- The server has not answered for minutes: starting it again ---",
+                    _ => "--- The server stopped unexpectedly: starting it again ---",
                 });
                 if let Err(e) = server::restart_crashed(&env, run, again, log) {
                     log(&format!("ERROR: {e}"));
@@ -321,8 +324,12 @@ impl Caretaker {
                 true
             }
             (Care::GiveUp, _) => {
-                let mistake = status.stopped_by.as_ref().filter(|c| !c.crash);
-                if mistake.is_none() && run.is_some() {
+                // Going without the extras cannot help then.
+                let known = status
+                    .stopped_by
+                    .as_ref()
+                    .filter(|c| matches!(c.how, How::Mistake | How::GameError { files: true }));
+                if known.is_none() && run.is_some() {
                     let env = Env::discover(env.settings.clone());
                     match server::restart_without_extras(&env, status, log) {
                         Ok(false) => server::extras_are_innocent(&env, log),
@@ -336,7 +343,11 @@ impl Caretaker {
                     }
                 }
                 self.unfinished = false;
-                log(&match mistake {
+                log(&match known {
+                    Some(Culprit { how: How::GameError { .. }, error, .. }) => format!(
+                        "ERROR: the game ends the map every time, so the server is not started again. {}",
+                        error.text
+                    ),
                     Some(culprit) => format!(
                         "ERROR: a mistake in {} ends the map every time, so the server is not started again.",
                         culprit.whose()
@@ -618,7 +629,7 @@ mod tests {
         let culprit = |part: Option<&str>| Culprit {
             error: ScriptError { file: String::new(), line: 0, text: String::new(), stops: true },
             part: part.map(|name| Part::ScriptMod(name.into())),
-            crash: true,
+            how: How::Crash,
             report: None,
         };
         let mut care = Caretaker::default();
