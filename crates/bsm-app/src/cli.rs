@@ -795,9 +795,30 @@ fn run() -> Result<i32, Error> {
     }
 }
 
+/// For somebody who double-clicked this program: without a word, its console
+/// would only flash up.
+fn show_the_way() {
+    let window = paths::exe_dir().join("BoiiiServerMaker.exe");
+    println!("This is the command-line tool of {}.\n", bsm_core::APP_TITLE);
+    println!("For its commands, open PowerShell or a terminal in this folder and type:  .\\bsm help\n");
+    match window.is_file() {
+        true => println!("The app with a window is BoiiiServerMaker.exe. Press Enter to open it."),
+        false => println!("Press Enter to close this."),
+    }
+    // Closing the console ends this program here.
+    if std::io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0) && window.is_file() {
+        if let Err(e) = std::process::Command::new(&window).current_dir(paths::exe_dir()).spawn() {
+            eprintln!("error: {e}");
+        }
+    }
+}
+
 fn main() {
     server::keep_output_if_asked();
     crash::write_down(paths::data_dir());
+    if std::env::args_os().len() == 1 && bsm_core::proc::has_own_console() {
+        return show_the_way();
+    }
     match run() {
         Ok(code) => std::process::exit(code),
         Err(e) => {

@@ -8,7 +8,10 @@ use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+use winreg::RegKey;
 
+/// The entry in Settings > Apps, in the user's part of the registry.
+pub const APPS_ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BoiiiServerMaker";
 const LIST: &str = "install-manifest.txt";
 /// The new files are unpacked here first, inside the program folder.
 const NEW: &str = "new-version.tmp";
@@ -52,6 +55,29 @@ impl Installed {
     pub fn open_programs(&self, dir: &Path) -> Vec<ProcInfo> {
         let is_program = |f: &&PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
         self.files.iter().filter(is_program).flat_map(|f| proc::running_from(&dir.join(f))).collect()
+    }
+}
+
+/// The copy of this program that Settings > Apps shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copy {
+    pub dir: PathBuf,
+    pub version: String,
+    pub installed: Installed,
+}
+
+impl Copy {
+    /// `user` is the user's part of the registry. None if there is no copy, or
+    /// if its folder is gone.
+    pub fn find(user: &RegKey) -> Option<Copy> {
+        let entry = user.open_subkey(APPS_ENTRY).ok()?;
+        let dir = PathBuf::from(entry.get_value::<String, _>("InstallLocation").ok()?);
+        let installed = Installed::load(&dir).filter(|_| dir.is_absolute())?;
+        Some(Copy { dir, version: entry.get_value("DisplayVersion").unwrap_or_default(), installed })
+    }
+
+    pub fn is_in(&self, dir: &Path) -> bool {
+        proc::same_file(&self.dir, dir)
     }
 }
 
@@ -232,6 +258,27 @@ mod tests {
         // An installer that is broken changes nothing either.
         assert!(replace_files(Cursor::new(b"no archive".to_vec()), dir).is_err());
         assert_eq!(fs::read(dir.join("a.txt")).unwrap(), b"old a");
+    }
+
+    #[test]
+    fn an_update_finds_the_copy_that_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        // In a registry file of its own: the real list of apps is not touched.
+        let user = RegKey::load_app_key(tmp.path().join("hive"), true).unwrap();
+        assert_eq!(Copy::find(&user), None);
+        let dir = tmp.path().join("Games").join("Boiii");
+        fs::create_dir_all(&dir).unwrap();
+        let (entry, _) = user.create_subkey(APPS_ENTRY).unwrap();
+        entry.set_value("InstallLocation", &dir.display().to_string()).unwrap();
+        entry.set_value("DisplayVersion", &"0.50.0").unwrap();
+        assert_eq!(Copy::find(&user), None, "the folder is not ours any more");
+
+        let installed = Installed { files: vec!["bsm.exe".into()], ..Default::default() };
+        installed.save(&dir).unwrap();
+        let copy = Copy::find(&user).unwrap();
+        assert_eq!((&copy.dir, copy.version.as_str(), &copy.installed), (&dir, "0.50.0", &installed));
+        assert!(copy.is_in(&tmp.path().join("games").join("BOIII")));
+        assert!(!copy.is_in(tmp.path()));
     }
 
     #[test]

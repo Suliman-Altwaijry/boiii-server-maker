@@ -180,6 +180,15 @@ pub fn running_from(exe: &std::path::Path) -> Vec<ProcInfo> {
     pids_by_name(&name).into_iter().filter_map(info).filter(|p| same_file(&p.exe, exe)).collect()
 }
 
+/// True if the console window is this program's own and goes away with it:
+/// somebody opened the program by a double-click.
+pub fn has_own_console() -> bool {
+    let mut users = [0u32; 2];
+    // SAFETY: the list has room for as many numbers as it says.
+    let count = unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(users.as_mut_ptr(), 2) };
+    count == 1
+}
+
 /// Stops child processes started afterwards from inheriting this program's
 /// own input/output handles. Without this a long-running child (the server)
 /// keeps the caller's output pipe open, and a script reading this program's

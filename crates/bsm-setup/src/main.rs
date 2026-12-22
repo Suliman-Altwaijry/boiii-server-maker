@@ -8,15 +8,18 @@
 //!
 //! Silent use:  BoiiiServerMakerSetup.exe --silent [--dir DIR] [--no-start-menu] [--desktop] [--launch]
 //!              uninstall.exe --uninstall --silent
+//!
+//! An update goes to where the program is, with the shortcuts it has. The
+//! window can also move it to another folder.
 #![windows_subsystem = "windows"]
 
 extern crate native_windows_gui as nwg;
 
-use bsm_core::install::{self, Installed};
-use bsm_core::proc::{self, ProcInfo};
+use bsm_core::install::{self, Copy, Installed};
+use bsm_core::proc::ProcInfo;
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{paths, public, APP_NAME, APP_TITLE, VERSION};
+use bsm_core::{autostart, paths, public, update, APP_NAME, APP_TITLE, VERSION};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -25,6 +28,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::rc::Rc;
 use std::time::Duration;
+use winreg::enums::HKEY_CURRENT_USER;
+use winreg::RegKey;
 
 const MAIN_EXE: &str = "BoiiiServerMaker.exe";
 const CLASSIC_EXE: &str = "BoiiiServerMakerClassic.exe";
@@ -33,9 +38,7 @@ const UNINSTALLER: &str = "uninstall.exe";
 const CLOSING: Duration = Duration::from_secs(6);
 /// How long Windows can hold on to the file of a program that was closed.
 const LETTING_GO: Duration = Duration::from_secs(10);
-const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BoiiiServerMaker";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const STILL_OPEN: &str = "\r\n\r\nThe old version is still open. Close it, then open the new one.";
 
 #[derive(Debug, Clone)]
 struct Options {
@@ -43,6 +46,54 @@ struct Options {
     start_menu: bool,
     desktop: bool,
     launch: bool,
+    /// The copy in another folder that this one takes the place of.
+    moved_from: Option<Copy>,
+}
+
+/// The user's part of the registry.
+fn user() -> RegKey {
+    RegKey::predef(HKEY_CURRENT_USER)
+}
+
+/// What an update is told that somebody does not say otherwise: the folder
+/// and the shortcuts stay as they are.
+fn usual(there: Option<&Copy>) -> Options {
+    let has = |link: Option<PathBuf>| {
+        link.is_some_and(|l| there.is_some_and(|c| c.installed.shortcuts.contains(&l)) && l.is_file())
+    };
+    Options {
+        dir: there.map_or_else(default_dir, |c| c.dir.clone()),
+        start_menu: there.is_none() || has(start_menu_link()),
+        desktop: has(desktop_link()),
+        launch: true,
+        moved_from: None,
+    }
+}
+
+/// What installing does on this PC, and the button for it.
+fn purpose(there: Option<&str>) -> (String, &'static str) {
+    let stays = "Your settings stay, and a server that is running goes on.";
+    match there {
+        None => (format!("This installs {APP_TITLE} for your Windows account only. No administrator rights are needed."), "Install"),
+        Some(old) if update::is_newer(VERSION, old) => {
+            (format!("This updates {APP_TITLE} from version {old} to {VERSION}. {stays}"), "Update")
+        }
+        Some(new) if update::is_newer(new, VERSION) => {
+            (format!("This is an older version, {VERSION}: {new} is on this PC now. {stays}"), "Go back")
+        }
+        Some(_) => (format!("Version {VERSION} is on this PC already. This installs it again. {stays}"), "Install again"),
+    }
+}
+
+/// For when a program of the old version did not close.
+fn still_open(moved_from: Option<&Copy>) -> String {
+    match moved_from {
+        None => "\r\n\r\nThe old version is still open. Close it, then open the new one.".into(),
+        Some(old) => format!(
+            "\r\n\r\nThe old version is still open, so it is still in {}. Close it, then run uninstall.exe in that folder.",
+            old.dir.display()
+        ),
+    }
 }
 
 fn default_dir() -> PathBuf {
@@ -94,8 +145,12 @@ fn install(opts: &Options) -> Result<bool, String> {
     if dir.as_os_str().is_empty() || !dir.is_absolute() {
         return Err("Choose a full folder path, for example a folder on your desktop or in Documents.".into());
     }
-    let before = Installed::load(dir).unwrap_or_default();
-    let open = before.open_programs(dir);
+    let mut before = Installed::load(dir).unwrap_or_default();
+    let mut open = before.open_programs(dir);
+    if let Some(old) = &opts.moved_from {
+        open.extend(old.installed.open_programs(&old.dir));
+        before.shortcuts.extend(old.installed.shortcuts.iter().cloned());
+    }
     let files = install::replace_files(Cursor::new(payload), dir)
         .map_err(|e| format!("{e}\r\n\r\nNothing was changed. Close {APP_TITLE} and try again."))?;
     for gone in before.files.iter().filter(|f| !files.contains(f)) {
@@ -109,15 +164,16 @@ fn install(opts: &Options) -> Result<bool, String> {
 
     let target = dir.join(MAIN_EXE);
     let mut links = Vec::new();
-    if opts.start_menu {
-        links.extend(start_menu_link());
+    for (wanted, link) in [(opts.start_menu, start_menu_link()), (opts.desktop, desktop_link())] {
+        let Some(link) = link else { continue };
+        if wanted {
+            // One that cannot be created is not worth failing the install.
+            links.extend(make_shortcut(&target, &link).is_ok().then_some(link));
+        } else if before.shortcuts.contains(&link) {
+            let _ = fs::remove_file(link);
+        }
     }
-    if opts.desktop {
-        links.extend(desktop_link());
-    }
-    // A shortcut that cannot be created is not worth failing the install.
-    links.retain(|link| make_shortcut(&target, link).is_ok());
-    // One from before stays on the list, so that it is removed one day.
+    // Any other from before stays on the list, so that it is removed one day.
     links.extend(before.shortcuts.into_iter().filter(|l| l.is_file()));
     links.sort();
     links.dedup();
@@ -128,8 +184,7 @@ fn install(opts: &Options) -> Result<bool, String> {
     let size_kb: u64 =
         installed.files.iter().filter_map(|f| fs::metadata(dir.join(f)).ok()).map(|m| m.len()).sum::<u64>()
             / 1024;
-    let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
-    if let Ok((key, _)) = hkcu.create_subkey(UNINSTALL_KEY) {
+    if let Ok((key, _)) = user().create_subkey(install::APPS_ENTRY) {
         let q = |p: &Path| format!("\"{}\"", p.display());
         let _ = key.set_value("DisplayName", &APP_TITLE);
         let _ = key.set_value("DisplayVersion", &VERSION);
@@ -148,18 +203,40 @@ fn install(opts: &Options) -> Result<bool, String> {
     // One that is still open keeps its file until the next update.
     let patience = if still_open.is_empty() { LETTING_GO } else { Duration::ZERO };
     install::remove_replaced(dir, patience);
-    let windows = [MAIN_EXE, CLASSIC_EXE].map(|exe| dir.join(exe));
-    let was = |list: &[ProcInfo], exe: &Path| list.iter().any(|p| proc::same_file(&p.exe, exe));
-    let mut again: Vec<&PathBuf> = windows.iter().filter(|w| was(&open, w) && !was(&still_open, w)).collect();
+    if let Some(old) = &opts.moved_from {
+        if autostart::is_on(&old.dir.join(MAIN_EXE)) {
+            let _ = autostart::set(&target, true);
+        }
+        if still_open.is_empty() {
+            clear(old);
+        }
+    }
+    let was = |list: &[ProcInfo], exe: &str| {
+        list.iter().any(|p| p.exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case(exe)))
+    };
+    let mut again: Vec<&str> =
+        [MAIN_EXE, CLASSIC_EXE].into_iter().filter(|w| was(&open, w) && !was(&still_open, w)).collect();
     if again.is_empty() && opts.launch && still_open.is_empty() {
-        again.push(&target);
+        again.push(MAIN_EXE);
     }
     for exe in again {
-        let mut window = std::process::Command::new(exe);
+        let mut window = std::process::Command::new(dir.join(exe));
         window.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         let _ = window.spawn();
     }
     Ok(still_open.is_empty())
+}
+
+/// Clears the folder that the program was in before it was moved. What the
+/// setup program did not put there stays, and so does the folder then.
+fn clear(old: &Copy) {
+    install::remove_replaced(&old.dir, LETTING_GO);
+    let mut files: Vec<PathBuf> = old.installed.files.iter().map(|f| old.dir.join(f)).collect();
+    files.push(old.dir.join(UNINSTALLER));
+    if install::remove(files, LETTING_GO).is_empty() {
+        let _ = fs::remove_file(Installed::list(&old.dir));
+        let _ = fs::remove_dir(&old.dir);
+    }
 }
 
 /// A server without this program would run on unseen, with the router's port
@@ -190,12 +267,18 @@ fn uninstall(dir: &Path) -> Result<(), String> {
             program.pid
         ));
     }
-    stop_server();
-    server::remove_output_helper(&paths::data_dir());
-    bsm_core::plain_path::remove_links();
+    // Another copy was installed since: the server, the entry in Settings and
+    // the shortcuts that it has too are its own now.
+    let other = Copy::find(&user()).filter(|copy| !copy.is_in(dir));
+    if other.is_none() {
+        stop_server();
+        server::remove_output_helper(&paths::data_dir());
+        bsm_core::plain_path::remove_links();
+    }
     install::remove_replaced(dir, LETTING_GO);
     let failed = install::remove(installed.files.iter().map(|f| dir.join(f)).collect(), LETTING_GO);
-    for link in &installed.shortcuts {
+    let is_others = |link: &PathBuf| other.as_ref().is_some_and(|o| o.installed.shortcuts.contains(link));
+    for link in installed.shortcuts.iter().filter(|link| !is_others(link)) {
         let _ = fs::remove_file(link);
     }
     if !failed.is_empty() {
@@ -204,8 +287,10 @@ fn uninstall(dir: &Path) -> Result<(), String> {
             failed.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\r\n")
         ));
     }
-    let _ = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
-    let _ = bsm_core::autostart::set(&dir.join(MAIN_EXE), false);
+    if other.is_none() {
+        let _ = user().delete_subkey_all(install::APPS_ENTRY);
+    }
+    let _ = autostart::set(&dir.join(MAIN_EXE), false);
 
     // This program cannot delete itself while running: a short delayed
     // command removes it, the list and then the folder if it is empty.
@@ -259,11 +344,12 @@ fn embedded_icon() -> Option<nwg::Icon> {
     nwg::EmbedResource::load(None).ok()?.icon(1, None)
 }
 
-fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
+fn install_window(defaults: Options, there: Option<Copy>) -> Result<(), nwg::NwgError> {
+    let (purpose, button) = purpose(there.as_ref().map(|c| c.version.as_str()));
     let mut ui = Ui { icon: embedded_icon(), ..Default::default() };
     nwg::Window::builder()
         .icon(ui.icon.as_ref())
-        .size((580, 270))
+        .size((580, 286))
         .position((300, 200))
         .title(&format!("{APP_TITLE} {VERSION} Setup"))
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE)
@@ -275,9 +361,9 @@ fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
     let w = &ui.window;
     let mut labels = Vec::new();
     for (text, y, h) in [
-        ("This installs Boiii Server Maker for your Windows account only. No administrator rights are needed.", 12, 20),
-        ("It contains no game files. Black Ops III, the dedicated server files and the BOIII client are found or fetched on this PC by the tool itself.", 36, 40),
-        ("Install to:", 88, 20),
+        (purpose.as_str(), 12, 40),
+        ("It contains no game files. Black Ops III, the dedicated server files and the BOIII client are found or fetched on this PC by the tool itself.", 52, 40),
+        ("Install to:", 104, 20),
     ] {
         let mut l = nwg::Label::default();
         nwg::Label::builder().text(text).position((12, y)).size((556, h)).parent(w).build(&mut l)?;
@@ -285,13 +371,13 @@ fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
     }
     nwg::TextInput::builder()
         .text(&defaults.dir.display().to_string())
-        .position((12, 110))
+        .position((12, 126))
         .size((456, 24))
         .parent(w)
         .build(&mut ui.dir)?;
     nwg::Button::builder()
         .text("Browse...")
-        .position((476, 108))
+        .position((476, 124))
         .size((92, 28))
         .parent(w)
         .build(&mut ui.browse)?;
@@ -299,33 +385,33 @@ fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
     nwg::CheckBox::builder()
         .text("Start Menu shortcut")
         .check_state(on(defaults.start_menu))
-        .position((12, 146))
+        .position((12, 162))
         .size((250, 22))
         .parent(w)
         .build(&mut ui.start_menu)?;
     nwg::CheckBox::builder()
         .text("Desktop shortcut")
         .check_state(on(defaults.desktop))
-        .position((12, 170))
+        .position((12, 186))
         .size((250, 22))
         .parent(w)
         .build(&mut ui.desktop)?;
     nwg::CheckBox::builder()
         .text("Start Boiii Server Maker when finished")
         .check_state(on(defaults.launch))
-        .position((12, 194))
+        .position((12, 210))
         .size((320, 22))
         .parent(w)
         .build(&mut ui.launch)?;
     nwg::Button::builder()
-        .text("Install")
-        .position((366, 228))
+        .text(button)
+        .position((366, 244))
         .size((96, 30))
         .parent(w)
         .build(&mut ui.install)?;
     nwg::Button::builder()
         .text("Cancel")
-        .position((472, 228))
+        .position((472, 244))
         .size((96, 30))
         .parent(w)
         .build(&mut ui.cancel)?;
@@ -352,29 +438,50 @@ fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
             if *h.done.borrow() {
                 return;
             }
+            let dir = PathBuf::from(h.dir.text().trim());
             let opts = Options {
-                dir: PathBuf::from(h.dir.text().trim()),
+                moved_from: there.clone().filter(|copy| !copy.is_in(&dir)),
+                dir,
                 start_menu: checked(&h.start_menu),
                 desktop: checked(&h.desktop),
                 launch: checked(&h.launch),
             };
-            let open = Installed::load(&opts.dir).is_some_and(|i| !i.open_programs(&opts.dir).is_empty());
+            let is_open = |dir: &Path| Installed::load(dir).is_some_and(|i| !i.open_programs(dir).is_empty());
+            let open = is_open(&opts.dir) || opts.moved_from.as_ref().is_some_and(|c| is_open(&c.dir));
+            let mut news = Vec::new();
+            if let Some(old) = &opts.moved_from {
+                news.push(format!(
+                    "{APP_TITLE} is in {} now. Setup moves it to {}. Your settings stay as they are.",
+                    old.dir.display(),
+                    opts.dir.display()
+                ));
+            }
+            if open {
+                news.push(format!("{APP_TITLE} is open. Setup closes it and opens the new version."));
+                news.push("A server that is running keeps running.".into());
+            }
             let question = nwg::MessageParams {
                 title: APP_TITLE,
-                content: &format!("{APP_TITLE} is open. Setup closes it and opens the new version.\r\n\r\nA server that is running keeps running."),
+                content: &news.join("\r\n\r\n"),
                 buttons: nwg::MessageButtons::OkCancel,
                 icons: nwg::MessageIcons::Info,
             };
-            if open && nwg::modal_message(&h.window, &question) != nwg::MessageChoice::Ok {
+            if !news.is_empty() && nwg::modal_message(&h.window, &question) != nwg::MessageChoice::Ok {
                 return;
             }
-            match install(&opts) {
+            // This can take some seconds, and the window does not answer meanwhile.
+            h.install.set_enabled(false);
+            h.install.set_text("Please wait...");
+            let result = install(&opts);
+            h.install.set_text(button);
+            h.install.set_enabled(true);
+            match result {
                 Ok(all_new) => {
                     *h.done.borrow_mut() = true;
                     nwg::modal_info_message(
                         &h.window,
                         APP_TITLE,
-                        &format!("Installed to {}.{}\r\n\r\nTo remove it later: Windows Settings > Apps, or run uninstall.exe in that folder.", opts.dir.display(), if all_new { "" } else { STILL_OPEN }),
+                        &format!("Installed to {}.{}\r\n\r\nTo remove it later: Windows Settings > Apps, or run uninstall.exe in that folder.", opts.dir.display(), if all_new { String::new() } else { still_open(opts.moved_from.as_ref()) }),
                     );
                     nwg::stop_thread_dispatch();
                 }
@@ -405,11 +512,16 @@ fn main() {
         let result = if uninstall_mode {
             uninstall(&paths::exe_dir()).map(|()| true)
         } else {
+            // Never moves: whoever names another folder here may want both.
+            let there = Copy::find(&user())
+                .filter(|copy| value("--dir").is_none_or(|dir| copy.is_in(Path::new(&dir))));
+            let usual = usual(there.as_ref());
             install(&Options {
-                dir: value("--dir").map(PathBuf::from).unwrap_or_else(default_dir),
-                start_menu: !has(&["--no-start-menu"]),
-                desktop: has(&["--desktop"]),
+                dir: value("--dir").map_or(usual.dir, PathBuf::from),
+                start_menu: usual.start_menu && !has(&["--no-start-menu"]),
+                desktop: usual.desktop || has(&["--desktop"]),
                 launch: has(&["--launch"]),
+                moved_from: None,
             })
         };
         match result {
@@ -461,14 +573,29 @@ fn main() {
         return;
     }
 
-    let defaults = Options {
-        dir: value("--dir").map(PathBuf::from).unwrap_or_else(default_dir),
-        start_menu: true,
-        desktop: false,
-        launch: true,
-    };
-    if let Err(e) = install_window(defaults) {
+    let there = Copy::find(&user());
+    let mut defaults = usual(there.as_ref());
+    if let Some(dir) = value("--dir") {
+        defaults.dir = dir.into();
+    }
+    if let Err(e) = install_window(defaults, there) {
         nwg::error_message(APP_TITLE, &format!("Could not show the setup window: {e}"));
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_says_what_it_does() {
+        assert_eq!(purpose(None).1, "Install");
+        let (text, button) = purpose(Some("0.1.0"));
+        assert_eq!(button, "Update");
+        assert!(text.contains(&format!("from version 0.1.0 to {VERSION}")), "{text}");
+        assert_eq!(purpose(Some(VERSION)).1, "Install again");
+        assert_eq!(purpose(Some("999.0.0")).1, "Go back");
+        assert_eq!(purpose(Some("")).1, "Install again", "an entry without a version");
     }
 }

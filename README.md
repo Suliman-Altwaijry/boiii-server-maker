@@ -169,7 +169,7 @@ BoiiiServerMakerSetup.exe --silent [--dir DIR] [--no-start-menu] [--desktop] [--
 uninstall.exe --uninstall --silent
 ```
 
-The installer also updates: it replaces all files or none, and closes and reopens a window of the old version. A running server is not touched. Uninstalling stops it.
+The installer also updates the copy that is there, in its own folder and with the shortcuts it has. To move the program, choose another folder in the installer's window; with `--silent --dir DIR` you get a second copy instead. It replaces all files or none, and closes and reopens a window of the old version. A running server is not touched. Uninstalling stops it.
 
 ### Repository layout
 

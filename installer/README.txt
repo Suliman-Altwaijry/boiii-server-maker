@@ -298,9 +298,10 @@ New versions of this program
 ----------------------------
 Once a day the window asks GitHub for the number of the newest version. If
 yours is older, a button below the menu opens the page with it. Nothing is
-installed by itself: run the new installer over the old version. Your settings
-stay, and a server that is running goes on. For the portable version, stop the
-server, close the window and unpack the new zip over the old files.
+installed by itself: run the new installer. It finds the folder that the old
+version is in; choose another one to move the program. Your settings stay, and
+a server that is running goes on. For the portable version, stop the server,
+close the window and unpack the new zip over the old files.
 Setup > New versions of this app has the switch, and "Look now".
 
 If your antivirus program blocks boiii.exe
