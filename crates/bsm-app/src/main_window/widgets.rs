@@ -352,6 +352,42 @@ pub fn choice(ui: &mut egui::Ui, selected: bool, title: &str, hint: &str, size: 
     response.clicked()
 }
 
+/// The views of a card, next to each other; one of them is open. `about` says
+/// what they are views of.
+pub fn views(ui: &mut egui::Ui, open: &mut usize, titles: &[&str], about: &str) {
+    const SIDES: f32 = 13.0;
+    let texts: Vec<_> = titles
+        .iter()
+        .map(|title| ui.painter().layout_no_wrap(title.to_string(), FontId::proportional(14.0), INK))
+        .collect();
+    let width: f32 = texts.iter().map(|text| text.size().x + 2.0 * SIDES).sum();
+    let (whole, _) = ui.allocate_exact_size(egui::vec2(width, 30.0), egui::Sense::hover());
+    ui.painter().rect_filled(whole, Rounding::same(8.0), FIELD);
+    let mut left = whole.left();
+    for (n, text) in texts.into_iter().enumerate() {
+        let size = egui::vec2(text.size().x + 2.0 * SIDES, whole.height());
+        let rect = egui::Rect::from_min_size(egui::pos2(left, whole.top()), size);
+        left = rect.right();
+        let response = ui.interact(rect, ui.id().with((about, n)), press(ui.is_enabled()));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let words = format!("{}, {about}", titles[n]);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::RadioButton, ui.is_enabled(), *open == n, &words)
+        });
+        if response.clicked() {
+            *open = n;
+        }
+        let fill = match (*open == n, response.hovered()) {
+            (true, _) => ACCENT_BUTTON,
+            (_, true) => HOVER,
+            _ => Color32::TRANSPARENT,
+        };
+        let ring = if response.has_focus() { Stroke::new(1.5_f32, INK) } else { Stroke::NONE };
+        ui.painter().rect(rect, Rounding::same(8.0), fill, ring);
+        ui.painter().galley(rect.center() - text.size() / 2.0, text, INK);
+    }
+}
+
 /// How many tiles of at least `least` fit next to each other, and how wide
 /// they are then.
 pub fn columns_of(ui: &egui::Ui, least: f32) -> (usize, f32) {

@@ -35,6 +35,7 @@ pub mod scores;
 pub mod script_errors;
 pub mod script_mods;
 pub mod server;
+pub mod server_log;
 pub mod settings;
 pub mod steam;
 pub mod steamcmd;

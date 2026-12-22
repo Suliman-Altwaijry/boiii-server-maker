@@ -36,6 +36,7 @@ use bsm_core::scores::{self, Game};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, State, Status};
+use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::{autostart, content, crash, net, paths, APP_TITLE, VERSION};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -195,6 +196,11 @@ struct App {
     scores: Vec<Game>,
     scores_by_player: bool,
     log_search: String,
+    /// What the server said, and whether the Log page shows that (1) or what
+    /// this program did (0).
+    server_log: Vec<Line>,
+    log_view: usize,
+    server_log_visible: Arc<AtomicBool>,
     /// The command being typed for the server, and the ones before.
     console_line: String,
     console_history: Vec<String>,
@@ -262,6 +268,9 @@ impl App {
             scores: scores::best(scores::load(&data)),
             scores_by_player: false,
             log_search: String::new(),
+            server_log: Vec::new(),
+            log_view: 0,
+            server_log_visible: Arc::default(),
             console_line: String::new(),
             console_history: Vec::new(),
             console_at: 0,
@@ -272,6 +281,7 @@ impl App {
             },
         };
         app.start_status_poller(cc.egui_ctx.clone());
+        app.start_server_log(cc.egui_ctx.clone());
         app.refresh(&cc.egui_ctx);
         app
     }
@@ -404,6 +414,7 @@ impl eframe::App for App {
         self.handle_messages(ctx);
         self.ask_before_closing(ctx);
         self.players_visible.store(self.tab == Tab::Host, Ordering::Relaxed);
+        self.server_log_visible.store(self.tab == Tab::Log && self.log_view == 1, Ordering::Relaxed);
         let mut actions = Vec::new();
         self.take_dropped_files(ctx, &mut actions);
         self.shortcuts(ctx);

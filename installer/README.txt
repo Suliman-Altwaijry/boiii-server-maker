@@ -289,6 +289,7 @@ bsm.exe does the same from a terminal:
     bsm start --wait 180
     bsm public
     bsm watch
+    bsm log --follow
     bsm report
     bsm players
     bsm kick 2
@@ -306,7 +307,8 @@ Settings, logs and the server folder:  %LOCALAPPDATA%\BoiiiServerMaker
 Script mods you added:                 script-mods in that folder
 Errors of this program, if any:        crash.log in that folder
 What the server itself says:           logs\server-*.log in that folder
-  (written by server-output.exe, which runs beside the server)
+  (written by server-output.exe, which runs beside the server; the Log page
+  shows it under "Server")
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;
   otherwise the server gets a new random one at every start)

@@ -42,6 +42,11 @@ impl ScriptError {
 
 /// The game's colours (`^1`) are for its own console.
 pub(crate) fn without_colours(line: &str) -> String {
+    strip_colours(line).trim().to_string()
+}
+
+/// The same with the spaces at both ends.
+pub(crate) fn strip_colours(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line.chars().peekable();
     while let Some(c) = rest.next() {
@@ -51,7 +56,7 @@ pub(crate) fn without_colours(line: &str) -> String {
             out.push(c);
         }
     }
-    out.trim().to_string()
+    out
 }
 
 /// The path as this program writes it, if the script is an added one and not

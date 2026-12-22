@@ -4,7 +4,8 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, left_out, net, netcheck, paths, public, rcon, rules, scores, script_mods, steamcmd, Error,
+    crash, left_out, net, netcheck, paths, public, rcon, rules, scores, script_mods, server_log, steamcmd,
+    Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,8 @@ Boiii Server Maker - command line
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends and network advice
+  bsm log [LINES]            Show the last lines the server wrote (default 40); with
+                             --follow also the next ones, until Ctrl+C
   bsm report                 Show what a bug report needs, without passwords, account
                              names and internet addresses
   bsm fetch-server --steam-user NAME
@@ -73,6 +76,7 @@ Options (saved for next time):
   --server-dir DIR   Run the server from this folder (\"auto\" = default)
   --game-dir DIR     Black Ops III folder (\"auto\" = find through Steam)
   --mend             (start --wait N) If a script ends the map, start again without it
+  --follow           (log) Go on with what the server writes from now on
   --yes              (public) Do not ask before going public
   --no-firewall      (public) Leave the Windows Firewall alone
   --no-download      Do not download boiii.exe if it is missing
@@ -85,6 +89,7 @@ struct Args {
     positional: Vec<String>,
     wait: Option<u64>,
     mend: bool,
+    follow: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
@@ -104,6 +109,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         positional: Vec::new(),
         wait: None,
         mend: false,
+        follow: false,
         steam_user: None,
         no_download: false,
         repair: false,
@@ -190,6 +196,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             }
             "--wait" => a.wait = Some(value("--wait")?.parse().map_err(|_| "--wait needs seconds")?),
             "--mend" => a.mend = true,
+            "--follow" => a.follow = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
@@ -314,6 +321,29 @@ fn watch(data: &Path) -> Result<i32, Error> {
     });
     println!("The server was stopped.");
     Ok(0)
+}
+
+/// The last `most` lines the server wrote, and what it writes from now on.
+/// An error: nobody reads this any more, as in `bsm log | more`.
+fn server_output(logs: &Path, most: usize, follow: bool) -> std::io::Result<()> {
+    let mut out = std::io::stdout();
+    let mut follower = server_log::Follower::default();
+    let lines = follower.look(logs);
+    if lines.is_empty() {
+        writeln!(out, "The server has not written anything yet.")?;
+    }
+    for line in &lines[lines.len().saturating_sub(most)..] {
+        writeln!(out, "{}", line.text)?;
+    }
+    if !follow {
+        return Ok(());
+    }
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        for line in follower.look(logs) {
+            writeln!(out, "{}", line.text)?;
+        }
+    }
 }
 
 fn message_for_friends(env: &Env, port: u16) -> String {
@@ -502,6 +532,14 @@ fn run() -> Result<i32, Error> {
             Ok(0)
         }
         "watch" => watch(&data),
+        "log" => {
+            let most = match args.positional.first() {
+                Some(n) => n.parse().map_err(|_| Error::other("usage: bsm log [LINES] [--follow]"))?,
+                None => 40,
+            };
+            let _ = server_output(&Env::new(settings, data, Vec::new()).logs_dir(), most, args.follow);
+            Ok(0)
+        }
         "stop" => {
             let env = Env::discover(settings);
             public::stop(&env, &log)?;

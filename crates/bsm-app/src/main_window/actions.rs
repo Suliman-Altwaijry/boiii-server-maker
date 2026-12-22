@@ -11,6 +11,7 @@ use bsm_core::content::Content;
 use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
+use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
     autostart, discord, game, net, netcheck, paths, public, report, saves, script_mods, steam, steamcmd,
     Error,
@@ -349,6 +350,8 @@ impl App {
     /// Runs a command on the server. The answer goes into the log.
     fn console_command(&mut self, ctx: &egui::Context, line: String) {
         self.log.push(format!("> {line}"));
+        // It is not in the server's own log.
+        self.server_log.push(Line { text: format!("> {line}"), tone: Tone::Good });
         let (tx, ctx, settings) = (self.tx.clone(), ctx.clone(), self.saved.clone());
         std::thread::spawn(move || {
             let env = Env::new(settings, paths::data_dir(), Vec::new());
@@ -358,7 +361,7 @@ impl App {
                 Ok(text) => text.trim_end().to_string(),
                 Err(e) => format!("ERROR: {e}"),
             };
-            let _ = tx.send(Message::Log(answer));
+            let _ = tx.send(Message::Answer(answer));
             ctx.request_repaint();
         });
     }

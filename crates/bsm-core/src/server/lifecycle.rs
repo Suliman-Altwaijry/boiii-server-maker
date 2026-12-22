@@ -244,17 +244,7 @@ pub const KEEP_SERVER_LOGS: usize = 30;
 /// Deletes all but the newest `keep` server logs (`server-<seconds>.log`).
 /// Nothing else in the folder is touched.
 pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut logs: Vec<(u64, PathBuf)> = rd
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let stamp = name.strip_prefix("server-")?.strip_suffix(".log")?.parse().ok()?;
-            Some((stamp, e.path()))
-        })
-        .collect();
-    logs.sort();
+    let logs = crate::server_log::all(dir);
     let excess = logs.len().saturating_sub(keep);
     for (_, path) in logs.into_iter().take(excess) {
         let _ = fs::remove_file(path);

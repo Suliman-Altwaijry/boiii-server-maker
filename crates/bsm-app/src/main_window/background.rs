@@ -11,12 +11,14 @@ use bsm_core::netcheck::Level;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Status};
+use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::{crash, net, paths, proc, saves, scores, script_mods, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 /// What a job returns; an error is shown to the user in a dialog.
 pub type JobResult = Result<(), Error>;
@@ -25,6 +27,10 @@ pub type JobResult = Result<(), Error>;
 pub enum Message {
     /// A line (or several) for the Log tab.
     Log(String),
+    /// What the server wrote.
+    ServerLog(Vec<Line>),
+    /// What the server answered to a command.
+    Answer(String),
     /// A fresh look at the PC finished.
     Discovered(Discovery),
     /// The status poller's latest view of the server.
@@ -88,6 +94,13 @@ pub fn scan_pc(settings: Settings) -> Discovery {
 
 /// The Log tab keeps at most this many lines.
 const MAX_LOG_LINES: usize = 3000;
+
+/// Keeps memory bounded on servers that run for days.
+fn shorten<T>(log: &mut Vec<T>) {
+    if log.len() > MAX_LOG_LINES {
+        log.drain(..log.len() - MAX_LOG_LINES * 2 / 3);
+    }
+}
 
 impl App {
     /// Keeps the status header, saved games and scoreboard up to date for as
@@ -181,6 +194,29 @@ impl App {
         });
     }
 
+    /// Reads what the server writes, while the Log page shows it.
+    pub(crate) fn start_server_log(&self, ctx: egui::Context) {
+        let (tx, visible) = (self.tx.clone(), self.server_log_visible.clone());
+        std::thread::spawn(move || {
+            let logs = Env::new(Settings::default(), paths::data_dir(), Vec::new()).logs_dir();
+            let mut follower = server_log::Follower::default();
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                if !visible.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let lines = crash::contained(|| follower.look(&logs)).unwrap_or_default();
+                if lines.is_empty() {
+                    continue;
+                }
+                if tx.send(Message::ServerLog(lines)).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
     /// Runs `job` on a worker thread with the current settings, then looks at the PC again.
     ///
     /// The job gets the environment, a function that writes a line to the Log
@@ -240,10 +276,16 @@ impl App {
                     for l in line.replace("\r\n", "\n").split('\n') {
                         self.log.push(l.to_string());
                     }
-                    // Keep memory bounded on servers that run for days.
-                    if self.log.len() > MAX_LOG_LINES {
-                        self.log.drain(..MAX_LOG_LINES / 3);
-                    }
+                    shorten(&mut self.log);
+                }
+                Message::ServerLog(lines) => {
+                    self.server_log.extend(lines);
+                    shorten(&mut self.server_log);
+                }
+                Message::Answer(text) => {
+                    let _ = self.tx.send(Message::Log(text.clone()));
+                    let tone = if text.starts_with("ERROR") { Tone::Bad } else { Tone::Plain };
+                    self.server_log.extend(text.lines().map(|l| Line { text: l.to_string(), tone }));
                 }
                 Message::Discovered(discovery) => {
                     // First look: send a PC that is not set up yet to the Setup page.

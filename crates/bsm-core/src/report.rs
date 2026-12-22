@@ -7,7 +7,6 @@ use crate::rcon;
 use crate::router::is_internet_address;
 use crate::server::{self, Env};
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
 
 /// Lines taken from the end of each log.
 const LINES: usize = 80;
@@ -60,13 +59,8 @@ fn mistakes(env: &Env) -> String {
 }
 
 fn newest_server_log(env: &Env) -> String {
-    let logs = std::fs::read_dir(env.logs_dir()).into_iter().flatten().flatten().map(|e| e.path());
-    let ours = |p: &PathBuf| {
-        let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-        name.starts_with("server-") && name.ends_with(".log")
-    };
-    match logs.filter(ours).max() {
-        Some(path) => server::log_tail(&path, LINES),
+    match crate::server_log::all(&env.logs_dir()).last() {
+        Some((_, path)) => server::log_tail(path, LINES),
         None => "(none)".into(),
     }
 }
