@@ -1,15 +1,18 @@
 //! Looks after a running server for as long as a window or `bsm watch` is
 //! open: starts it again after a crash, keeps the router's port open and the
 //! PC awake while it is public, changes the map of a rotation the game cannot
-//! change itself, and keeps banned players out.
+//! change itself, keeps banned players out, shows the state on Discord, and
+//! does what the Automation page promises.
 
+use crate::autopilot::{self, Autopilot, Seen, Step};
+use crate::discord::{Discord, Notice};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::server::{self, Env, RunInfo, State, Status};
-use crate::{content, crash, fsutil, proc};
+use crate::{content, crash, fsutil, net, proc};
 use std::fs::File;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Time between two looks at the server.
 const INTERVAL: Duration = Duration::from_secs(2);
@@ -64,6 +67,12 @@ pub struct Caretaker {
     asked_for: Option<u16>,
     router_silent: bool,
     players: PlayerWatch,
+    pilot: Autopilot,
+    discord: Discord,
+    /// The players at the last look, for Discord.
+    names: Vec<String>,
+    /// The map being played and its title.
+    title: (String, String),
 }
 
 impl Caretaker {
@@ -113,7 +122,63 @@ impl Caretaker {
             next_map(env, log);
             return None;
         }
-        self.players.look(env, status, want_players, Some(log))
+        if self.steer(env, status, log) {
+            return None;
+        }
+        let shown = !env.settings.discord_webhook.is_empty();
+        let players = self.players.look(env, status, want_players || shown, Some(log));
+        if let Some(Ok(players)) = &players {
+            self.names = players.iter().map(|p| p.name.clone()).collect();
+        }
+        if shown {
+            let map = status.info.get("mapname").cloned().unwrap_or_default();
+            if self.title.0 != map {
+                // Looks through all maps on the PC, so not each time.
+                let maps = Env::discover(env.settings.clone()).content().maps;
+                let title = maps.into_iter().find(|m| m.name == map).map_or(map.clone(), |m| m.title);
+                self.title = (map, title);
+            }
+            let notice = notice(env, status, open, &self.names, &self.title.1);
+            self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
+        }
+        players
+    }
+
+    /// Restarts, stops and messages by the clock. Returns true if what was
+    /// seen of the server is out of date now.
+    fn steer(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
+        let seen = Seen {
+            running: status.state == State::Running,
+            players: count_players(status),
+            started: server::load_run(env).map_or(0, |run| proc::since_1970(run.created)),
+            time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            offset: autopilot::clock_offset(),
+        };
+        let done = match self.pilot.look(&env.settings, &seen, Instant::now()) {
+            None => return false,
+            Some(Step::Say(text)) => {
+                let said = server::console(env).and_then(|console| console.say(&text));
+                if let Err(e) = said {
+                    log(&format!("The timed message was not sent: {e}"));
+                }
+                return false;
+            }
+            Some(Step::Restart) => {
+                log("--- Daily restart: nobody is playing ---");
+                server::restart(&Env::discover(env.settings.clone()), log)
+            }
+            Some(Step::Stop) => {
+                log(&format!(
+                    "--- Nobody has played for {} minutes: stopping the server ---",
+                    env.settings.stop_when_empty
+                ));
+                public::stop(env, log).map(drop)
+            }
+        };
+        if let Err(e) = done {
+            log(&format!("ERROR: {e}"));
+        }
+        true
     }
 
     /// Starts a crashed or frozen server again. Returns true if it did
@@ -172,6 +237,31 @@ impl Caretaker {
     }
 }
 
+fn count_players(status: &Status) -> u32 {
+    let number = |key: &str| status.info.get(key).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+    number("clients").max(number("bots"))
+}
+
+/// What Discord shows of the server.
+fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
+    let s = &env.settings;
+    if status.state != State::Running {
+        return Notice { server: s.server_name.clone(), ..Notice::default() };
+    }
+    let players = count_players(status);
+    // Only an address that others can reach helps anybody there.
+    let address = s.tunnel_address().or(open.map(|open| open.address.as_str()));
+    Notice {
+        online: true,
+        server: s.server_name.clone(),
+        map: map.to_string(),
+        players,
+        room: status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into()),
+        names: if players == 0 { Vec::new() } else { names.to_vec() },
+        join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
+    }
+}
+
 /// A rotation with workshop maps is switched by this program rather than the
 /// game (see [`server::tool_rotates`]): restart the server on the next map.
 fn next_map(env: &Env, log: &dyn Fn(&str)) {
@@ -205,8 +295,7 @@ impl PlayerWatch {
         wanted: bool,
         keep_out: Option<&dyn Fn(&str)>,
     ) -> Option<Players> {
-        let number = |key: &str| status.info.get(key).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
-        let count = number("clients").max(number("bots"));
+        let count = count_players(status);
         if status.state != State::Running || count == 0 {
             *self = PlayerWatch::default();
             return Some(Ok(Vec::new()));

@@ -165,7 +165,9 @@ pub fn scan(game_dir: Option<&Path>, server_zone: &Path, libraries: &[PathBuf]) 
         roots.push(g.join("usermaps"));
         roots.push(g.join("mods"));
     }
-    for lib in libraries {
+    // The library the game is in, also when Steam itself was not found.
+    let own_library = game_dir.and_then(|g| g.parent()?.parent()?.parent());
+    for lib in libraries.iter().map(PathBuf::as_path).chain(own_library) {
         roots.push(
             lib.join("steamapps").join("workshop").join("content").join(crate::steam::APP_BO3.to_string()),
         );
@@ -244,6 +246,25 @@ pub struct Selection {
     pub more: Vec<Item>,
     /// Maps of the rotation that are not on this PC any more. Left out.
     pub missing: Vec<String>,
+}
+
+impl Content {
+    /// The Workshop maps and the mod that players of this server need, as
+    /// title and id.
+    pub fn needed_by_players(&self, s: &crate::settings::Settings) -> Vec<(String, String)> {
+        let play_list = s.play_list();
+        let maps = play_list
+            .iter()
+            .filter_map(|name| self.maps.iter().find(|m| m.kind == Kind::WorkshopMap && m.name == *name));
+        let mods = self.mods.iter().filter(|m| !s.mod_id.is_empty() && m.id == s.mod_id);
+        let mut items: Vec<(String, String)> = Vec::new();
+        for item in maps.chain(mods) {
+            if !items.iter().any(|(_, id)| *id == item.id) {
+                items.push((item.title.clone(), item.id.clone()));
+            }
+        }
+        items
+    }
 }
 
 impl Selection {

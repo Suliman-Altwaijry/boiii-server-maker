@@ -3,7 +3,7 @@
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, net, netcheck, paths, public, rcon, scores, steamcmd, Error};
+use bsm_core::{crash, net, netcheck, paths, public, rcon, rules, scores, script_mods, steamcmd, Error};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,7 +19,8 @@ Boiii Server Maker - command line
   bsm watch                  Look after the running server until it is stopped (Ctrl+C
                              ends this, not the server): start it again after a crash,
                              keep the router port open, change workshop maps, keep
-                             banned players out. The window app does the same.
+                             banned players out, and do what the Automation page of
+                             the window app says. The window app does the same.
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -31,6 +32,12 @@ Boiii Server Maker - command line
   bsm say TEXT               Show a message to everybody in the game
   bsm maps                   List the maps this PC can host (official and workshop)
   bsm mods                   List the workshop mods found on this PC
+  bsm rules [NAME=VALUE ...] Show or change the house rules: weapon sets, mystery box,
+                             chat commands and others, e.g. bsm rules weapon_set=smg
+  bsm scripts                List the script mods. All that are on run together, and
+                             players need no download
+  bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
+  bsm scripts on|off|remove NAME
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
@@ -47,7 +54,8 @@ Options (saved for next time):
   --map NAME         Zombies map, e.g. zm_zod
   --name TEXT        Server name
   --password TEXT    Join password (--password \"\" for none)
-  --players N        Maximum players, 1-8
+  --players N        Maximum players, 1-8 (a script on the server makes room for more
+                     than 4; players need no mod)
   --mod ID           Workshop mod to load (see: bsm mods); \"none\" for no mod
   --rotation A,B,C   Maps played one after another (none = stay on --map)
   --scoreboard on|off  Record finished games (see: bsm scores)
@@ -295,6 +303,21 @@ fn watch(data: &Path) -> Result<i32, Error> {
     Ok(0)
 }
 
+fn message_for_friends(env: &Env, port: u16) -> String {
+    let s = &env.settings;
+    let open = public::current(env).map(|open| open.address);
+    let own = net::preferred(&net::addresses()).map(|a| format!("{}:{port}", a.ip));
+    let address = s.tunnel_address().map(str::to_string).or(open).or(own);
+    let command = net::connect_to(&address.unwrap_or_else(|| format!("127.0.0.1:{port}")), &s.password);
+    let content = env.content();
+    let title = content.maps.iter().find(|m| m.name == s.map).map_or(s.map.clone(), |m| m.title.clone());
+    net::message_for_friends(&s.server_name, &title, &command, &content.needed_by_players(s))
+}
+
+fn names_of(choices: &[rules::Choice]) -> String {
+    choices.iter().skip(1).map(|(id, ..)| *id).collect::<Vec<_>>().join(", ")
+}
+
 fn run() -> Result<i32, Error> {
     let data = paths::data_dir();
     let mut settings = Settings::load(&data);
@@ -339,6 +362,71 @@ fn run() -> Result<i32, Error> {
             }
             if found.mods.is_empty() {
                 println!("No workshop mods found. Subscribe to a mod in the Steam Workshop and let Steam download it.");
+            }
+            Ok(0)
+        }
+        "rules" => {
+            for change in &args.positional {
+                let (name, value) = change
+                    .split_once('=')
+                    .ok_or_else(|| Error::other("Write it like this: bsm rules counter=on start_round=10"))?;
+                settings.rules.set(name.trim(), value)?;
+            }
+            if !args.positional.is_empty() {
+                settings.save(&data)?;
+            }
+            for ((name, value), (_, help)) in settings.rules.values().iter().zip(rules::HELP) {
+                let value = if value.is_empty() { "-" } else { value };
+                println!("{:<15} {value:<10} {help}", name);
+            }
+            println!("\nweapon_set:   normal, {}", names_of(&rules::WEAPON_SETS));
+            println!("box_contents: normal, {}", names_of(&rules::BOX_CONTENTS));
+            if !args.positional.is_empty() {
+                println!("\nSaved. A running server follows after a restart.");
+            }
+            Ok(0)
+        }
+        "scripts" => {
+            let rest = args.positional.get(1..).unwrap_or_default().join(" ");
+            match (args.positional.first().map(String::as_str), rest.as_str()) {
+                (None, _) => {}
+                (Some(_), "") => return Err(Error::other("Say which one: bsm scripts add FILE")),
+                (Some("add"), file) => {
+                    let name = script_mods::import(&data, Path::new(file))?;
+                    println!("Taken in and switched on: {name}\n");
+                    settings.script_mods.push(name);
+                }
+                (Some(what @ ("on" | "off" | "remove")), name) => {
+                    let known = script_mods::list(&data);
+                    let found = known.iter().find(|m| m.name.eq_ignore_ascii_case(name));
+                    let found =
+                        found.ok_or_else(|| Error::Other(format!("No script mod is called {name}.")))?;
+                    settings.script_mods.retain(|n| *n != found.name);
+                    match what {
+                        "on" => settings.script_mods.push(found.name.clone()),
+                        "remove" => script_mods::remove(&data, &found.name)?,
+                        _ => {}
+                    }
+                }
+                (Some(other), _) => return Err(Error::Other(format!("unknown: bsm scripts {other}"))),
+            }
+            if !args.positional.is_empty() {
+                settings.sanitize();
+                settings.save(&data)?;
+            }
+            let mods = script_mods::list(&data);
+            for m in &mods {
+                let on = if settings.script_mods.contains(&m.name) { "on" } else { "off" };
+                println!("{on:<4} {}   ({} file(s))", m.name, m.files.len());
+            }
+            if mods.is_empty() {
+                println!("No script mods yet. Add one with: bsm scripts add FILE.gsc");
+            }
+            for conflict in script_mods::conflicts(&mods, &settings.script_mods) {
+                println!("Note: {conflict}");
+            }
+            for file in script_mods::placed_by_hand(&Env::discover(settings).server_dir) {
+                println!("Note: {file} was put into the server folder by hand and always runs.");
             }
             Ok(0)
         }
@@ -527,6 +615,7 @@ fn run() -> Result<i32, Error> {
                 "{}",
                 net::join_help(port, &env.settings.password, &net::addresses()).replace("\r\n", "\n")
             );
+            println!("TO SEND TO FRIENDS\n\n{}", message_for_friends(&env, port).replace("\r\n", "\n"));
             Ok(0)
         }
         "fetch-server" => {

@@ -53,6 +53,7 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
         cfg_quote(&crate::settings::normalize_players(&s.menu_players), "The list of menu players")?;
     let on = |b: bool| if b { 1 } else { 0 };
     let workshop_id = sel.workshop_id();
+    let rules = s.rules.config_lines()?;
     let script_options = format!(
         "set bsm_menu \"{}\"\n\
          set bsm_menu_players {menu_players}\n\
@@ -123,6 +124,9 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
          // Mod menu and start options (read by {menu_script})\n\
          {script_options}\
          \n\
+         // House rules (read by {rules_script})\n\
+         {rules}\
+         \n\
          exec {CUSTOM_CFG_NAME}\n\
          \n\
          // Remote console. Never leave this empty.\n\
@@ -134,15 +138,17 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
         rotation = sel.rotation_text(),
         rest =
             sel.rotation_rest().map(|r| format!("set sv_maprotationcurrent \"{r}\"\n")).unwrap_or_default(),
-        menu_script = MENU_SCRIPT_REL.replace('\\', "/")
+        menu_script = MENU_SCRIPT_REL.replace('\\', "/"),
+        rules_script = RULES_SCRIPT_REL.replace('\\', "/")
     ))
 }
 
 /// Writes or removes this tool's scripts in the server folder.
 ///
 /// * The lobby script is written only when the folder has none.
-/// * The menu script is there exactly while one of its options is on, so a
-///   normal game runs without any extra script.
+/// * Each of our own scripts is there exactly while one of its options is on,
+///   so a normal game runs without any extra script.
+/// * The script mods that are switched on are put next to them.
 pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     let lobby = env.server_dir.join(LOBBY_SCRIPT_REL);
     if !lobby.exists() || wiped_text(&lobby) {
@@ -152,19 +158,26 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         io_ctx(fs::write(&lobby, LOBBY_SCRIPT), "write", &lobby)?;
         log("Lobby script added (lets the server load the chosen map directly).");
     }
-    let menu = env.server_dir.join(MENU_SCRIPT_REL);
-    if env.settings.any_script_option() {
-        let current = fs::read_to_string(&menu).unwrap_or_default();
-        if current != MENU_SCRIPT {
-            if let Some(parent) = menu.parent() {
-                io_ctx(fs::create_dir_all(parent), "create", parent)?;
+    let s = &env.settings;
+    let own = [
+        ("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, s.any_script_option()),
+        ("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, s.rules.any()),
+        ("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, s.max_players > 4),
+    ];
+    for (name, rel, text, wanted) in own {
+        let path = env.server_dir.join(rel);
+        if wanted {
+            if fs::read_to_string(&path).unwrap_or_default() != text {
+                if let Some(parent) = path.parent() {
+                    io_ctx(fs::create_dir_all(parent), "create", parent)?;
+                }
+                io_ctx(fs::write(&path, text), "write", &path)?;
             }
-            io_ctx(fs::write(&menu, MENU_SCRIPT), "write", &menu)?;
+            log(&format!("{name} in place: {}", path.display()));
+        } else if path.exists() {
+            io_ctx(fs::remove_file(&path), "remove", &path)?;
+            log(&format!("{name} removed (nothing needs it)."));
         }
-        log(&format!("Mod menu script in place: {}", menu.display()));
-    } else if menu.exists() {
-        io_ctx(fs::remove_file(&menu), "remove", &menu)?;
-        log("Mod menu script removed (all its options are off).");
     }
-    Ok(())
+    crate::script_mods::install(env, log)
 }

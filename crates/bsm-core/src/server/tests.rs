@@ -650,28 +650,116 @@ fn menu_script_is_complete_and_matches_the_config() {
             "config does not set {dvar}"
         );
     }
-    // Every action a menu item names is handled, and braces balance.
-    let mut actions = Vec::new();
+    // Every action and every menu that an entry names is handled.
+    let handled = |name: &str| MENU_SCRIPT.contains(&format!("case \"{name}\":"));
+    let mut entries = 0;
     for line in MENU_SCRIPT.lines().filter(|l| l.contains("self bsm_add(")) {
-        // bsm_add(label, "action", arg): the action is the last quoted text before the final argument.
-        let body = line.trim().trim_end_matches(';').trim_end_matches(')');
-        let (before_last_arg, _) = body.rsplit_once(", ").expect("three arguments");
-        let quoted: Vec<&str> = before_last_arg.split('"').collect();
-        actions.push(quoted[quoted.len() - 2].to_string());
+        // bsm_add(label, "action", argument) with a hint after it or without.
+        let arguments = arguments_of(line.split_once("bsm_add(").unwrap().1);
+        assert!(matches!(arguments.len(), 3 | 4), "{line}");
+        let action = arguments[1].trim_matches('"');
+        // Some lead to another page or do nothing; those are asked for by name.
+        let asked = MENU_SCRIPT.contains(&format!("action == \"{action}\""));
+        assert!(asked || handled(action), "menu action {action} has no handler");
+        if action == "menu" {
+            let menu = arguments[2].trim_matches('"');
+            assert!(handled(menu), "menu {menu} is not built");
+        }
+        // The hint line has no room for more.
+        assert!(arguments.get(3).is_none_or(|hint| hint.len() <= 52), "{line}");
+        entries += 1;
     }
-    assert!(actions.len() > 60, "expected a full menu, found {} items", actions.len());
-    for a in actions.iter().filter(|a| *a != "menu" && *a != "target") {
-        assert!(MENU_SCRIPT.contains(&format!("case \"{a}\":")), "menu action {a} has no handler");
+    assert!(entries > 120, "expected a full menu, found {entries} entries");
+}
+
+/// The arguments of a call in a game script, from behind its opening parenthesis.
+fn arguments_of(call: &str) -> Vec<String> {
+    let mut arguments = vec![String::new()];
+    let (mut depth, mut quoted) = (0, false);
+    for c in call.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted && depth == 0 => break,
+            ')' if !quoted => depth -= 1,
+            ',' if !quoted && depth == 0 => {
+                arguments.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        arguments.last_mut().unwrap().push(c);
     }
-    for menu in [
-        "main", "player", "points", "weapons", "give", "perks", "powerups", "zombies", "round", "map",
-        "everyone", "players", "target",
-    ] {
-        assert!(MENU_SCRIPT.contains(&format!("case \"{menu}\":")), "menu {menu} is not built");
+    arguments.iter().map(|a| a.trim().to_string()).collect()
+}
+
+/// BOIII refuses a script with a mistake in it, and nobody on the server sees why.
+#[test]
+fn our_scripts_are_well_formed() {
+    let scripts = [MENU_SCRIPT, RULES_SCRIPT, PLAYERS_SCRIPT];
+    for (script, loaded) in scripts.iter().zip(["bsm_loaded", "bsm_loaded_rules", "bsm_loaded_players"]) {
+        assert!(script.is_ascii());
+        assert!(script.contains(&format!("SetDvar(\"{loaded}\"")), "{loaded}");
+        assert_eq!(script.matches("autoexec function ").count(), 1);
+        let mut open = Vec::new();
+        for (number, line) in script.lines().enumerate() {
+            let (mut quoted, mut last) = (false, ' ');
+            for c in line.chars() {
+                match c {
+                    '"' => quoted = !quoted,
+                    '/' if !quoted && last == '/' => break,
+                    '(' | '{' | '[' if !quoted => open.push(c),
+                    ')' | '}' | ']' if !quoted => {
+                        let expected = match c {
+                            ')' => '(',
+                            '}' => '{',
+                            _ => '[',
+                        };
+                        assert_eq!(open.pop(), Some(expected), "{loaded}, line {}: {line}", number + 1);
+                    }
+                    _ => {}
+                }
+                last = c;
+            }
+            assert!(!quoted, "{loaded}, line {}: a text does not end", number + 1);
+        }
+        assert!(open.is_empty(), "{loaded}: something is not closed");
     }
-    assert_eq!(MENU_SCRIPT.matches('{').count(), MENU_SCRIPT.matches('}').count());
-    assert_eq!(MENU_SCRIPT.matches('(').count(), MENU_SCRIPT.matches(')').count());
-    assert!(MENU_SCRIPT.is_ascii());
+}
+
+#[test]
+fn room_for_more_players_and_house_rules_come_and_go() {
+    let f = fake(true, true, true);
+    let mut s = Settings { max_players: 8, ..plain() };
+    s.rules.weapon_set = "smg".into();
+    s.rules.welcome = "Welcome!".into();
+    s.script_mods = vec!["hud".into()];
+    s.sanitize();
+    let env = env_of(&f, s);
+    let single = f.data.join("hud.gsc");
+    fs::create_dir_all(&f.data).unwrap();
+    fs::write(&single, "autoexec function main()\n{\n}\n").unwrap();
+    crate::script_mods::import(&f.data, &single).unwrap();
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    let srv = &env.server_dir;
+    let hud = srv.join(r"boiii\custom_scripts\zm\hud.gsc");
+    assert_eq!(fs::read_to_string(srv.join(RULES_SCRIPT_REL)).unwrap(), RULES_SCRIPT);
+    assert_eq!(fs::read_to_string(srv.join(PLAYERS_SCRIPT_REL)).unwrap(), PLAYERS_SCRIPT);
+    assert!(hud.is_file());
+    let cfg = fs::read_to_string(env.cfg_path()).unwrap();
+    for line in ["set com_maxclients \"8\"", "set bsm_set \"smg\"", "set bsm_welcome \"Welcome!\""] {
+        assert!(cfg.contains(line), "missing: {line}\n{cfg}");
+    }
+    let all = format_checks(&checks(&env));
+    for part in ["weapon set: submachine guns", "up to 8 players", "script mods: hud"] {
+        assert!(all.contains(part), "missing: {part}\n{all}");
+    }
+
+    let env = env_of(&f, plain());
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    for gone in [&srv.join(RULES_SCRIPT_REL), &srv.join(PLAYERS_SCRIPT_REL), &hud] {
+        assert!(!gone.exists(), "{}", gone.display());
+    }
 }
 
 fn official(map: &str) -> Selection {
@@ -821,6 +909,23 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
     assert_eq!(status(&env).state, State::Stopped);
     assert_eq!(stop(&env, &|_| {}).unwrap(), 0, "must never kill an unrelated process");
     assert!(proc::info(std::process::id()).is_some());
+}
+
+#[test]
+fn only_what_the_server_reads_needs_a_restart() {
+    let started = Settings { port: 27020, ..Settings::default() };
+    let mut s = started.clone();
+    s.daily_restart = true;
+    s.announcements = "Hello".into();
+    s.guide_done = true;
+    s.save_preset("mine");
+    assert_eq!(s.at_start(), started.at_start());
+    s.rules.counter = true;
+    assert_ne!(s.at_start(), started.at_start());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let env = Env::new(s, tmp.path().to_path_buf(), Vec::new());
+    assert!(started_with(&env).is_none(), "never started");
 }
 
 #[test]

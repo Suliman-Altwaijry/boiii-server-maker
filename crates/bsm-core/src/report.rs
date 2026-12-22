@@ -12,8 +12,16 @@ use std::path::PathBuf;
 /// Lines taken from the end of each log.
 const LINES: usize = 80;
 /// Never put into a report, whatever they hold.
-const PRIVATE_SETTINGS: [&str; 6] =
-    ["password", "steam_user", "playit_address", "menu_players", "server_name", "presets"];
+const PRIVATE_SETTINGS: [&str; 8] = [
+    "password",
+    "steam_user",
+    "playit_address",
+    "menu_players",
+    "server_name",
+    "presets",
+    "discord_webhook",
+    "announcements",
+];
 
 /// `program_log`: what the window showed on its Log page. Takes a moment.
 pub fn text(env: &Env, program_log: &[String]) -> String {
@@ -92,6 +100,7 @@ impl Private {
             (console.unwrap_or_default(), "<console password>"),
             (s.playit_address.clone(), "<tunnel address>"),
             (s.steam_user.clone(), "<steam account>"),
+            (s.discord_webhook.clone(), "<discord webhook>"),
             (s.password.clone(), "<password>"),
         ];
         // Something that short is part of ordinary words.

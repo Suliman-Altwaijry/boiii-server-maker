@@ -246,6 +246,13 @@ pub fn checks(env: &Env) -> Vec<Check> {
     if s.keep_perks {
         extras.push("perks kept when down".into());
     }
+    extras.extend(s.rules.summary());
+    if s.max_players > 4 {
+        extras.push(format!("up to {} players", s.max_players));
+    }
+    if !s.script_mods.is_empty() {
+        extras.push(format!("script mods: {}", s.script_mods.join(", ")));
+    }
     out.push(Check {
         name: "Mod menu",
         state: Info,

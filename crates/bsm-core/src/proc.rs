@@ -53,6 +53,28 @@ pub fn info(pid: u32) -> Option<ProcInfo> {
     }
 }
 
+/// Memory a process uses, in bytes.
+pub fn memory(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let ok = GetProcessMemoryInfo(h, &mut counters, size);
+        CloseHandle(h);
+        (ok != 0).then_some(counters.WorkingSetSize as u64)
+    }
+}
+
+/// A process' creation time as seconds since 1970.
+pub fn since_1970(created: u64) -> u64 {
+    // Windows counts tenths of microseconds since 1601.
+    (created / 10_000_000).saturating_sub(11_644_473_600)
+}
+
 /// Pids of all processes whose file name matches (case-insensitive).
 pub fn pids_by_name(name: &str) -> Vec<u32> {
     let mut out = Vec::new();

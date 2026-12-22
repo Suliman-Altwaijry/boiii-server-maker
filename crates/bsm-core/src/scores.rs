@@ -180,6 +180,40 @@ pub fn best(mut games: Vec<Game>) -> Vec<Game> {
     games
 }
 
+/// What one player did in all recorded games together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Total {
+    pub name: String,
+    pub games: u32,
+    pub best_round: u32,
+    pub kills: u64,
+    pub headshots: u64,
+    pub downs: u64,
+}
+
+/// The players of all games, most kills first. Names are all there is to
+/// tell them apart; capitals make no difference.
+pub fn totals(games: &[Game]) -> Vec<Total> {
+    let mut totals: Vec<Total> = Vec::new();
+    for game in games {
+        for player in &game.players {
+            let key = player.name.to_lowercase();
+            let at = totals.iter().position(|t| t.name.to_lowercase() == key).unwrap_or_else(|| {
+                totals.push(Total { name: player.name.clone(), ..Default::default() });
+                totals.len() - 1
+            });
+            let total = &mut totals[at];
+            total.games += 1;
+            total.best_round = total.best_round.max(game.round);
+            total.kills += u64::from(player.kills);
+            total.headshots += u64::from(player.headshots);
+            total.downs += u64::from(player.downs);
+        }
+    }
+    totals.sort_by(|a, b| b.kills.cmp(&a.kills).then(b.best_round.cmp(&a.best_round)));
+    totals
+}
+
 /// Days since 1970 to a `YYYY-MM-DD` date (UTC), for showing when a game was played.
 pub fn date_text(when: u64) -> String {
     if when == 0 {
@@ -242,6 +276,18 @@ mod tests {
         let ranked = best(load(&data));
         assert_eq!(ranked.iter().map(|g| g.round).collect::<Vec<_>>(), vec![25, 12, 4]);
         assert!(ranked.iter().all(|g| g.when > 0));
+    }
+
+    #[test]
+    fn totals_of_the_players() {
+        let mut games = parse_log(LOG);
+        games[1].players[0].name = "PLAYER1".into();
+        let totals = totals(&games);
+        assert_eq!(totals.len(), 2);
+        let first =
+            Total { name: "player1".into(), games: 2, best_round: 12, kills: 260, headshots: 66, downs: 5 };
+        assert_eq!(totals[0], first);
+        assert_eq!((totals[1].name.as_str(), totals[1].kills), ("a;b", 7));
     }
 
     #[test]

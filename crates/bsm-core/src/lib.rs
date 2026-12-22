@@ -5,10 +5,12 @@
 //! path. Locations are discovered at run time (registry, `libraryfolders.vdf`)
 //! and the tool's own data lives in the per-user app data folder.
 
+pub mod autopilot;
 pub mod autostart;
 pub mod caretaker;
 pub mod content;
 pub mod crash;
+pub mod discord;
 pub mod download;
 pub mod error;
 pub mod firewall;
@@ -25,8 +27,10 @@ pub mod public;
 pub mod rcon;
 pub mod report;
 pub mod router;
+pub mod rules;
 pub mod saves;
 pub mod scores;
+pub mod script_mods;
 pub mod server;
 pub mod settings;
 pub mod steam;

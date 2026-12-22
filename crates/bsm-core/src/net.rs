@@ -162,6 +162,30 @@ pub fn connect_to(address: &str, password: &str) -> String {
     }
 }
 
+/// What to send to somebody who has never joined: what they need, and how.
+/// `items` are the Workshop map and mod with their ids.
+pub fn message_for_friends(server: &str, map: &str, command: &str, items: &[(String, String)]) -> String {
+    let mut text = format!(
+        "Join my Black Ops III Zombies server \"{server}\" ({map})\r\n\r\n\
+         1. You need Black Ops III on Steam and the BOIII client: {}\r\n",
+        crate::download::CLIENT_PAGE
+    );
+    let mut step = 2;
+    if !items.is_empty() {
+        text.push_str("2. Get this in the Steam Workshop (BOIII also offers it when you join):\r\n");
+        for (title, id) in items {
+            text.push_str(&format!(
+                "   {title}: https://steamcommunity.com/sharedfiles/filedetails/?id={id}\r\n"
+            ));
+        }
+        step = 3;
+    }
+    text.push_str(&format!(
+        "{step}. Start BOIII, press ~ in the main menu, paste this and press Enter:\r\n\r\n{command}\r\n"
+    ));
+    text
+}
+
 /// Console command that puts the mod menu on the arrow keys. The game script
 /// can only see the four action-slot buttons (D-pad, or keys 1 2 3 4), so the
 /// arrow keys are bound to those. Typed once per player; the game remembers it.
@@ -228,6 +252,18 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn friends_get_all_they_need() {
+        let command = connect_to("1.2.3.4:27017", "brains");
+        let plain = message_for_friends("Ali's", "The Giant", &command, &[]);
+        assert!(plain.contains("\"Ali's\" (The Giant)") && plain.contains("\r\n2. Start BOIII"), "{plain}");
+        assert!(plain.ends_with("\r\npassword brains; connect 1.2.3.4:27017\r\n"));
+        let items = [("TOWN".to_string(), "1624257987".to_string())];
+        let more = message_for_friends("Ali's", "TOWN", &command, &items);
+        assert!(more.contains("TOWN: https://steamcommunity.com/sharedfiles/filedetails/?id=1624257987\r\n"));
+        assert!(more.contains("\r\n3. Start BOIII"));
+    }
 
     #[test]
     fn parses_info_response() {

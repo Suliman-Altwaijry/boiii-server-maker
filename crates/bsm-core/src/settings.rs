@@ -60,6 +60,28 @@ pub struct Settings {
     /// Slot to continue from at the next server start (1, 2, 3 or auto). Empty = new game.
     /// Used once: the server start clears it.
     pub continue_save: String,
+    /// Address of a Discord webhook that shows the server's state. Whoever
+    /// knows it can write into that channel, so it is private like a password.
+    pub discord_webhook: String,
+    /// Also show how to join there: the address and the server password.
+    pub discord_invite: bool,
+    /// Restart the server once a day, at `restart_hour`, when nobody plays.
+    pub daily_restart: bool,
+    /// Hour of the day on this PC's clock, 0 to 23.
+    pub restart_hour: u8,
+    /// Stop the server after this many minutes without players. 0 = never.
+    pub stop_when_empty: u16,
+    /// Messages shown to the players in turn, one per line.
+    pub announcements: String,
+    /// Minutes between two of them. 0 = none.
+    pub announce_minutes: u16,
+    /// Weapon sets, mystery box and comforts for the players.
+    pub rules: crate::rules::Rules,
+    /// Script mods that are switched on, by the name of their folder (see
+    /// [`crate::script_mods`]). All of them run together.
+    pub script_mods: Vec<String>,
+    /// The first steps on the Host page are not needed any more.
+    pub guide_done: bool,
 }
 
 /// What a preset remembers: the game to host, not the server's identity
@@ -79,6 +101,8 @@ pub struct Preset {
     pub double_points: bool,
     pub keep_perks: bool,
     pub rotation: Vec<String>,
+    pub rules: crate::rules::Rules,
+    pub script_mods: Vec<String>,
 }
 
 impl Settings {
@@ -104,6 +128,32 @@ impl Settings {
         dropped
     }
 
+    /// Only what a server reads when it starts. If this is not the same any
+    /// more, a running server needs a restart to follow.
+    pub fn at_start(&self) -> Settings {
+        let mut s = self.clone();
+        s.sanitize();
+        let d = Settings::default();
+        Settings {
+            game_dir: None,
+            server_dir: None,
+            steam_user: d.steam_user,
+            playit_address: d.playit_address,
+            use_playit: d.use_playit,
+            presets: d.presets,
+            continue_save: d.continue_save,
+            discord_webhook: d.discord_webhook,
+            discord_invite: d.discord_invite,
+            daily_restart: d.daily_restart,
+            restart_hour: d.restart_hour,
+            stop_when_empty: d.stop_when_empty,
+            announcements: d.announcements,
+            announce_minutes: d.announce_minutes,
+            guide_done: d.guide_done,
+            ..s
+        }
+    }
+
     /// The current game choices as a preset.
     pub fn to_preset(&self) -> Preset {
         Preset {
@@ -119,6 +169,8 @@ impl Settings {
             double_points: self.double_points,
             keep_perks: self.keep_perks,
             rotation: self.rotation.clone(),
+            rules: self.rules.clone(),
+            script_mods: self.script_mods.clone(),
         }
     }
 
@@ -135,6 +187,8 @@ impl Settings {
         self.double_points = p.double_points;
         self.keep_perks = p.keep_perks;
         self.rotation = p.rotation.clone();
+        self.rules = p.rules.clone();
+        self.script_mods = p.script_mods.clone();
         self.sanitize();
     }
 
@@ -183,6 +237,16 @@ impl Default for Settings {
             scoreboard: true,
             autosave: false,
             continue_save: String::new(),
+            discord_webhook: String::new(),
+            discord_invite: false,
+            daily_restart: false,
+            restart_hour: 5,
+            stop_when_empty: 0,
+            announcements: String::new(),
+            announce_minutes: 0,
+            rules: crate::rules::Rules::default(),
+            script_mods: Vec::new(),
+            guide_done: false,
         }
     }
 }
@@ -220,6 +284,15 @@ impl Settings {
         if self.server_name.trim().is_empty() {
             self.server_name = "BOIII Zombies Server".into();
         }
+        self.restart_hour = self.restart_hour.min(23);
+        self.stop_when_empty = self.stop_when_empty.min(24 * 60);
+        self.announce_minutes = self.announce_minutes.min(24 * 60);
+        // Anything else is dropped, so that nothing is ever sent elsewhere.
+        self.discord_webhook = crate::discord::normalize(&self.discord_webhook).unwrap_or_default();
+        self.rules.sanitize();
+        self.script_mods.retain(|name| crate::script_mods::valid_name(name));
+        self.script_mods.sort();
+        self.script_mods.dedup();
         self.map = self.map.trim().to_lowercase();
         self.mod_id = self.mod_id.trim().to_string();
         self.menu_players = normalize_players(&self.menu_players);

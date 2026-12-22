@@ -76,6 +76,16 @@ pub(super) fn managed_process(run: &RunInfo) -> Option<proc::ProcInfo> {
     proc::info(run.pid).filter(|p| p.created == run.created && proc::same_file(&p.exe, &run.exe))
 }
 
+fn started_file(env: &Env) -> PathBuf {
+    env.data_dir.join("started-with.json")
+}
+
+/// The settings the last start used, as far as a server reads them.
+pub fn started_with(env: &Env) -> Option<Settings> {
+    let path = started_file(env);
+    path.is_file().then(|| fsutil::load_json(&path))
+}
+
 /// The remote console of the running server.
 pub fn console(env: &Env) -> Result<Rcon> {
     let run = load_run(env).filter(|run| managed_process(run).is_some());
@@ -356,6 +366,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         console_password,
     };
     save_run(env, &run)?;
+    // Only for the hint that a change waits for a restart.
+    let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&env.settings.at_start())?);
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
     if !env.settings.continue_save.is_empty() {
         log(&format!(
@@ -379,6 +391,19 @@ pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
+}
+
+/// Stops the server and starts it again. If it does not start, whoever looks
+/// after it tries again, as after a crash.
+pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+    let _one = one_at_a_time(env);
+    let before = load_run(env);
+    stop_now(env, log)?;
+    let started = start_now(env, log);
+    if let (Err(_), Some(before)) = (&started, &before) {
+        save_run(env, before)?;
+    }
+    started.map(drop)
 }
 
 /// Stops the server. Only processes started from this server folder's

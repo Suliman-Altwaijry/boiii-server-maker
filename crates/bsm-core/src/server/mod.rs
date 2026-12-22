@@ -40,6 +40,13 @@ pub use crate::content::OFFICIAL_MAPS;
 /// only while one of its options is switched on).
 pub const MENU_SCRIPT: &str = include_str!("../../assets/servermaker_menu.gsc");
 pub const MENU_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_menu.gsc";
+/// House rules (see [`crate::rules`]); in place while one of them is on.
+pub const RULES_SCRIPT: &str = include_str!("../../assets/servermaker_rules.gsc");
+pub const RULES_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_rules.gsc";
+/// What Zombies needs for five to eight players; in place while the server has
+/// room for that many.
+pub const PLAYERS_SCRIPT: &str = include_str!("../../assets/servermaker_players.gsc");
+pub const PLAYERS_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_players.gsc";
 /// Community lobby script from the BOIII server configuration: it makes
 /// `sv_skip_lobby` load the map from `sv_maprotation`. Written only if the
 /// server folder has none.
