@@ -13,8 +13,8 @@ use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autostart, discord, game, net, netcheck, paths, public, report, saves, script_mods, steam, steamcmd,
-    update, Error,
+    autostart, discord, game, joining, net, netcheck, paths, public, report, saves, script_mods, steam,
+    steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -254,7 +254,8 @@ impl App {
                 self.log.push(format!("Copied: {invite}"));
                 match self.limit_of_invite() {
                     Some(limit) => self.toast(format!("Invite copied. {limit}")),
-                    None => self.toast("Invite copied. Friends paste it into the game console (~ key)."),
+                    None => self
+                        .toast("Invite copied. Friends paste it into the game's console: the key under Esc."),
                 }
                 self.invite_was_copied(ctx);
             }
@@ -262,7 +263,8 @@ impl App {
                 let s = &self.settings;
                 let map = self.discovery.map_title(&s.map);
                 let needed = self.needed_by_players();
-                ctx.copy_text(net::message_for_friends(&s.server_name, &map, &self.invite(), &needed));
+                let listed = joining::is_listed(s, self.reach());
+                ctx.copy_text(net::message_for_friends(s, &map, &self.invite(), &needed, listed));
                 match self.limit_of_invite() {
                     Some(limit) => self.toast(format!("Message copied. {limit}")),
                     None => self.toast("Message copied. Paste it into your chat."),
@@ -645,7 +647,8 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
         let _ = tx.send(Message::Clipboard(invite.clone()));
         text = format!(
             "Send this to the people you want to play with. It is copied already:\n\n{invite}\n\n\
-             They press ~ in the game's main menu, paste it with Ctrl+V and press Enter.\n\n"
+             They press {} in the game's main menu, paste it with Ctrl+V and press Enter.\n\n",
+            net::CONSOLE_KEY
         );
     } else {
         let _ = tx.send(Message::GoTo(Tab::Friends));
@@ -688,8 +691,9 @@ fn play_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Co
         "Game started".into(),
         format!(
             "{not_running_yet}When the game shows its main menu:\n\n\
-             1. Press the ~ key (console)\n2. Paste with Ctrl+V\n3. Press Enter\n\n\
-             The join command is already on your clipboard:\n{connect}"
+             1. Press {} for the console\n2. Paste with Ctrl+V\n3. Press Enter\n\n\
+             The join command is already on your clipboard:\n{connect}",
+            net::CONSOLE_KEY
         ),
     ));
     Ok(())

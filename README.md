@@ -57,7 +57,7 @@ Only **Go public** changes the router, only **Go public** and **Let friends in**
 
 1. Open **Boiii Server Maker** and choose a map on the **Host** page.
 2. Press **Go public** and answer its question. The first time also prepares the server folder, which takes a few minutes. If the free server files (about 5 GB) are missing, the app gets them through Steam first.
-3. Send your friends the invite, which is in the clipboard now. They open the console at the game's main menu with `~`, paste it with **Ctrl+V** and press **Enter**.
+3. Send your friends the invite, which is in the clipboard now. At the game's main menu they open the console with `~` (the key under Esc, whatever your keyboard prints on it), paste it with **Ctrl+V** and press **Enter**.
 4. Press **Play** to join on this PC the same way.
 
 **Host at home only:** press **Start server** instead, wait for **Running**, and use **Copy invite**.
@@ -141,7 +141,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 
 ## Limitations and troubleshooting
 
-- **A friend cannot get in:** the Friends page has a card for that, and so has `bsm join`. Look for the words that BOIII shows your friend ("No response", "Missing DLC map", "Invalid sub-protocol" and others); it says what to do about them on your server. Every map except Shadows of Evil needs an add-on (DLC) of the game or a Workshop download, and BOIII lets nobody in without it. **Copy a message for friends** lists what they need.
+- **A friend cannot get in:** the Friends page has a card for that, and so has `bsm join`. Look for the words that BOIII shows your friend ("No response", "Missing DLC map", "Invalid sub-protocol" and others); it says what to do about them on your server. Every map except Shadows of Evil needs an add-on (DLC) of the game or a Workshop download, and BOIII lets nobody in without it. **Copy a message for friends** lists what they need. While your server is public and in BOIII's server list, the message also says how to join from the server browser, without the console.
 - **New versions of Workshop maps:** a player with a newer version than the server cannot join. The app says when a map or mod is out of date. Once Steam has updated it on this PC, the server restarts with it when nobody is playing, or press **Restart now**.
 - **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map, also when you closed the window and let it go on. Players rejoin with the same invite. Official-only rotations use the game's rotation system.
 - **Save coverage:** saves restore the round, power, and supported player state, including points, weapons, ammo, attachments, and perks. Doors, buildables, Easter egg progress, GobbleGums, shields, and other equipment are not saved. Players are matched by name.

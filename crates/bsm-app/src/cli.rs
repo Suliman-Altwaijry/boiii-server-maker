@@ -446,7 +446,7 @@ fn message_for_friends(env: &Env, port: u16) -> String {
     let command = net::connect_to(&address.unwrap_or_else(|| format!("127.0.0.1:{port}")), &s.password);
     let content = env.content();
     let title = content.maps.iter().find(|m| m.name == s.map).map_or(s.map.clone(), |m| m.title.clone());
-    net::message_for_friends(&s.server_name, &title, &command, &content.needed_by_players(s))
+    net::message_for_friends(s, &title, &command, &content.needed_by_players(s), public::is_announced(env))
 }
 
 fn names_of(choices: &[rules::Choice]) -> String {

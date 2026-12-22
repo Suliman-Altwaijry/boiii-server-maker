@@ -27,6 +27,7 @@ mod widgets;
 use actions::Action;
 use background::Message;
 use bsm_core::content::{Item, Needed};
+use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -423,6 +424,10 @@ impl App {
         let ip =
             net::preferred(&self.addresses).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
         net::connect_command(&ip, port, &self.settings.password)
+    }
+
+    fn reach(&self) -> Reach {
+        Reach::of(&self.settings, self.running(), self.open_to_internet().is_some())
     }
 
     /// Who cannot use that command.

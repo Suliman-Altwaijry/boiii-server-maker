@@ -4,7 +4,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
-use bsm_core::joining::{self, Reach};
+use bsm_core::joining;
 use bsm_core::net::{self, Addr, AddrKind};
 use bsm_core::netcheck::{self, Level};
 use eframe::egui::{self, RichText};
@@ -29,8 +29,7 @@ const FORWARDED_HINT: &str = "For a router without UPnP or NAT-PMP, after you ha
     UDP port to this PC there. Go public then asks the router nothing.";
 const LIST_TUNNEL_HINT: &str = "Not with a tunnel: the list can only show the address of this PC.";
 
-const CANNOT_JOIN_HINT: &str =
-    "What does BOIII say to them, at the top of the screen or in the console (~ key)?";
+const CANNOT_JOIN_HINT: &str = "What does BOIII say to them, at the top of the screen or in the console?";
 
 const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, where to get the map and \
     the mod, and the command.";
@@ -98,7 +97,8 @@ impl App {
     }
 
     fn invite_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        muted(ui, "Friends open the game console with the ~ key and paste this:");
+        let how = format!("In the game's main menu, friends press {} and paste this:", net::CONSOLE_KEY);
+        muted(ui, &how);
         inset(ui, |ui| {
             let copy = |ui: &mut egui::Ui| {
                 if button(ui, icons::COPY, "Copy").clicked() {
@@ -161,9 +161,8 @@ impl App {
     fn cannot_join_card(&self, ui: &mut egui::Ui) {
         muted(ui, CANNOT_JOIN_HINT);
         ui.add_space(4.0);
-        let reach = Reach::of(&self.settings, self.running(), self.open_to_internet().is_some());
         let needed = self.needed_by_players();
-        for obstacle in joining::obstacles(&self.settings, self.server_port(), reach, &needed) {
+        for obstacle in joining::obstacles(&self.settings, self.server_port(), self.reach(), &needed) {
             let seen = RichText::new(obstacle.seen).size(14.5).color(INK);
             egui::CollapsingHeader::new(seen)
                 .id_salt(obstacle.seen)

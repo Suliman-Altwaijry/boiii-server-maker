@@ -32,11 +32,14 @@ How to use it
    out, choose "Try again".
 4. Press "Play" to open the game on this PC. It starts BOIII on a port of
    its own, so it runs next to the server. When the game shows its main
-   menu, press the ~ key, paste with Ctrl+V and press Enter: the command
-   that joins your server is already on the clipboard. (The game cannot be
-   told to join by itself; the paste is needed.)
+   menu, press ~ (the key under Esc, whatever your keyboard prints on it),
+   paste with Ctrl+V and press Enter: the command that joins your server is
+   already on the clipboard. (The game cannot be told to join by itself;
+   the paste is needed.)
 5. Press "Copy invite" and send it to your friends. They paste it into the
-   game console (the ~ key).
+   game console (the key under Esc). While the server is public and in
+   BOIII's server list, they can also find it by its name in BOIII's server
+   browser, under Zombies; "Copy a message for friends" says that too.
 6. Press the star to put your server into the game's Favorites list on this
    PC (server browser > Favorites). Close the game first: it reads the list
    when it starts. Press the star again if you change the port.

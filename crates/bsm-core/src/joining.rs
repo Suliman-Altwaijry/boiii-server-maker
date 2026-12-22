@@ -3,6 +3,7 @@
 //! messages are the ones that BOIII's client shows.
 
 use crate::content::Needed;
+use crate::net;
 use crate::settings::Settings;
 
 /// From where the server can be reached with the invite that is shown.
@@ -14,6 +15,11 @@ pub enum Reach {
     Home,
     Internet,
     Tunnel,
+}
+
+/// Whether BOIII's server list shows the server.
+pub fn is_listed(s: &Settings, reach: Reach) -> bool {
+    s.listed && reach == Reach::Internet
 }
 
 impl Reach {
@@ -42,6 +48,7 @@ pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<
     let mut add = |seen, help: String| all.push(Obstacle { seen, help });
 
     add("\"No response\"", no_response(port, reach));
+    add("Nothing: the console does not open", no_console(s, reach));
     add("\"Missing DLC map\" or \"Missing workshop/map dependencies\"", missing(needed));
     add(
         "\"Invalid protocol\" or \"Invalid sub-protocol\"",
@@ -71,6 +78,17 @@ pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<
     add("\"Bad name\"", "Their player name has a % or a ~ in it. They choose another one in BOIII.".into());
     add("\"different clientfields\"", other_scripts(!s.script_mods.is_empty()));
     all
+}
+
+fn no_console(s: &Settings, reach: Reach) -> String {
+    let mut help =
+        "It is the key under Esc, whatever is printed on it: ~ on an English keyboard, ^ on a German one, \
+                    ² on a French one. They press it in the game's main menu."
+            .to_string();
+    if is_listed(s, reach) {
+        help.push_str(&format!(" Or they {}", net::in_the_browser(s)));
+    }
+    help
 }
 
 fn no_response(port: u16, reach: Reach) -> String {
@@ -170,6 +188,17 @@ mod tests {
         s.use_playit = true;
         assert_eq!(Reach::of(&s, true, true), Reach::Tunnel, "the invite has the address of the tunnel");
         assert!(help(&s, Reach::Tunnel, "No response").unwrap().contains("UDP port 27017"));
+    }
+
+    #[test]
+    fn the_server_list_is_a_way_in_only_for_a_server_that_is_in_it() {
+        let mut s = Settings { server_name: "Ali's".into(), ..Default::default() };
+        let console = |s: &Settings, reach| help(s, reach, "console does not open").unwrap();
+        assert!(console(&s, Reach::Internet).contains("Or they open the server browser"));
+        assert!(!console(&s, Reach::Home).contains("browser"));
+        assert!(!console(&s, Reach::Tunnel).contains("browser"));
+        s.listed = false;
+        assert!(!console(&s, Reach::Internet).contains("browser"));
     }
 
     #[test]
