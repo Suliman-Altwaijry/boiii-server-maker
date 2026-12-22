@@ -6,6 +6,7 @@
 
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
+use crate::left_out::Part;
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::script_errors::{ScriptError, Watch};
@@ -78,7 +79,12 @@ pub struct Caretaker {
     /// The map being played and its title.
     title: (String, String),
     scripts: Watch,
+    /// Parts that ended the map once and were given another chance, and when.
+    warned: Vec<(Part, Instant)>,
 }
+
+/// How long a part is remembered after that.
+const DAY: Duration = Duration::from_secs(24 * 3600);
 
 impl Caretaker {
     /// Starts any server again after a crash, not only a public one.
@@ -124,7 +130,6 @@ impl Caretaker {
             return None;
         }
         self.keep_port_open(env, status, open, log);
-        server::keep_log_small(env);
         self.look_for_script_errors(env, log);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
@@ -223,8 +228,15 @@ impl Caretaker {
             (Care::Nothing, _) | (Care::Restart { .. }, None) => false,
             (Care::Restart { again, frozen }, Some(run)) => {
                 let env = Env::discover(env.settings.clone());
-                // A mistake that only shows after a while gets a second chance.
-                if again || !self.watchdog.answered {
+                let culprit = status.stopped_by.as_ref();
+                if let Some(culprit) = culprit.filter(|c| c.crash) {
+                    log(&culprit.explain());
+                    if let Some(report) = &culprit.report {
+                        log(&format!("BOIII's report about it: {}", report.display()));
+                    }
+                }
+                // What only shows after a while gets a second chance.
+                if again || !self.watchdog.answered || self.was_warned(culprit) {
                     match server::restart_without_culprit(&env, status, log) {
                         Ok(false) => {}
                         Ok(true) => {
@@ -238,7 +250,7 @@ impl Caretaker {
                         }
                     }
                 }
-                log(if ended {
+                log(if culprit.is_some_and(|c| !c.crash) {
                     "--- A mistake in a script ended the map: starting the server again ---"
                 } else if frozen {
                     "--- The server has not answered for minutes: starting it again ---"
@@ -251,8 +263,22 @@ impl Caretaker {
                 true
             }
             (Care::GiveUp, _) => {
+                let mistake = status.stopped_by.as_ref().filter(|c| !c.crash);
+                if mistake.is_none() && run.is_some() {
+                    let env = Env::discover(env.settings.clone());
+                    match server::restart_without_extras(&env, status, log) {
+                        Ok(false) => server::extras_are_innocent(&env, log),
+                        tried => {
+                            if let Err(e) = tried {
+                                log(&format!("ERROR: {e}"));
+                            }
+                            self.watchdog.last_try(Instant::now());
+                            return true;
+                        }
+                    }
+                }
                 self.unfinished = false;
-                log(&match &status.stopped_by {
+                log(&match mistake {
                     Some(culprit) => format!(
                         "ERROR: a mistake in {} ends the map every time, so the server is not started again.",
                         culprit.whose()
@@ -266,6 +292,16 @@ impl Caretaker {
                 true
             }
         }
+    }
+
+    /// Whether this part ended the map before, in the last day. From now on it
+    /// did.
+    fn was_warned(&mut self, culprit: Option<&Culprit>) -> bool {
+        let Some(part) = culprit.and_then(|c| c.part.as_ref()) else { return false };
+        self.warned.retain(|(_, at)| at.elapsed() < DAY);
+        let known = self.warned.iter().any(|(warned, _)| warned == part);
+        self.warned.push((part.clone(), Instant::now()));
+        known
     }
 
     fn keep_port_open(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) {
@@ -434,6 +470,11 @@ impl Watchdog {
         *self = Watchdog { restarting: true, restarts: vec![now], ..Watchdog::default() };
     }
 
+    /// Started in the last way that is left. If that crashes too, it is over.
+    fn last_try(&mut self, now: Instant) {
+        *self = Watchdog { restarting: true, restarts: vec![now; Self::LOOKS.len()], ..Watchdog::default() };
+    }
+
     /// The server is there without a map. That needs care, also when nobody
     /// saw how it came to that, but not once more after giving up.
     fn runs_on(&mut self, run: Option<&RunInfo>) {
@@ -515,6 +556,20 @@ mod tests {
     }
 
     #[test]
+    fn a_part_gets_one_more_chance_a_day() {
+        let culprit = |part: Option<&str>| Culprit {
+            error: ScriptError { file: String::new(), line: 0, text: String::new(), stops: true },
+            part: part.map(|name| Part::ScriptMod(name.into())),
+            crash: true,
+            report: None,
+        };
+        let mut care = Caretaker::default();
+        assert!(!care.was_warned(None) && !care.was_warned(Some(&culprit(None))));
+        assert!(!care.was_warned(Some(&culprit(Some("a")))) && !care.was_warned(Some(&culprit(Some("b")))));
+        assert!(care.was_warned(Some(&culprit(Some("a")))));
+    }
+
+    #[test]
     fn only_one_is_in_charge_and_the_next_takes_over() {
         let tmp = tempfile::tempdir().unwrap();
         let (mut first, mut second) = (Caretaker::default(), Caretaker::default());
@@ -572,6 +627,17 @@ mod tests {
         assert_eq!(wait(&mut dog, 5, start), None);
         dog.runs_on(Some(&run(9)));
         assert_eq!(wait(&mut dog, 9, start), Some((2, Care::Restart { again: false, frozen: false })));
+        dog = Watchdog::default();
+
+        // Given one last way to run: a single crash ends that.
+        dog.last_try(start);
+        dog.look(Some(&run(10)), State::Running, start);
+        assert_eq!(wait(&mut dog, 10, start), Some((2, Care::GiveUp)));
+        // It ran for long enough: all chances again.
+        dog.last_try(start);
+        let later = start + Watchdog::WITHIN;
+        dog.look(Some(&run(11)), State::Running, later);
+        assert_eq!(wait(&mut dog, 11, later), Some((2, Care::Restart { again: false, frozen: false })));
         dog = Watchdog::default();
 
         // Stopped by the user while a restart was due.

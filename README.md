@@ -67,7 +67,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 3. Asks your router to forward the port, with UPnP or NAT-PMP. The router drops it by itself after some time (a week with most, two hours with some), so keep the window or `bsm watch` open, which asks again in time. **Stop server** closes it straight away.
 4. Finds your public address, tries it, and copies the invite.
 
-While the window stays open, the app keeps the PC awake, asks for the port again every 10 minutes (a router forgets it when it restarts), and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. Without a window, `bsm watch` does the same from a terminal.
+While the window stays open, the app keeps the PC awake, asks for the port again every 10 minutes (a router forgets it when it restarts), and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. If it keeps crashing, it runs without the mod menu, the game rules, the room for more than 4 players and the script mods until you press **Use it again**. Without a window, `bsm watch` does the same from a terminal.
 
 For a server that is always on, switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
 
@@ -115,7 +115,7 @@ Run these commands from the installed application folder in PowerShell:
 
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is in the newest `logs\server-*.log`; `server-output.exe` writes it there while the server runs.
 
 For portable mode, create an empty `portable.txt` beside the executables. The app then uses a `data` folder beside them. Set `BSM_DATA_DIR` to override either location, including for isolated testing.
 

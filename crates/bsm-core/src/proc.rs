@@ -1,7 +1,7 @@
 //! Small process helpers on top of the Win32 API.
 
 use std::path::PathBuf;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -50,6 +50,31 @@ pub fn info(pid: u32) -> Option<ProcInfo> {
         }
         CloseHandle(h);
         result
+    }
+}
+
+/// A process that is waited for.
+pub struct Watched(HANDLE);
+
+impl Watched {
+    /// `created` as in [`ProcInfo`]; 0 if it is not known.
+    pub fn open(pid: u32, created: u64) -> Option<Watched> {
+        // SAFETY: a plain call; the handle is closed when the value is dropped.
+        let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        let watched = (!handle.is_null()).then_some(Watched(handle))?;
+        // Opened first: from now on the number belongs to nobody else.
+        (created == 0 || info(pid).is_some_and(|p| p.created == created)).then_some(watched)
+    }
+
+    /// Waits that long at most. True if the process is gone.
+    pub fn ends_within(&self, time: std::time::Duration) -> bool {
+        unsafe { WaitForSingleObject(self.0, time.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
     }
 }
 

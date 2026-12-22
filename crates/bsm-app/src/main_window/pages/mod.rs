@@ -5,7 +5,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
-use bsm_core::left_out::{LeftOut, Part};
+use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, State};
 use bsm_core::VERSION;
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
@@ -196,8 +196,8 @@ impl App {
 
     fn status_line(&self) -> StatusLine {
         let line = |color, icon, headline| StatusLine { color, icon, headline };
-        if self.culprit().is_some() {
-            return line(BAD, icons::ERROR, "No map");
+        if let Some(culprit) = self.culprit() {
+            return line(BAD, icons::ERROR, if culprit.crash { "Crashed" } else { "No map" });
         }
         match self.status.as_ref().map(|s| s.state) {
             None => line(MUTED, icons::CLOCK, "Checking"),
@@ -260,8 +260,11 @@ impl App {
             return;
         }
         let Some(status) = &self.status else { return };
-        if status.stopped_by.is_some() {
-            let text = "A mistake in a script ended the map. Nobody can join.";
+        if let Some(culprit) = &status.stopped_by {
+            let text = match culprit.crash {
+                true => "The server crashed. Nobody can join.",
+                false => "A mistake in a script ended the map. Nobody can join.",
+            };
             ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
             return;
         }
@@ -328,27 +331,50 @@ impl App {
         push(named(star, hint).on_hover_text(hint).clicked(), Action::Favorite);
     }
 
-    /// The mistake in a script that ended the map, if that is why there is none.
+    /// What ended the map, a mistake or a crash, if that is why there is none.
     fn culprit(&self) -> Option<&Culprit> {
         self.status.as_ref()?.stopped_by.as_ref()
     }
 
-    /// Names the script that ended the map, with the way out of it.
+    /// Says what ended the map, with the way out of it.
     fn culprit_notice(&self, ui: &mut egui::Ui, culprit: &Culprit, actions: &mut Vec<Action>) {
-        let text = format!("The mistake is in {}. {}", culprit.whose(), culprit.error.describe());
-        // Not switched off by hand already.
-        let guilty = culprit.part.as_ref().filter(|part| part.wanted(&self.settings));
-        let label = match guilty {
-            Some(Part::ScriptMod(_)) => "Switch it off and restart",
-            Some(_) => "Leave it out and restart",
-            None => "Restart",
+        // Without what was switched off by hand meanwhile.
+        let parts = culprit.way_out(&self.left_out, &self.settings);
+        let label = match (&culprit.part, culprit.crash) {
+            (Some(Part::ScriptMod(_)), false) => "Switch it off and restart",
+            (Some(_), _) => "Leave it out and restart",
+            (None, _) => "Restart without extras",
+        };
+        let hint = format!(
+            "Without {}. Your settings stay as they are, and \"Use it again\" brings it back.",
+            left_out::names(&parts)
+        );
+        let text = match (culprit.crash, culprit.error.file.is_empty()) {
+            (false, _) => culprit.explain(),
+            (true, true) => {
+                "The server crashed, and BOIII does not say in which script. The Log page has the \
+                             details."
+                    .into()
+            }
+            (true, false) => format!(
+                "The server crashed while {} was running. The Log page has the details.",
+                culprit.whose()
+            ),
         };
         notice(ui, icons::ERROR, &text, BAD, |ui| {
-            if button_if(ui, self.busy.is_none(), icons::RESTART, label).clicked() {
-                actions.push(match guilty {
-                    Some(part) => Action::RestartWithout(part.clone(), culprit.error.describe()),
-                    None => Action::Restart,
-                });
+            let idle = self.busy.is_none();
+            if !parts.is_empty() {
+                let without = button_if(ui, idle, icons::RESTART, label);
+                let without = if culprit.crash { without.on_hover_text(hint) } else { without };
+                if without.clicked() {
+                    let why = culprit.error.describe();
+                    actions.push(Action::RestartWithout(parts, why, culprit.cause()));
+                }
+            }
+            // A crash may have been the only one.
+            let again = culprit.crash || culprit.part.is_none();
+            if again && button_if(ui, idle, icons::RESTART, "Restart").clicked() {
+                actions.push(Action::Restart);
             }
         });
     }
@@ -356,7 +382,13 @@ impl App {
     /// Names what the server goes without, because it ended the map before.
     fn left_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let names = self.left_out.iter().map(LeftOut::what).collect::<Vec<_>>().join(", ");
-        let text = format!("Left out, because a mistake ended the map: {names}. Everything else runs.");
+        let has = |cause: Cause| self.left_out.iter().any(|out| out.cause == cause);
+        let why = match () {
+            _ if has(Cause::Suspicion) => "the server did not stay up",
+            _ if has(Cause::Crash) => "the server crashed",
+            _ => "a mistake ended the map",
+        };
+        let text = format!("Left out, because {why}: {names}. Everything else runs.");
         let label = if self.running() { "Use it again and restart" } else { "Use it again" };
         let mistakes = self.left_out.iter().map(|out| out.why.as_str()).collect::<Vec<_>>().join("\n");
         let hint = format!(

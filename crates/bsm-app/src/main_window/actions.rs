@@ -8,7 +8,7 @@ use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
 use bsm_core::content::Content;
-use bsm_core::left_out::{self, Part};
+use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::{
@@ -36,10 +36,9 @@ pub enum Action {
     GoPrivate,
     Stop,
     Restart,
-    /// The same without this part: a mistake in its script (the second one)
-    /// ended the map.
-    RestartWithout(Part, String),
-    /// Uses again what was left out because of a mistake.
+    /// The same without these parts, and why: what happened to the map.
+    RestartWithout(Vec<Part>, String, Cause),
+    /// Uses again what was left out.
     UseAgain,
     /// Windows was started: start the server the way it was.
     Resume,
@@ -120,15 +119,24 @@ impl App {
                 // A public server stays public, also on another port.
                 public::keep_open(env, log).map_err(Error::other)
             }),
-            Action::RestartWithout(Part::ScriptMod(name), _) => {
-                self.settings.script_mods.retain(|n| *n != name);
-                self.toast(format!("{name} is switched off"));
+            Action::RestartWithout(parts, why, cause) => {
+                for part in parts {
+                    let done = match &part {
+                        // Its mistake does not go away by itself.
+                        Part::ScriptMod(name) if cause == Cause::Mistake => {
+                            self.settings.script_mods.retain(|n| n != name);
+                            self.toast(format!("{name} is switched off"));
+                            Ok(true)
+                        }
+                        part => left_out::add(&paths::data_dir(), part, &why, cause),
+                    };
+                    if let Err(e) = done {
+                        self.dialog = Some(Dialog::notice("That did not work", e.to_string()));
+                        return;
+                    }
+                }
                 self.perform(ctx, Action::Restart);
             }
-            Action::RestartWithout(own, why) => match left_out::add(&paths::data_dir(), &own, &why) {
-                Ok(_) => self.perform(ctx, Action::Restart),
-                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
-            },
             Action::UseAgain => match left_out::use_all_again(&paths::data_dir()) {
                 Ok(()) if !self.running() => self.left_out.clear(),
                 Ok(()) => self.perform(ctx, Action::Restart),

@@ -159,7 +159,7 @@ struct App {
     started_with: Option<Settings>,
     /// Mistakes in game scripts, with the script mod they belong to.
     script_errors: Vec<(ScriptError, Option<String>)>,
-    /// Parts that the server goes without because of a mistake in them.
+    /// Parts that the server goes without, because they ended the map.
     left_out: Vec<LeftOut>,
     /// What had the keyboard's focus before a dialog came up.
     focus: Option<egui::Id>,
@@ -509,6 +509,7 @@ fn ways_to_draw() -> [(&'static str, eframe::Renderer, egui_wgpu::WgpuConfigurat
 }
 
 fn main() {
+    server::keep_output_if_asked();
     if std::env::args().any(|a| a == "--classic") {
         fall_back_to_classic();
         return;

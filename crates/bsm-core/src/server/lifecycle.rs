@@ -1,6 +1,7 @@
 //! Starting, watching and stopping the server process.
 
 use super::*;
+use std::process::Child;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RunInfo {
@@ -32,24 +33,65 @@ pub struct Status {
     pub managed: bool,
     pub info: BTreeMap<String, String>,
     pub log: Option<PathBuf>,
-    /// The mistake in a script that ended the map. Nobody can join until the
-    /// server starts again.
+    /// The mistake in a script, or the crash of the game, that ended the map.
+    /// Nobody can join until the server starts again.
     pub stopped_by: Option<Culprit>,
 }
 
-/// A mistake in a script, and the part that brings this script.
+/// What ended the map, and the part that brings the script it happened in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Culprit {
+    /// For a crash without a known script, the file is empty.
     pub error: ScriptError,
     /// None for a script of the game, or one put there by hand.
     pub part: Option<Part>,
+    /// The game crashed while the script ran. That need not be its fault.
+    pub crash: bool,
+    /// BOIII's own report of the crash.
+    pub report: Option<PathBuf>,
 }
 
 impl Culprit {
     pub fn new(env: &Env, error: ScriptError) -> Culprit {
         let script_mod = script_mods::owner(&env.server_dir, &error.file).map(Part::ScriptMod);
         let part = script_mod.or_else(|| Part::of_own_script(&error.file));
-        Culprit { error, part }
+        Culprit { error, part, crash: false, report: None }
+    }
+
+    fn of_crash(env: &Env, crash: GameCrash) -> Culprit {
+        let file = crash.script.unwrap_or_default();
+        let error = ScriptError { file, line: 0, text: crash.what, stops: true };
+        Culprit { crash: true, report: crash.report, ..Culprit::new(env, error) }
+    }
+
+    /// What happened, as a sentence.
+    pub fn explain(&self) -> String {
+        let what = self.error.describe();
+        match (self.crash, self.error.file.is_empty()) {
+            (false, _) => format!("A mistake in {} ended the map: {what}", self.whose()),
+            (true, true) => format!("The server crashed: {what}"),
+            (true, false) => format!("The server crashed while {} was running: {what}", self.whose()),
+        }
+    }
+
+    /// What the server can go without, so that this does not happen again.
+    /// Without a name for the crash, it could be any of the extras.
+    /// `out` is left out already.
+    pub fn way_out(&self, out: &[LeftOut], settings: &Settings) -> Vec<Part> {
+        match &self.part {
+            Some(part) => Some(part.clone()).filter(|part| part.wanted(settings)).into_iter().collect(),
+            None if self.crash => left_out::in_use(out, settings),
+            None => Vec::new(),
+        }
+    }
+
+    /// Why that is left out then.
+    pub fn cause(&self) -> Cause {
+        match (self.crash, &self.part) {
+            (false, _) => Cause::Mistake,
+            (true, Some(_)) => Cause::Crash,
+            (true, None) => Cause::Suspicion,
+        }
     }
 
     /// `the script mod "Big heads"`
@@ -69,8 +111,8 @@ impl Culprit {
 impl Status {
     pub fn summary(&self) -> String {
         if let Some(culprit) = &self.stopped_by {
-            let (whose, what) = (culprit.whose(), culprit.error.describe());
-            return format!("Server: NO MAP, nobody can join. A mistake in {whose} ended it: {what}");
+            let state = if culprit.crash { "CRASHED" } else { "NO MAP" };
+            return format!("Server: {state}, nobody can join. {}", culprit.explain());
         }
         match self.state {
             State::Stopped => "Server: stopped".to_string(),
@@ -147,7 +189,8 @@ pub fn status(env: &Env) -> Status {
         return Status { state: State::Running, pid, port, managed, info, log, stopped_by: None };
     }
     let mistake = log.as_deref().and_then(script_errors::what_stopped_the_map);
-    let stopped_by = mistake.map(|error| Culprit::new(env, error));
+    let crash = || Some(Culprit::of_crash(env, game_crash::find(log.as_deref()?, pid.is_none())?));
+    let stopped_by = mistake.map(|error| Culprit::new(env, error)).or_else(crash);
     let (state, port) = match pid {
         Some(_) => (State::Starting, port),
         None => (State::Stopped, env.settings.port),
@@ -166,9 +209,15 @@ pub(super) fn map_is_up(info: &BTreeMap<String, String>) -> bool {
     map && !(is("sv_running", "0") && empty)
 }
 
-pub(super) fn spawn_server(env: &Env, fs_game: &str, log_path: &Path) -> Result<std::process::Child> {
+/// Returns the server and the helper that keeps what it says.
+fn spawn_server(
+    env: &Env,
+    fs_game: &str,
+    log_path: &Path,
+    log: &dyn Fn(&str),
+) -> Result<(Child, Option<Child>)> {
     let exe = env.client_exe();
-    // For appending, so that the file can be shortened while the server runs.
+    // For appending: the helper writes there as well.
     let out = fs::File::options().create(true).append(true).open(log_path);
     let out = io_ctx(out, "create", log_path)?;
     let err = io_ctx(out.try_clone(), "create", log_path)?;
@@ -181,7 +230,12 @@ pub(super) fn spawn_server(env: &Env, fs_game: &str, log_path: &Path) -> Result<
         .stderr(err)
         .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn();
-    io_ctx(child, "start", &exe)
+    let server = io_ctx(child, "start", &exe)?;
+    let helper = output::keep_output(env, &server, log_path);
+    if let Err(e) = &helper {
+        log(&format!("What the server says cannot be kept: {e}"));
+    }
+    Ok((server, helper.ok()))
 }
 
 /// Server output logs kept in the logs folder; older ones are deleted at a start.
@@ -208,15 +262,7 @@ pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
 }
 
 /// Size from which a log is shortened.
-const BIG_LOG: u64 = 50 * 1024 * 1024;
-
-/// Shortens the output log of a server that has been running for long.
-pub fn keep_log_small(env: &Env) {
-    let Some(run) = load_run(env) else { return };
-    if fs::metadata(&run.log).is_ok_and(|m| m.len() > BIG_LOG) {
-        let _ = fsutil::keep_end(&run.log, BIG_LOG / 10);
-    }
-}
+pub(super) const BIG_LOG: u64 = 50 * 1024 * 1024;
 
 /// The game adds to its own logs for ever. Large ones are put aside while the
 /// server is down; the one put aside before is deleted.
@@ -291,9 +337,10 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)
     restart_now(env, run, again, log)
 }
 
-/// For when a mistake in a script ended the map, as seen in `status`: starts
-/// the server again without the part that brings this script. Returns false,
-/// and does nothing, if there is no such part or if it is left out already.
+/// For when a mistake in a script or a crash ended the map, as seen in
+/// `status`: starts the server again without the part that brings this script.
+/// Returns false, and does nothing, if there is no such part or if it is left
+/// out already.
 pub fn restart_without_culprit(env: &Env, status: &Status, log: &dyn Fn(&str)) -> Result<bool> {
     let Some(culprit) = &status.stopped_by else { return Ok(false) };
     let _one = one_at_a_time(env);
@@ -301,11 +348,44 @@ pub fn restart_without_culprit(env: &Env, status: &Status, log: &dyn Fn(&str)) -
         return Ok(true); // Somebody else was faster, or has stopped it.
     };
     let Some(part) = &culprit.part else { return Ok(false) };
-    if !left_out::add(&env.data_dir, part, &culprit.error.describe())? {
+    if !left_out::add(&env.data_dir, part, &culprit.error.describe(), culprit.cause())? {
         return Ok(false);
     }
-    log(&format!("--- A mistake ended the map: starting again without {} ---", part.name()));
+    let what = if culprit.crash { "The server crashed" } else { "A mistake ended the map" };
+    log(&format!("--- {what}: starting again without {} ---", part.name()));
     restart_now(env, &run, false, log)
+}
+
+/// For a server that keeps crashing or freezing when nobody knows why: starts it
+/// again without anything that brings scripts. Returns false, and does
+/// nothing, if there is nothing left to go without.
+pub fn restart_without_extras(env: &Env, status: &Status, log: &dyn Fn(&str)) -> Result<bool> {
+    let _one = one_at_a_time(env);
+    let Some(run) = load_run(env).filter(|run| Some(&run.log) == status.log.as_ref()) else {
+        return Ok(true); // Somebody else was faster, or has stopped it.
+    };
+    let parts = left_out::in_use(&left_out::list(&env.data_dir, &env.settings), &env.settings);
+    if parts.is_empty() {
+        return Ok(false);
+    }
+    let why = match &status.stopped_by {
+        Some(culprit) => culprit.error.describe(),
+        None if status.state == State::Stopped => "it ended without a word".into(),
+        None => "it stopped answering".into(),
+    };
+    for part in &parts {
+        left_out::add(&env.data_dir, part, &why, Cause::Suspicion)?;
+    }
+    log(&format!("--- The server does not stay up: trying it without {} ---", left_out::names(&parts)));
+    restart_now(env, &run, false, log)
+}
+
+/// After [`restart_without_extras`], when it crashes all the same: the next
+/// start uses them again.
+pub fn extras_are_innocent(env: &Env, log: &dyn Fn(&str)) {
+    if left_out::clear_of_suspicion(&env.data_dir).unwrap_or(false) {
+        log("It does not stay up without the extras either, so they are not the reason, and the next start uses them again. Try another map, or \"Repair files\".");
+    }
 }
 
 /// Then no saved game can be loaded either.
@@ -379,7 +459,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
     log(&format!("Starting: \"{}\" {}", exe.display(), launch_arguments(port, &fs_game)));
-    let mut child = spawn_server(env, &fs_game, &log_path)?;
+    let (mut child, mut helper) = spawn_server(env, &fs_game, &log_path, log)?;
     let mut pid = child.id();
 
     // Watch the first seconds. BOIII may update itself: the process we started
@@ -403,11 +483,15 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
                         proc::terminate(p.pid);
                     }
                     relaunched = true;
-                    child = spawn_server(env, &fs_game, &log_path)?;
+                    (child, helper) = spawn_server(env, &fs_game, &log_path, log)?;
                     pid = child.id();
                     continue;
                 }
                 if replacements.is_empty() {
+                    if let Some(helper) = helper {
+                        // It has the last words in a moment.
+                        proc::Watched::open(helper.id(), 0).map(|h| h.ends_within(Duration::from_secs(3)));
+                    }
                     let tail = log_tail(&log_path, 15);
                     return Err(Error::Other(format!(
                         "boiii.exe exited right after starting.{}\r\nFull log: {}",
@@ -469,11 +553,24 @@ pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
 /// and the server starts again without it. If that is no way out, the status
 /// says what ended the map.
 pub fn wait_and_mend(env: &Env, timeout: Duration, log: &dyn Fn(&str)) -> Result<Status> {
+    let mut without_extras = false;
     loop {
         let status = wait_until_running(env, timeout);
-        if status.stopped_by.is_none() || !restart_without_culprit(env, &status, log)? {
-            return Ok(status);
+        if restart_without_culprit(env, &status, log)? {
+            continue;
         }
+        // Gone without a word, or a crash that names nobody.
+        let crashed = match &status.stopped_by {
+            Some(culprit) => culprit.crash,
+            None => status.state == State::Stopped && load_run(env).is_some(),
+        };
+        if crashed && without_extras {
+            extras_are_innocent(env, log);
+        } else if crashed && restart_without_extras(env, &status, log)? {
+            without_extras = true;
+            continue;
+        }
+        return Ok(status);
     }
 }
 

@@ -33,6 +33,7 @@ impl ScriptError {
     pub fn describe(&self) -> String {
         let name = self.file.rsplit('/').next().unwrap_or(&self.file);
         match self.line {
+            _ if name.is_empty() => self.text.clone(),
             0 => format!("{name}: {}", self.text),
             line => format!("{name}, line {line}: {}", self.text),
         }
@@ -40,7 +41,7 @@ impl ScriptError {
 }
 
 /// The game's colours (`^1`) are for its own console.
-fn without_colours(line: &str) -> String {
+pub(crate) fn without_colours(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line.chars().peekable();
     while let Some(c) = rest.next() {
@@ -55,7 +56,7 @@ fn without_colours(line: &str) -> String {
 
 /// The path as this program writes it, if the script is an added one and not
 /// one of the game.
-fn added_script(path: &str) -> Option<String> {
+pub(crate) fn added_script(path: &str) -> Option<String> {
     let path = path.trim().replace('\\', "/").to_lowercase();
     let at = path.find("custom_scripts/")?;
     let path = &path[at..];

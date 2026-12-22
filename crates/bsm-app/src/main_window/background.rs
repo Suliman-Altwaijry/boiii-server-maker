@@ -37,7 +37,7 @@ pub enum Message {
     Vitals(Option<Vitals>),
     /// What the running server was started with.
     StartedWith(Option<Box<Settings>>),
-    /// What the server goes without because of a mistake in it.
+    /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
     /// Mistakes in the scripts of the running server.
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
@@ -259,6 +259,10 @@ impl App {
                     if self.last_state != Some(status.state) || ended {
                         if self.last_state.is_some() || ended {
                             self.log.push(status.summary());
+                        }
+                        let report = status.stopped_by.as_ref().and_then(|c| c.report.as_ref());
+                        if let Some(report) = report.filter(|_| ended) {
+                            self.log.push(format!("BOIII's report about it: {}", report.display()));
                         }
                         self.last_state = Some(status.state);
                     }

@@ -980,7 +980,7 @@ fn says_which_script_ended_the_map() {
     assert_eq!(st.stopped_by.as_ref().and_then(|c| c.part.as_ref()), Some(&heads));
     assert_eq!(
         st.summary(),
-        "Server: NO MAP, nobody can join. A mistake in the script mod \"Big heads\" ended it: \
+        "Server: NO MAP, nobody can join. A mistake in the script mod \"Big heads\" ended the map: \
          heads.gsc, line 7: Unresolved external"
     );
     for (file, whose) in [
@@ -1014,6 +1014,64 @@ fn says_which_script_ended_the_map() {
 }
 
 #[test]
+fn a_crash_is_told_from_a_map_that_loads() {
+    let f = fake(true, true, true);
+    let mut settings = Settings { menu: true, max_players: 8, ..Settings::default() };
+    settings.rules.counter = true;
+    let env = env_of(&f, settings);
+    let log = f.data.join("server-1.log");
+    let run = RunInfo {
+        pid: u32::MAX - 5,
+        created: 1,
+        exe: env.client_exe(),
+        port: 1,
+        map: "zm_zod".into(),
+        log: log.clone(),
+        console_password: String::new(),
+    };
+    fs::create_dir_all(&f.data).unwrap();
+    lifecycle::save_run(&env, &run).unwrap();
+    let crash =
+        "========== CRASH DETECTED ==========\n  Exception:  EXCEPTION_STACK_OVERFLOW (0xC00000FD)\n  \
+                 Module:     BlackOps3.exe + 0x12AB\n";
+    fs::write(&log, crash).unwrap();
+    let st = status(&env);
+    assert_eq!(
+        st.summary(),
+        "Server: CRASHED, nobody can join. The server crashed: stack overflow in BlackOps3.exe + 0x12AB"
+    );
+    // It could be any of them.
+    let culprit = st.stopped_by.clone().unwrap();
+    let all = [Part::Menu, Part::Rules, Part::Players];
+    assert_eq!(culprit.way_out(&[], &env.settings), all);
+    assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap(), "nobody is named");
+
+    // One is named, and is left out alone.
+    let script =
+        "The GSC script 'custom_scripts/zm/servermaker_players.gsc' was running when the game crashed";
+    fs::write(&log, format!("{crash}{script}\n")).unwrap();
+    let st = status(&env);
+    assert_eq!(
+        st.stopped_by.as_ref().unwrap().explain(),
+        "The server crashed while this program's script for the room for more than 4 players (please report \
+         it) was running: servermaker_players.gsc: stack overflow in BlackOps3.exe + 0x12AB"
+    );
+    assert!(restart_without_culprit(&env, &st, &|_| {}).is_err(), "the server here is no program");
+    let out = left_out::list(&f.data, &env.settings);
+    assert_eq!((out.len(), &out[0].part, out[0].cause), (1, &Part::Players, Cause::Crash));
+
+    // It goes on: then without all others, and back again if that is no help.
+    assert!(restart_without_extras(&env, &st, &|_| {}).is_err());
+    let out = left_out::list(&f.data, &env.settings);
+    assert_eq!(out.iter().map(|out| &out.part).collect::<Vec<_>>(), [&all[2], &all[0], &all[1]]);
+    assert!(!restart_without_extras(&env, &st, &|_| {}).unwrap(), "nothing is left");
+    let said = std::cell::Cell::new(0);
+    extras_are_innocent(&env, &|_| said.set(said.get() + 1));
+    extras_are_innocent(&env, &|_| said.set(said.get() + 1));
+    assert_eq!((left_out::list(&f.data, &env.settings).len(), said.get()), (1, 1));
+}
+
+#[test]
 fn what_is_left_out_is_not_in_the_server_folder() {
     let f = fake(true, true, true);
     let source = f.data.join("import/heads");
@@ -1043,7 +1101,7 @@ fn what_is_left_out_is_not_in_the_server_folder() {
         (Part::Menu, vec![MENU_SCRIPT_REL]),
         (Part::Rules, vec![RULES_SCRIPT_REL]),
     ] {
-        left_out::add(&f.data, &part, "a mistake").unwrap();
+        left_out::add(&f.data, &part, "a mistake", Cause::Mistake).unwrap();
         install_scripts(&env, &|_| {}).unwrap();
         assert!(!gone.iter().any(|rel| there(rel)), "{part:?}");
     }

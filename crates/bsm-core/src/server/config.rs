@@ -173,7 +173,7 @@ pub(crate) fn own_scripts(s: &Settings) -> [OwnScript; 5] {
 /// * Each of our own scripts is there exactly while one of its options is on,
 ///   so a normal game runs without any extra script.
 /// * The script mods that are switched on are put next to them.
-/// * Nothing of what is left out for now, because a mistake in it ended a map.
+/// * Nothing of what is left out for now, because it ended a map.
 pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     let lobby = env.server_dir.join(LOBBY_SCRIPT_REL);
     if !lobby.exists() || wiped_text(&lobby) {
@@ -185,8 +185,8 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     }
     left_out::forget_mods(&env.data_dir, |name| !env.settings.script_mods.iter().any(|on| on == name))?;
     let left_out = left_out::list(&env.data_dir, &env.settings);
-    for out in &left_out {
-        log(&out.describe());
+    for out in left_out::describe(&left_out) {
+        log(&out);
     }
     for OwnScript { name, rel, text, part, wanted } in own_scripts(&env.settings) {
         let path = env.server_dir.join(rel);

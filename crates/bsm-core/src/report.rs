@@ -41,7 +41,7 @@ pub fn text(env: &Env, program_log: &[String]) -> String {
             yes_no(crate::public::current(env).is_some()),
             yes_no(settings.tunnel_address().is_some())
         ),
-        crate::left_out::list(&env.data_dir, settings).iter().map(|out| out.describe() + "\n").collect(),
+        crate::left_out::describe(&crate::left_out::list(&env.data_dir, settings)).join("\n"),
         format!("Checklist\n{}", server::format_checks(&server::checks(env))),
         format!("\nSettings\n{shown}"),
         format!("\nProgram log, last lines\n{}", program_log[last..].join("\n")),

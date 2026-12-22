@@ -228,10 +228,13 @@ fn print_status(env: &Env) -> State {
     println!("Server folder: {}", env.server_dir.display());
     println!("{}", server::format_checks(&server::checks(env)));
     let st = server::status(env);
-    for out in left_out::list(&env.data_dir, &env.settings) {
-        println!("{}", out.describe());
+    for out in left_out::describe(&left_out::list(&env.data_dir, &env.settings)) {
+        println!("{out}");
     }
     println!("{}", st.summary());
+    if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
+        println!("BOIII's report about it: {}", report.display());
+    }
     if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
         println!("Open to the internet at {}", open.address);
     }
@@ -445,8 +448,8 @@ fn run() -> Result<i32, Error> {
             if mods.is_empty() {
                 println!("No script mods yet. Add one with: bsm scripts add FILE.gsc");
             }
-            for out in left_out::list(&data, &settings) {
-                println!("Note: {} Use it again: bsm scripts again", out.describe());
+            for out in left_out::describe(&left_out::list(&data, &settings)) {
+                println!("Note: {out} Use it again: bsm scripts again");
             }
             for conflict in script_mods::conflicts(&mods, &settings) {
                 println!("Note: {conflict}");
@@ -488,8 +491,11 @@ fn run() -> Result<i32, Error> {
                     server::wait_until_running(&env, time)
                 };
                 println!("{}", st.summary());
-                if st.stopped_by.as_ref().is_some_and(|culprit| culprit.part.is_some()) && !args.mend {
-                    println!("Start without it: bsm start --wait {secs} --mend");
+                let out = left_out::list(&env.data_dir, &env.settings);
+                let parts = st.stopped_by.as_ref().map(|culprit| culprit.way_out(&out, &env.settings));
+                if let Some(parts) = parts.filter(|parts| !parts.is_empty() && !args.mend) {
+                    let without = left_out::names(&parts);
+                    println!("Start without {without}: bsm start --wait {secs} --mend");
                 }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
@@ -707,6 +713,7 @@ fn run() -> Result<i32, Error> {
 }
 
 fn main() {
+    server::keep_output_if_asked();
     crash::write_down(paths::data_dir());
     match run() {
         Ok(code) => std::process::exit(code),

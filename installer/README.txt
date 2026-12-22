@@ -51,8 +51,10 @@ that it is one click. Windows also asks for permission for the firewall.
 "Stop server" closes the router's port again. Keep the window open while the
 server is public: it keeps the PC awake, asks the router again after the
 router restarts, and starts the server again when it crashes or stops
-answering (with "Autosave every round" on, from the last round). Without a
-window, "bsm watch" does the same from a terminal.
+answering (with "Autosave every round" on, from the last round). If it keeps
+crashing, it runs without the mod menu, the game rules, the room for more
+than 4 players and the script mods, until you press "Use it again". Without
+a window, "bsm watch" does the same from a terminal.
 
 "Start with Windows" (Host page, off until you switch it on): after a reboot
 the window opens and starts the server again, as soon as you have signed in
@@ -303,6 +305,8 @@ Where things are kept
 Settings, logs and the server folder:  %LOCALAPPDATA%\BoiiiServerMaker
 Script mods you added:                 script-mods in that folder
 Errors of this program, if any:        crash.log in that folder
+What the server itself says:           logs\server-*.log in that folder
+  (written by server-output.exe, which runs beside the server)
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;
   otherwise the server gets a new random one at every start)

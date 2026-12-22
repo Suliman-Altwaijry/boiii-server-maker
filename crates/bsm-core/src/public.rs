@@ -399,7 +399,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
 
     let before = server::status(&env);
     if before.stopped_by.is_some() && before.state != State::Stopped {
-        // Nobody can be on it: a mistake in a script has ended the map.
+        // Nobody can be on it: a mistake in a script or a crash has ended the map.
         server::stop(&env, log)?;
     }
     let running = before.state != State::Stopped && before.stopped_by.is_none();
@@ -488,11 +488,7 @@ fn load_map(env: &Env, findings: &mut Vec<(Level, String)>, log: &dyn Fn(&str)) 
     let status = server::wait_and_mend(env, server::LOADING_TIME, log)?;
     if let Some(culprit) = &status.stopped_by {
         close(env, log);
-        return Err(Error::Other(format!(
-            "The map did not load, so nobody can join. A mistake in {} ended it: {}",
-            culprit.whose(),
-            culprit.error.describe(),
-        )));
+        return Err(Error::Other(format!("The map did not load, so nobody can join. {}", culprit.explain())));
     }
     if status.state == State::Stopped {
         return Err(Error::other(
@@ -503,9 +499,8 @@ fn load_map(env: &Env, findings: &mut Vec<(Level, String)>, log: &dyn Fn(&str)) 
         let text = "The map is still loading. Players can join when the header says Running.";
         findings.push((Level::Info, text.into()));
     }
-    for out in left_out::list(&env.data_dir, &env.settings) {
-        findings.push((Level::Warn, out.describe()));
-    }
+    let out = left_out::describe(&left_out::list(&env.data_dir, &env.settings));
+    findings.extend(out.into_iter().map(|out| (Level::Warn, out)));
     Ok(status)
 }
 

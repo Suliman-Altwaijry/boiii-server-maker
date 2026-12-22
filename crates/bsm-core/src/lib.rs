@@ -16,6 +16,7 @@ pub mod error;
 pub mod firewall;
 pub mod fsutil;
 pub mod game;
+pub mod game_crash;
 pub mod install;
 pub mod left_out;
 mod natpmp;

@@ -314,7 +314,7 @@ impl App {
                 let out = left_out::list(&env.data_dir, &env.settings);
                 if !out.is_empty() {
                     let (reply_tx, reply_rx) = channel();
-                    let parts = out.iter().map(|out| out.describe()).collect::<Vec<_>>().join("\r\n\r\n");
+                    let parts = left_out::describe(&out).join("\r\n\r\n");
                     let text = format!("{parts}\r\n\r\nUse it again now?");
                     let _ = tx.send(Msg::AskYesNo("Start server".into(), text, reply_tx));
                     wake.notice();
@@ -443,18 +443,18 @@ impl App {
 
     /// Asks, once for each server, whether to go on without what ended its map.
     fn offer_way_out(&self, run: PathBuf, culprit: &Culprit) {
-        let Some(part) = &culprit.part else { return };
-        if self.busy.get() || *self.asked_about.borrow() == run {
+        let settings = Settings::load(&paths::data_dir());
+        let parts = culprit.way_out(&left_out::list(&paths::data_dir(), &settings), &settings);
+        if parts.is_empty() || self.busy.get() || *self.asked_about.borrow() == run {
             return;
         }
         *self.asked_about.borrow_mut() = run;
         let params = nwg::MessageParams {
             title: "The map ended",
             content: &format!(
-                "Nobody can join: a mistake in {} ended the map.\r\n\r\n{}\r\n\r\nStart the server again without {}? Everything else stays as it is.",
-                culprit.whose(),
-                culprit.error.describe(),
-                part.name(),
+                "Nobody can join. {}\r\n\r\nStart the server again without {}? Everything else stays as it is.",
+                culprit.explain(),
+                left_out::names(&parts),
             ),
             buttons: nwg::MessageButtons::YesNo,
             icons: nwg::MessageIcons::Warning,
@@ -463,7 +463,12 @@ impl App {
             return;
         }
         self.run_job("Start again", |env, log, _| {
-            match server::restart_without_culprit(env, &server::status(env), log)? {
+            let status = server::status(env);
+            let done = match status.stopped_by.as_ref().is_some_and(|c| c.crash && c.part.is_none()) {
+                true => server::restart_without_extras(env, &status, log)?,
+                false => server::restart_without_culprit(env, &status, log)?,
+            };
+            match done {
                 true => Ok(()),
                 false => {
                     Err(Error::other("The server was not started again. The log says what ended the map."))
@@ -860,6 +865,7 @@ fn set_ui_font() {
 }
 
 fn main() {
+    server::keep_output_if_asked();
     if let Err(e) = nwg::init() {
         nwg::fatal_message(APP_TITLE, &format!("Could not start the user interface: {e}"));
     }

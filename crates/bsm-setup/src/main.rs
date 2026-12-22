@@ -191,6 +191,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
         ));
     }
     stop_server();
+    server::remove_output_helper(&paths::data_dir());
     install::remove_replaced(dir, LETTING_GO);
     let failed = install::remove(installed.files.iter().map(|f| dir.join(f)).collect(), LETTING_GO);
     for link in &installed.shortcuts {
