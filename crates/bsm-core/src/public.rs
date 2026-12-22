@@ -14,7 +14,7 @@ use crate::firewall::{self, Answer};
 use crate::fsutil;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
-use crate::router::{is_internet_address, Router, Way};
+use crate::router::{self, is_internet_address, Router, Way};
 use crate::server::{self, Env, SetupOptions, State};
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
@@ -130,6 +130,7 @@ pub struct Plan {
 /// Looks at what has to change. Changes nothing. Takes a few seconds.
 pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
     let settings = &env.settings;
+    let change_firewall = change_firewall && !router::is_trial();
     let tunnel = settings.tunnel_address().map(str::to_string);
     let firewall = if tunnel.is_some() || !change_firewall {
         Firewall::Unknown("not looked at".into())

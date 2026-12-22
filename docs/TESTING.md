@@ -27,13 +27,13 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - A server that is still there but answers nothing: ended and started again, by the main window and by `bsm watch` (with the limit shortened from 5 minutes to 12 seconds for the trial).
 - `bsm watch`: starting a killed server again, standing back while another window looks after the server, and ending by itself after a stop.
 - Players: the list, kick, ban (removed again on coming back), allow again and messages, in the window and with `bsm`, against a stand-in that answers like BOIII's source code (`rcon.cpp`, `status.cpp`). A remote console command with an empty or no password was refused.
-- The firewall query on a real Windows 11 PC (read-only).
+- The classic window: "Go public" with No and with Yes, the invite, and "Stop server" closing the port.
+- The firewall query on a real Windows 11 PC, and adding the rule once on that PC, whose settings let administrator commands through without a question. The rule had the right program, direction and protocol, and was removed again.
 
 **Go public, not tested**
 
 - A real router, and a player joining from outside. This is the check that matters most.
-- Adding the firewall rule: the administrator question and the `netsh` command it runs. The command text is checked by a unit test only.
-- The classic window's "Go public" button.
+- The administrator question for the firewall rule, declining it, and replacing a block rule.
 - A real reboot with "Start with Windows" on. The startup entry is checked by a unit test in a registry file of its own; what the window does when Windows opens it was run by hand (`--do resume`).
 - The player list, kick, ban and messages on a real BOIII server. That the remote console works with a password was seen in the menu self-test, not tried.
 

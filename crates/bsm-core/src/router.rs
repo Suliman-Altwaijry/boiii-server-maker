@@ -67,11 +67,16 @@ pub fn is_internet_address(ip: Ipv4Addr) -> bool {
 
 /// Tests use a stand-in router on this PC: `BSM_UPNP_ADDRESS` and
 /// `BSM_NATPMP_ADDRESS` say where. With one of them set, the real network is
-/// not asked at all.
+/// not asked at all, and the firewall of this PC stays as it is.
 fn stand_in(way: Way) -> Option<Option<SocketAddr>> {
     let address = |name: &str| std::env::var(name).ok().and_then(|a| a.parse().ok());
     let (upnp, natpmp) = (address("BSM_UPNP_ADDRESS"), address("BSM_NATPMP_ADDRESS"));
     (upnp.is_some() || natpmp.is_some()).then_some(if way == Way::Upnp { upnp } else { natpmp })
+}
+
+/// True during a trial with a stand-in router: nothing real may change then.
+pub fn is_trial() -> bool {
+    stand_in(Way::Upnp).is_some()
 }
 
 impl Router {
