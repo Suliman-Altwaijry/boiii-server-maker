@@ -7,6 +7,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::content::Item;
 use bsm_core::script_mods::{self, ScriptMod};
+use bsm_core::{left_out, paths};
 use eframe::egui::{self, RichText};
 
 const SCRIPTS_HINT: &str = "Scripts (.gsc) that run on the server. Switch on as many as you like: they run \
@@ -103,6 +104,8 @@ impl App {
                         self.settings.script_mods.push(m.name.clone());
                         // As in the saved settings, or it would look like a change.
                         self.settings.script_mods.sort();
+                        // Somebody wants it: another chance.
+                        let _ = left_out::forget_mods(&paths::data_dir(), |name| name == m.name);
                     }
                 }
                 ui.label(RichText::new(&m.name).size(15.0).strong());

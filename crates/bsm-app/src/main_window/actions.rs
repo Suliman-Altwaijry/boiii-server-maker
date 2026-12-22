@@ -8,6 +8,7 @@ use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
 use bsm_core::content::Content;
+use bsm_core::left_out::{self, Part};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::{
@@ -35,8 +36,11 @@ pub enum Action {
     GoPrivate,
     Stop,
     Restart,
-    /// The same with this script mod switched off: it ends the map.
-    RestartWithout(String),
+    /// The same without this part: a mistake in its script (the second one)
+    /// ended the map.
+    RestartWithout(Part, String),
+    /// Uses again what was left out because of a mistake.
+    UseAgain,
     /// Windows was started: start the server the way it was.
     Resume,
     /// Open this window at sign-in, or no longer.
@@ -116,11 +120,20 @@ impl App {
                 // A public server stays public, also on another port.
                 public::keep_open(env, log).map_err(Error::other)
             }),
-            Action::RestartWithout(name) => {
+            Action::RestartWithout(Part::ScriptMod(name), _) => {
                 self.settings.script_mods.retain(|n| *n != name);
                 self.toast(format!("{name} is switched off"));
                 self.perform(ctx, Action::Restart);
             }
+            Action::RestartWithout(own, why) => match left_out::add(&paths::data_dir(), &own, &why) {
+                Ok(_) => self.perform(ctx, Action::Restart),
+                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
+            },
+            Action::UseAgain => match left_out::use_all_again(&paths::data_dir()) {
+                Ok(()) if !self.running() => self.left_out.clear(),
+                Ok(()) => self.perform(ctx, Action::Restart),
+                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
+            },
             Action::Resume => {
                 self.run_job(ctx, "Start with Windows", |env, log, _| autostart::resume(env, log))
             }

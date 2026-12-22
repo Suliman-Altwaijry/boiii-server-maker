@@ -133,7 +133,9 @@ Script mods   .gsc files that run on the server. Switch on as many as you
               file that is not there. If one has a mistake, the page shows
               the file and the line. A bad mistake ends the map, and nobody
               can join: the window then says "No map", names the mod, and
-              offers "Switch it off and restart". A script can do everything
+              offers "Switch it off and restart". A public server does not
+              wait for you: it leaves out the broken part and starts again.
+              "Use it again" brings the part back. A script can do everything
               the server can, so only add scripts from people you trust.
 Workshop mod  One at a time; the game cannot load two, and they cannot be
               merged. Players need it too: BOIII offers them the download

@@ -8,6 +8,7 @@
 //! switched off. Files somebody put there by hand are never touched.
 
 use crate::error::{io_ctx, Error, Result};
+use crate::left_out::{self, Part};
 use crate::server::{self, Env};
 use crate::settings::Settings;
 use crate::{fsutil, paths};
@@ -315,7 +316,10 @@ pub fn import(data_dir: &Path, source: &Path) -> Result<String> {
         check_size(&name, io_ctx(fs::metadata(source), "read", source)?.len())?;
         vec![(name, io_ctx(fs::read(source), "read", source)?)]
     };
-    store(data_dir, &name_for(source), &files)
+    let name = store(data_dir, &name_for(source), &files)?;
+    // Another version of it gets another chance.
+    left_out::forget_mods(data_dir, |out| out == name)?;
+    Ok(name)
 }
 
 fn check_size(rel: &Path, size: u64) -> Result<()> {
@@ -444,7 +448,9 @@ fn without_map(file: &str) -> String {
 /// Puts the script mods that are on into the server folder and takes out the
 /// ones that are not on any more.
 pub fn install(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
-    let on = &env.settings.script_mods;
+    let left_out = left_out::list(&env.data_dir, &env.settings);
+    let mut on = env.settings.script_mods.clone();
+    on.retain(|name| !left_out.iter().any(|out| out.part == Part::ScriptMod(name.clone())));
     let list_file = env.server_dir.join(PLACED_REL);
     let before: BTreeMap<String, String> = fsutil::load_json(&list_file);
     if on.is_empty() && before.is_empty() {

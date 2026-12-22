@@ -5,6 +5,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::{big_button, chip, notice, paint_icon, short, with_icon};
 use crate::{icons, App, Tab, ICON_PNG};
+use bsm_core::left_out::{LeftOut, Part};
 use bsm_core::server::{Culprit, State};
 use bsm_core::VERSION;
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
@@ -321,24 +322,49 @@ impl App {
     fn culprit_notice(&self, ui: &mut egui::Ui, culprit: &Culprit, actions: &mut Vec<Action>) {
         let text = format!("The mistake is in {}. {}", culprit.whose(), culprit.error.describe());
         // Not switched off by hand already.
-        let guilty = culprit.script_mod.as_ref().filter(|name| self.settings.script_mods.contains(name));
-        let label = if guilty.is_some() { "Switch it off and restart" } else { "Restart" };
+        let guilty = culprit.part.as_ref().filter(|part| part.wanted(&self.settings));
+        let label = match guilty {
+            Some(Part::ScriptMod(_)) => "Switch it off and restart",
+            Some(_) => "Leave it out and restart",
+            None => "Restart",
+        };
         notice(ui, icons::ERROR, &text, BAD, |ui| {
             let button = egui::Button::new(with_icon(icons::RESTART, label, 14.5, INK));
             if ui.add_enabled(self.busy.is_none(), button).clicked() {
                 actions.push(match guilty {
-                    Some(name) => Action::RestartWithout(name.clone()),
+                    Some(part) => Action::RestartWithout(part.clone(), culprit.error.describe()),
                     None => Action::Restart,
                 });
             }
         });
     }
 
-    /// Says what a restart of the server would mend: a map that ended, or
-    /// settings that it does not follow yet.
+    /// Names what the server goes without, because it ended the map before.
+    fn left_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let names = self.left_out.iter().map(LeftOut::what).collect::<Vec<_>>().join(", ");
+        let text = format!("Left out, because a mistake ended the map: {names}. Everything else runs.");
+        let label = if self.running() { "Use it again and restart" } else { "Use it again" };
+        let mistakes = self.left_out.iter().map(|out| out.why.as_str()).collect::<Vec<_>>().join("\n");
+        let hint = format!(
+            "{mistakes}\n\nFor when it was mended, or for another map. If it ends the map again, this \
+             window says so."
+        );
+        notice(ui, icons::WARNING, &text, WARN, |ui| {
+            let button = egui::Button::new(with_icon(icons::RESTART, label, 14.5, INK));
+            if ui.add_enabled(self.busy.is_none(), button).on_hover_text(hint).clicked() {
+                actions.push(Action::UseAgain);
+            }
+        });
+    }
+
+    /// Says what a restart of the server would mend: a map that ended, parts
+    /// that are left out, or settings that it does not follow yet.
     pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         if let Some(culprit) = self.culprit() {
             return self.culprit_notice(ui, culprit, actions);
+        }
+        if !self.left_out.is_empty() {
+            self.left_out_notice(ui, actions);
         }
         let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
         if !self.running() || !self.started_with.as_ref().is_some_and(changed) {

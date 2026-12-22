@@ -143,23 +143,27 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
     ))
 }
 
+pub(super) fn is_out(left_out: &[LeftOut], part: &Part) -> bool {
+    left_out.iter().any(|out| out.part == *part)
+}
+
 /// A script that this program brings, and whether an option needs it.
 pub(crate) struct OwnScript {
     pub name: &'static str,
     pub rel: &'static str,
     pub text: &'static str,
+    pub part: Part,
     pub wanted: bool,
 }
 
 pub(crate) fn own_scripts(s: &Settings) -> [OwnScript; 5] {
-    let script = |name, rel, text, wanted| OwnScript { name, rel, text, wanted };
-    let more_players = s.max_players > 4;
+    let script = |name, rel, text, part: Part| OwnScript { name, rel, text, wanted: part.wanted(s), part };
     [
-        script("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, s.any_script_option()),
-        script("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, s.rules.any()),
-        script("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, more_players),
-        script("The same for single maps", PLAYERS_MAPS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT, more_players),
-        script("The same for Shangri-La", PLAYERS_TEMPLE_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT, more_players),
+        script("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, Part::Menu),
+        script("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, Part::Rules),
+        script("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, Part::Players),
+        script("The same for single maps", PLAYERS_MAPS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT, Part::Players),
+        script("The same for Shangri-La", PLAYERS_TEMPLE_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT, Part::Players),
     ]
 }
 
@@ -169,6 +173,7 @@ pub(crate) fn own_scripts(s: &Settings) -> [OwnScript; 5] {
 /// * Each of our own scripts is there exactly while one of its options is on,
 ///   so a normal game runs without any extra script.
 /// * The script mods that are switched on are put next to them.
+/// * Nothing of what is left out for now, because a mistake in it ended a map.
 pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     let lobby = env.server_dir.join(LOBBY_SCRIPT_REL);
     if !lobby.exists() || wiped_text(&lobby) {
@@ -178,9 +183,14 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         io_ctx(fs::write(&lobby, LOBBY_SCRIPT), "write", &lobby)?;
         log("Lobby script added (lets the server load the chosen map directly).");
     }
-    for OwnScript { name, rel, text, wanted } in own_scripts(&env.settings) {
+    left_out::forget_mods(&env.data_dir, |name| !env.settings.script_mods.iter().any(|on| on == name))?;
+    let left_out = left_out::list(&env.data_dir, &env.settings);
+    for out in &left_out {
+        log(&out.describe());
+    }
+    for OwnScript { name, rel, text, part, wanted } in own_scripts(&env.settings) {
         let path = env.server_dir.join(rel);
-        if wanted {
+        if wanted && !is_out(&left_out, &part) {
             if fs::read_to_string(&path).unwrap_or_default() != text {
                 if let Some(parent) = path.parent() {
                     io_ctx(fs::create_dir_all(parent), "create", parent)?;
@@ -194,7 +204,7 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
             if let Some(parent) = path.parent() {
                 let _ = fs::remove_dir(parent);
             }
-            log(&format!("{name} removed (nothing needs it)."));
+            log(&format!("{name} removed ({}).", if wanted { "left out" } else { "nothing needs it" }));
         }
     }
     crate::script_mods::install(env, log)

@@ -364,7 +364,12 @@ pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<St
         Some(own) => own,
         None => crate::rcon::new_password()?,
     };
-    let text = config_text(&env.settings, sel, &console_password)?;
+    let mut settings = env.settings.clone();
+    if config::is_out(&left_out::list(&env.data_dir, &settings), &Part::Players) {
+        // Without the script, the game has room for no more.
+        settings.max_players = 4;
+    }
+    let text = config_text(&settings, sel, &console_password)?;
     io_ctx(fs::create_dir_all(&zone), "create", &zone)?;
     let path = env.cfg_path();
     io_ctx(fs::write(&path, text), "write", &path)?;

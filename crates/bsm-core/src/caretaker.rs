@@ -222,6 +222,22 @@ impl Caretaker {
         match (self.watchdog.look(run.as_ref(), state, Instant::now()), &run) {
             (Care::Nothing, _) | (Care::Restart { .. }, None) => false,
             (Care::Restart { again, frozen }, Some(run)) => {
+                let env = Env::discover(env.settings.clone());
+                // A mistake that only shows after a while gets a second chance.
+                if again || !self.watchdog.answered {
+                    match server::restart_without_culprit(&env, status, log) {
+                        Ok(false) => {}
+                        Ok(true) => {
+                            // One part less, so this is no try that failed.
+                            self.watchdog.restarts.pop();
+                            return true;
+                        }
+                        Err(e) => {
+                            log(&format!("ERROR: {e}"));
+                            return true;
+                        }
+                    }
+                }
                 log(if ended {
                     "--- A mistake in a script ended the map: starting the server again ---"
                 } else if frozen {
@@ -229,7 +245,6 @@ impl Caretaker {
                 } else {
                     "--- The server stopped unexpectedly: starting it again ---"
                 });
-                let env = Env::discover(env.settings.clone());
                 if let Err(e) = server::restart_crashed(&env, run, again, log) {
                     log(&format!("ERROR: {e}"));
                 }
@@ -423,8 +438,8 @@ impl Watchdog {
     /// saw how it came to that, but not once more after giving up.
     fn runs_on(&mut self, run: Option<&RunInfo>) {
         let id = run.map(|r| (r.pid, r.created));
-        if id != self.given_up {
-            self.seen = id;
+        if id != self.given_up && id != self.seen {
+            (self.seen, self.answered) = (id, false);
         }
     }
 

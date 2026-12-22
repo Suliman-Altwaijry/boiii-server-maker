@@ -81,7 +81,11 @@ pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
             "The router could not be asked to open the port ({why}). Trying again every 10 minutes."
         ));
     }
-    Ok(())
+    let status = server::wait_and_mend(env, server::LOADING_TIME, log)?;
+    match status.stopped_by {
+        Some(_) => Err(Error::Other(status.summary())),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

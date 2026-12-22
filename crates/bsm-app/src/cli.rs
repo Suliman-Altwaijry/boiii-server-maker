@@ -3,7 +3,9 @@
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, net, netcheck, paths, public, rcon, rules, scores, script_mods, steamcmd, Error};
+use bsm_core::{
+    crash, left_out, net, netcheck, paths, public, rcon, rules, scores, script_mods, steamcmd, Error,
+};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -38,6 +40,7 @@ Boiii Server Maker - command line
                              players need no download
   bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
   bsm scripts on|off|remove NAME
+  bsm scripts again          Use again what was left out because it ended the map
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
@@ -69,6 +72,7 @@ Options (saved for next time):
   --start-perks on|off  Every player starts with all perks
   --server-dir DIR   Run the server from this folder (\"auto\" = default)
   --game-dir DIR     Black Ops III folder (\"auto\" = find through Steam)
+  --mend             (start --wait N) If a script ends the map, start again without it
   --yes              (public) Do not ask before going public
   --no-firewall      (public) Leave the Windows Firewall alone
   --no-download      Do not download boiii.exe if it is missing
@@ -80,6 +84,7 @@ struct Args {
     command: String,
     positional: Vec<String>,
     wait: Option<u64>,
+    mend: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
@@ -98,6 +103,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         command,
         positional: Vec::new(),
         wait: None,
+        mend: false,
         steam_user: None,
         no_download: false,
         repair: false,
@@ -183,6 +189,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 settings.game_dir = (v != "auto").then(|| PathBuf::from(v));
             }
             "--wait" => a.wait = Some(value("--wait")?.parse().map_err(|_| "--wait needs seconds")?),
+            "--mend" => a.mend = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
@@ -221,6 +228,9 @@ fn print_status(env: &Env) -> State {
     println!("Server folder: {}", env.server_dir.display());
     println!("{}", server::format_checks(&server::checks(env)));
     let st = server::status(env);
+    for out in left_out::list(&env.data_dir, &env.settings) {
+        println!("{}", out.describe());
+    }
     println!("{}", st.summary());
     if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
         println!("Open to the internet at {}", open.address);
@@ -390,6 +400,10 @@ fn run() -> Result<i32, Error> {
             let rest = args.positional.get(1..).unwrap_or_default().join(" ");
             match (args.positional.first().map(String::as_str), rest.as_str()) {
                 (None, _) => {}
+                (Some("again"), "") => {
+                    left_out::use_all_again(&data)?;
+                    println!("Everything is used again. A running server follows after a restart.\n");
+                }
                 (Some(_), "") => return Err(Error::other("Say which one: bsm scripts add FILE")),
                 (Some("add"), file) => {
                     let name = script_mods::import(&data, Path::new(file))?;
@@ -403,7 +417,10 @@ fn run() -> Result<i32, Error> {
                         found.ok_or_else(|| Error::Other(format!("No script mod is called {name}.")))?;
                     settings.script_mods.retain(|n| *n != found.name);
                     match what {
-                        "on" => settings.script_mods.push(found.name.clone()),
+                        "on" => {
+                            left_out::forget_mods(&data, |name| name == found.name)?;
+                            settings.script_mods.push(found.name.clone());
+                        }
                         "remove" => script_mods::remove(&data, &found.name)?,
                         _ => {}
                     }
@@ -427,6 +444,9 @@ fn run() -> Result<i32, Error> {
             }
             if mods.is_empty() {
                 println!("No script mods yet. Add one with: bsm scripts add FILE.gsc");
+            }
+            for out in left_out::list(&data, &settings) {
+                println!("Note: {} Use it again: bsm scripts again", out.describe());
             }
             for conflict in script_mods::conflicts(&mods, &settings) {
                 println!("Note: {conflict}");
@@ -461,8 +481,16 @@ fn run() -> Result<i32, Error> {
             public::close(&env, &log);
             server::start(&env, &log)?;
             if let Some(secs) = args.wait {
-                let st = server::wait_until_running(&env, Duration::from_secs(secs));
+                let time = Duration::from_secs(secs);
+                let st = if args.mend {
+                    server::wait_and_mend(&env, time, &log)?
+                } else {
+                    server::wait_until_running(&env, time)
+                };
                 println!("{}", st.summary());
+                if st.stopped_by.as_ref().is_some_and(|culprit| culprit.part.is_some()) && !args.mend {
+                    println!("Start without it: bsm start --wait {secs} --mend");
+                }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
             Ok(0)

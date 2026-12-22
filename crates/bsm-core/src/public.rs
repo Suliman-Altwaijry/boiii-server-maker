@@ -12,10 +12,11 @@
 use crate::error::{io_ctx, Error, Result};
 use crate::firewall::{self, Answer};
 use crate::fsutil;
+use crate::left_out;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
-use crate::server::{self, Env, SetupOptions, State};
+use crate::server::{self, Env, SetupOptions, State, Status};
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -23,9 +24,6 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-/// How long [`go`] waits for the map to load before it reports.
-const LOADING_TIME: Duration = Duration::from_secs(120);
 
 /// A port the router forwards to this PC, as asked for by this program.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -426,6 +424,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         }
         saved.open = Some(Opening { address: tunnel.clone(), port, mapping: None });
         store(&env, &saved)?;
+        load_map(&env, &mut findings, log)?;
         findings.push((
             Level::Info,
             format!("Players use your tunnel address {tunnel}. Keep the tunnel program running, pointing to 127.0.0.1:{port}."),
@@ -439,27 +438,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     let (router, mapping, local_ip) =
         if own_address { (RouterAnswer::Silent, None, public_ip) } else { open_router(&env, port, log) };
 
-    log("Waiting for the map to load...");
-    let status = server::wait_until_running(&env, LOADING_TIME);
-    if let Some(culprit) = &status.stopped_by {
-        close(&env, log);
-        return Err(Error::Other(format!(
-            "The map did not load, so nobody can join. A mistake in {} ended it: {}{}",
-            culprit.whose(),
-            culprit.error.describe(),
-            if culprit.script_mod.is_some() {
-                "\n\nSwitch this script mod off on the Mods page, then try again."
-            } else {
-                ""
-            }
-        )));
-    }
-    if status.state == State::Stopped {
-        return Err(Error::other(
-            "The server stopped while it was loading the map. The Log page and the logs folder may say why.",
-        ));
-    }
-
+    let status = load_map(&env, &mut findings, log)?;
     let mut facts = Facts { port, local_ip, public_ip, own_address, router, answered: false };
     if let Some((ip, external)) = facts.candidate().filter(|_| !own_address && status.state == State::Running)
     {
@@ -499,13 +478,35 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
             (None, false)
         }
     };
-    if status.state == State::Starting {
-        findings.push((
-            Level::Info,
-            "The map is still loading. Players can join when the header says Running.".into(),
+    Ok(Report { port, address, confirmed, findings })
+}
+
+/// Waits until players can join. A script that ends the map is left out, and
+/// the findings say so.
+fn load_map(env: &Env, findings: &mut Vec<(Level, String)>, log: &dyn Fn(&str)) -> Result<Status> {
+    log("Waiting for the map to load...");
+    let status = server::wait_and_mend(env, server::LOADING_TIME, log)?;
+    if let Some(culprit) = &status.stopped_by {
+        close(env, log);
+        return Err(Error::Other(format!(
+            "The map did not load, so nobody can join. A mistake in {} ended it: {}",
+            culprit.whose(),
+            culprit.error.describe(),
+        )));
+    }
+    if status.state == State::Stopped {
+        return Err(Error::other(
+            "The server stopped while it was loading the map. The Log page and the logs folder may say why.",
         ));
     }
-    Ok(Report { port, address, confirmed, findings })
+    if status.state == State::Starting {
+        let text = "The map is still loading. Players can join when the header says Running.";
+        findings.push((Level::Info, text.into()));
+    }
+    for out in left_out::list(&env.data_dir, &env.settings) {
+        findings.push((Level::Warn, out.describe()));
+    }
+    Ok(status)
 }
 
 /// Asks the router for the port and notes it straight away, so that a crash

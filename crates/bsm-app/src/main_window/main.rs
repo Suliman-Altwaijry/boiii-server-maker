@@ -27,6 +27,7 @@ mod widgets;
 use actions::Action;
 use background::Message;
 use bsm_core::content::Item;
+use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
@@ -157,6 +158,8 @@ struct App {
     started_with: Option<Settings>,
     /// Mistakes in game scripts, with the script mod they belong to.
     script_errors: Vec<(ScriptError, Option<String>)>,
+    /// Parts that the server goes without because of a mistake in them.
+    left_out: Vec<LeftOut>,
     /// The message being typed for the players.
     message: String,
     /// Windows opens this window at sign-in.
@@ -232,6 +235,7 @@ impl App {
             vitals: None,
             started_with: None,
             script_errors: Vec::new(),
+            left_out: Vec::new(),
             message: String::new(),
             starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
             players_visible: Arc::default(),

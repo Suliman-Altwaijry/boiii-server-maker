@@ -976,23 +976,83 @@ fn says_which_script_ended_the_map() {
     fs::write(&log, output("custom_scripts/heads.gsc")).unwrap();
     let st = status(&env);
     assert_eq!(st.state, State::Stopped);
-    assert_eq!(st.stopped_by.as_ref().and_then(|c| c.script_mod.as_deref()), Some("Big heads"));
+    let heads = Part::ScriptMod("Big heads".into());
+    assert_eq!(st.stopped_by.as_ref().and_then(|c| c.part.as_ref()), Some(&heads));
     assert_eq!(
         st.summary(),
         "Server: NO MAP, nobody can join. A mistake in the script mod \"Big heads\" ended it: \
          heads.gsc, line 7: Unresolved external"
     );
     for (file, whose) in [
-        ("custom_scripts/zm/servermaker_rules.gsc", "a script of this program (please report it)"),
+        (
+            "custom_scripts/zm/servermaker_rules.gsc",
+            "this program's script for the game rules (please report it)",
+        ),
         ("custom_scripts/zm/mine.gsc", "a script in the server folder"),
         ("scripts/zm/_zm.gsc", "a script of the game or of the map"),
     ] {
         fs::write(&log, output(file)).unwrap();
         assert_eq!(status(&env).stopped_by.unwrap().whose(), whose);
     }
+
+    // The script of the game cannot be left out.
+    let st = status(&env);
+    assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap());
+    // The mod can, once. (The start itself fails: the server here is no program.)
+    fs::write(&log, output("custom_scripts/heads.gsc")).unwrap();
+    let st = status(&env);
+    assert!(restart_without_culprit(&env, &st, &|_| {}).is_err());
+    assert_eq!(left_out::list(&f.data, &env.settings)[0].part, heads);
+    assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap(), "that was no way out");
+    // Somebody else has started another one since.
+    lifecycle::save_run(&env, &RunInfo { log: f.data.join("server-2.log"), ..run }).unwrap();
+    assert!(restart_without_culprit(&env, &st, &|_| {}).unwrap());
+
     // Stopped on purpose: over and forgotten.
     stop(&env, &|_| {}).unwrap();
     assert_eq!(status(&env).stopped_by, None);
+}
+
+#[test]
+fn what_is_left_out_is_not_in_the_server_folder() {
+    let f = fake(true, true, true);
+    let source = f.data.join("import/heads");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("heads.gsc"), "x").unwrap();
+    crate::script_mods::import(&f.data, &source).unwrap();
+    let mut settings =
+        Settings { script_mods: vec!["heads".into()], max_players: 8, menu: true, ..Settings::default() };
+    settings.rules.counter = true;
+    let env = env_of(&f, settings);
+    let heads = r"boiii\custom_scripts\zm\heads.gsc";
+    let there = |rel: &str| env.server_dir.join(rel).is_file();
+    let all = [MENU_SCRIPT_REL, RULES_SCRIPT_REL, PLAYERS_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT_REL, heads];
+    let room = || {
+        let sel = official("zm_zod");
+        write_config(&env, &sel, &|_| {}).unwrap();
+        let cfg = fs::read_to_string(env.cfg_path()).unwrap();
+        cfg.lines().find_map(|l| l.strip_prefix("set com_maxclients ").map(str::to_string)).unwrap()
+    };
+    install_scripts(&env, &|_| {}).unwrap();
+    assert!(all.iter().all(|rel| there(rel)), "{:?}", all.map(there));
+    assert_eq!(room(), "\"8\"");
+
+    for (part, gone) in [
+        (Part::Players, vec![PLAYERS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT_REL]),
+        (Part::ScriptMod("heads".into()), vec![heads]),
+        (Part::Menu, vec![MENU_SCRIPT_REL]),
+        (Part::Rules, vec![RULES_SCRIPT_REL]),
+    ] {
+        left_out::add(&f.data, &part, "a mistake").unwrap();
+        install_scripts(&env, &|_| {}).unwrap();
+        assert!(!gone.iter().any(|rel| there(rel)), "{part:?}");
+    }
+    assert_eq!(room(), "\"4\"", "the game has no room for more by itself");
+    // The choices are all still there.
+    left_out::use_all_again(&f.data).unwrap();
+    install_scripts(&env, &|_| {}).unwrap();
+    assert!(all.iter().all(|rel| there(rel)));
+    assert_eq!(room(), "\"8\"");
 }
 
 #[test]

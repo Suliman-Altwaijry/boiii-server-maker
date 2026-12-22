@@ -37,23 +37,26 @@ pub struct Status {
     pub stopped_by: Option<Culprit>,
 }
 
-/// A mistake in a script, and the script mod it comes from.
+/// A mistake in a script, and the part that brings this script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Culprit {
     pub error: ScriptError,
-    pub script_mod: Option<String>,
+    /// None for a script of the game, or one put there by hand.
+    pub part: Option<Part>,
 }
 
 impl Culprit {
     pub fn new(env: &Env, error: ScriptError) -> Culprit {
-        let script_mod = script_mods::owner(&env.server_dir, &error.file);
-        Culprit { error, script_mod }
+        let script_mod = script_mods::owner(&env.server_dir, &error.file).map(Part::ScriptMod);
+        let part = script_mod.or_else(|| Part::of_own_script(&error.file));
+        Culprit { error, part }
     }
 
     /// `the script mod "Big heads"`
     pub fn whose(&self) -> String {
-        match &self.script_mod {
-            Some(name) => format!("the script mod \"{name}\""),
+        match &self.part {
+            Some(part @ Part::ScriptMod(_)) => part.name(),
+            Some(own) => format!("this program's script for {} (please report it)", own.name()),
             None if self.error.file.contains("/servermaker_") => {
                 "a script of this program (please report it)".into()
             }
@@ -285,6 +288,32 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)
     if load_run(env).as_ref() != Some(run) || status(env).state == State::Running {
         return Ok(false);
     }
+    restart_now(env, run, again, log)
+}
+
+/// For when a mistake in a script ended the map, as seen in `status`: starts
+/// the server again without the part that brings this script. Returns false,
+/// and does nothing, if there is no such part or if it is left out already.
+pub fn restart_without_culprit(env: &Env, status: &Status, log: &dyn Fn(&str)) -> Result<bool> {
+    let Some(culprit) = &status.stopped_by else { return Ok(false) };
+    let _one = one_at_a_time(env);
+    let Some(run) = load_run(env).filter(|run| Some(&run.log) == status.log.as_ref()) else {
+        return Ok(true); // Somebody else was faster, or has stopped it.
+    };
+    let Some(part) = &culprit.part else { return Ok(false) };
+    if !left_out::add(&env.data_dir, part, &culprit.error.describe())? {
+        return Ok(false);
+    }
+    log(&format!("--- A mistake ended the map: starting again without {} ---", part.name()));
+    restart_now(env, &run, false, log)
+}
+
+/// Then no saved game can be loaded either.
+fn menu_is_out(env: &Env) -> bool {
+    config::is_out(&left_out::list(&env.data_dir, &env.settings), &Part::Menu)
+}
+
+fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Result<bool> {
     if let Some(old) = managed_process(run) {
         if !proc::terminate(old.pid) {
             return Err(Error::Other(format!("The old server (process {}) could not be ended.", old.pid)));
@@ -298,7 +327,7 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)
         }
     }
     let mut env = env.clone();
-    if !again && env.settings.continue_save.is_empty() {
+    if !again && env.settings.continue_save.is_empty() && !menu_is_out(&env) {
         if let Some(save) = autosave_of_this_game(&env) {
             env.settings.continue_save = save.slot;
         }
@@ -406,7 +435,9 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     // Only for the hint that a change waits for a restart.
     let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&env.settings.at_start())?);
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
-    if !env.settings.continue_save.is_empty() {
+    if !env.settings.continue_save.is_empty() && menu_is_out(env) {
+        log("The saved game is not loaded: that takes the mod menu's script, which is left out.");
+    } else if !env.settings.continue_save.is_empty() {
         log(&format!(
             "Continuing from saved game slot {} once the first player is in.",
             env.settings.continue_save
@@ -418,6 +449,9 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     Ok(run)
 }
 
+/// How long a big map may take on a slow PC.
+pub const LOADING_TIME: Duration = Duration::from_secs(120);
+
 /// Polls until the map is up, the process dies, a mistake in a script ends the
 /// map, or time runs out.
 pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
@@ -428,6 +462,18 @@ pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
             return st;
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// The same for when nobody may be at the PC: what ends the map is left out,
+/// and the server starts again without it. If that is no way out, the status
+/// says what ended the map.
+pub fn wait_and_mend(env: &Env, timeout: Duration, log: &dyn Fn(&str)) -> Result<Status> {
+    loop {
+        let status = wait_until_running(env, timeout);
+        if status.stopped_by.is_none() || !restart_without_culprit(env, &status, log)? {
+            return Ok(status);
+        }
     }
 }
 

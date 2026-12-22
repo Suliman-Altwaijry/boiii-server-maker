@@ -17,6 +17,7 @@ pub mod firewall;
 pub mod fsutil;
 pub mod game;
 pub mod install;
+pub mod left_out;
 mod natpmp;
 pub mod net;
 pub mod netcheck;

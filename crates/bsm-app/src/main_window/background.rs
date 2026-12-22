@@ -6,6 +6,7 @@
 
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::caretaker::{self, Caretaker, Players};
+use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
@@ -36,6 +37,8 @@ pub enum Message {
     Vitals(Option<Vitals>),
     /// What the running server was started with.
     StartedWith(Option<Box<Settings>>),
+    /// What the server goes without because of a mistake in it.
+    LeftOut(Vec<LeftOut>),
     /// Mistakes in the scripts of the running server.
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
@@ -99,6 +102,7 @@ impl App {
         let mut game_log = scores::Follower::default();
         let mut last_vitals: Option<Vitals> = None;
         let mut last_start: Option<Settings> = None;
+        let mut last_left_out = Vec::new();
         let mut last_errors = 0;
         let players_visible = self.players_visible.clone();
         let mut look = move || {
@@ -140,6 +144,11 @@ impl App {
             if start != last_start {
                 let _ = tx.send(Message::StartedWith(start.clone().map(Box::new)));
                 last_start = start;
+            }
+            let left_out = left_out::list(&env.data_dir, &env.settings);
+            if left_out != last_left_out {
+                let _ = tx.send(Message::LeftOut(left_out.clone()));
+                last_left_out = left_out;
             }
             let errors = care.script_errors();
             if errors.len() != last_errors {
@@ -258,6 +267,7 @@ impl App {
                 Message::Public(open) => self.public = open,
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
+                Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::ScriptErrors(errors) => {
                     if errors.len() > self.script_errors.len() {
                         self.toast("A script has a mistake. The Mods page says which one");
