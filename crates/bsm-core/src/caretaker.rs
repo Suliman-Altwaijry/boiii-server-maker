@@ -1,5 +1,5 @@
 //! Looks after a running server for as long as a window or `bsm watch` is
-//! open: starts it again after a crash, keeps the PC awake for its players and
+//! open, or its part in the background runs: starts it again after a crash, keeps the PC awake for its players and
 //! the router's port open while it is public, changes the map of a rotation
 //! the game cannot change itself, keeps banned players out, shows the state on
 //! Discord, does what the Automation page promises, and gets the server the new
@@ -16,7 +16,7 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::{content, crash, fsutil, net, proc};
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Time between two looks at the server.
@@ -123,9 +123,13 @@ impl Caretaker {
     /// itself if the program crashes.
     pub fn in_charge(&mut self, data_dir: &Path) -> bool {
         if self.lock.is_none() {
-            self.lock = fsutil::open_alone(&data_dir.join("caretaker.lock")).ok();
+            self.lock = fsutil::open_alone(&Self::lock_file(data_dir)).ok();
         }
         self.lock.is_some()
+    }
+
+    pub(crate) fn lock_file(data_dir: &Path) -> PathBuf {
+        data_dir.join("caretaker.lock")
     }
 
     /// Looks at the server once and does what is needed; that can take a
@@ -651,7 +655,6 @@ impl Watchdog {
 mod tests {
     use super::*;
     use crate::settings::Settings;
-    use std::path::PathBuf;
 
     #[test]
     fn a_mistake_does_not_end_the_looking() {

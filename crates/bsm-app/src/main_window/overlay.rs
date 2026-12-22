@@ -13,9 +13,9 @@ impl App {
         if let Some(d) = &self.dialog {
             // Enter and Esc work too, but Enter never says yes to a question.
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                close = Some(false);
+                close = Some((!d.cancel).then_some(false));
             } else if d.no.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-                close = Some(true);
+                close = Some(Some(true));
             }
             // Dim the window behind the question.
             let screen = ctx.screen_rect();
@@ -52,19 +52,24 @@ impl App {
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if big_button(ui, icons::DONE, d.yes, ACCENT_BUTTON, true).clicked() {
-                            close = Some(true);
+                            close = Some(Some(true));
                         }
                         if let Some(no) = d.no {
-                            if big_button(ui, icons::CLOSE, no, FIELD, true).clicked() {
-                                close = Some(false);
+                            let icon = if d.cancel { icons::STOP } else { icons::CLOSE };
+                            if big_button(ui, icon, no, FIELD, true).clicked() {
+                                close = Some(Some(false));
                             }
+                        }
+                        if d.cancel && big_button(ui, icons::CLOSE, "Cancel", FIELD, true).clicked() {
+                            close = Some(None);
                         }
                     });
                 });
         }
         if let Some(answer) = close {
             if let Some(d) = self.dialog.take() {
-                if let Some(reply) = d.reply {
+                // Without an answer, whoever asked sees that the question is gone.
+                if let (Some(reply), Some(answer)) = (d.reply, answer) {
                     let _ = reply.send(answer);
                 }
                 self.focus_again(ctx);

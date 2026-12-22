@@ -18,8 +18,8 @@ const SEVERAL_WORKSHOP_MAPS: &str = "Several Workshop maps: joining players are 
     of the map being played. They need the others already.";
 
 const TOOL_ROTATES_HINT: &str = "This rotation has a Workshop map, so this program changes the map: when \
-    a game ends it restarts the server on the next one. Keep this window open. Players are dropped at \
-    the change and rejoin with the same invite.";
+    a game ends it restarts the server on the next one. Players are dropped at the \
+    change and rejoin with the same invite.";
 
 const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots 1-3), or let it save at \
     the start of every round. A save keeps the round, the power, and each player's points, weapons with \

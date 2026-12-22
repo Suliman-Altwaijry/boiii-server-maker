@@ -64,12 +64,12 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 1. Prepares and starts the server, like **Start server**. If the UDP port is taken, it uses the next free one.
 2. Adds a Windows Firewall rule for `boiii.exe` (inbound, UDP). Windows asks for administrator permission; only Windows' own `netsh` command runs with it.
-3. Asks your router to forward the port, with UPnP or NAT-PMP. The router drops it by itself after some time (a week with most, two hours with some), so keep the window or `bsm watch` open, which asks again in time. **Stop server** closes it straight away.
+3. Asks your router to forward the port, with UPnP or NAT-PMP. The router drops it by itself after some time (a week with most, two hours with some), and this program asks again in time. **Stop server** closes it straight away.
 4. Finds your public address, tries it, and copies the invite.
 
-While the window stays open and the server is public, the app keeps the PC awake, asks for the port again every 10 minutes and as soon as the network is back (a router forgets it when it restarts), says when your internet address has changed and friends need a new invite, and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. If it keeps crashing, it runs without the mod menu, the game rules, the room for more than 4 players and the script mods until you press **Use it again**. Without a window, `bsm watch` does the same from a terminal.
+While the server is public, the app keeps the PC awake, asks for the port again every 10 minutes and as soon as the network is back (a router forgets it when it restarts), says when your internet address has changed and friends need a new invite, and starts the server again when it crashes or stops answering. With **Autosave every round** on, the players go on from the last round. If it keeps crashing, it runs without the mod menu, the game rules, the room for more than 4 players and the script mods until you press **Use it again**. A server that is not public is started again as well, and the PC stays awake while somebody is playing on it.
 
-A server that is not public is started again as well, and the PC stays awake while somebody is playing on it.
+You can close the window: it asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, and the Log page then shows what happened meanwhile. From a terminal, `bsm watch` does the same, or `bsm watch --background`.
 
 For a server that is always on, switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
 

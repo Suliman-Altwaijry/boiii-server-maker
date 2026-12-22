@@ -7,10 +7,13 @@
 
 extern crate native_windows_gui as nwg;
 
+use bsm_core::background::{self, TakeOver};
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE};
+use bsm_core::{
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE,
+};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -34,6 +37,8 @@ enum Msg {
         text: String,
         state: State,
         port: u16,
+        /// A server that this program started is running.
+        own: bool,
         /// Why nobody can join, although no error ended the map.
         trouble: Option<String>,
     },
@@ -48,6 +53,8 @@ enum Msg {
     /// The server moved to this UDP port because its own was taken.
     Port(u16),
     Done,
+    /// Close the window; the server is stopped.
+    Close,
 }
 
 #[derive(Default)]
@@ -104,6 +111,8 @@ struct App {
     game_override: RefCell<Option<PathBuf>>,
     last_port: Cell<u16>,
     last_state: Cell<Option<State>>,
+    /// A server that this program started is running.
+    server_runs: Cell<bool>,
     /// The state of the server in which its trouble was written to the log.
     told_trouble: Cell<Option<State>>,
 }
@@ -213,7 +222,43 @@ impl App {
             buttons: nwg::MessageButtons::YesNo,
             icons: nwg::MessageIcons::Warning,
         };
-        !self.busy.get() || nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes
+        if self.busy.get() {
+            return nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes;
+        }
+        !self.server_runs.get() || install::is_closing_windows() || self.leaves_the_server()
+    }
+
+    /// The window is closed while the server runs: it goes on, or it is stopped
+    /// first. Returns false if the window stays open for now.
+    fn leaves_the_server(&self) -> bool {
+        let question = nwg::MessageParams {
+            title: APP_TITLE,
+            content: "The server is still running. Shall it go on without this window?\r\n\r\nYes: this program looks after it in the background. It starts the server again after a crash, and keeps the port of a public server open. To stop the server later, open this program again.\r\n\r\nNo: the server is stopped.",
+            buttons: nwg::MessageButtons::YesNoCancel,
+            icons: nwg::MessageIcons::Question,
+        };
+        match nwg::modal_message(&self.window, &question) {
+            nwg::MessageChoice::Yes => match background::start(&paths::exe_dir(), &paths::data_dir()) {
+                Ok(()) => true,
+                Err(e) => {
+                    nwg::modal_error_message(
+                        &self.window,
+                        APP_TITLE,
+                        &format!("{e}\r\n\r\nThe server runs on, but nobody looks after it."),
+                    );
+                    true
+                }
+            },
+            nwg::MessageChoice::No => {
+                self.run_job("Stop server", |env, log, tx| {
+                    public::stop(env, log)?;
+                    let _ = tx.send(Msg::Close);
+                    Ok(())
+                });
+                false
+            }
+            _ => false,
+        }
     }
 
     fn set_busy(&self, busy: bool) {
@@ -568,7 +613,8 @@ impl App {
                     self.mod_box.set_collection(mods);
                     self.mod_box.set_selection_string(&selected);
                 }
-                Msg::Status { text, state, port, trouble } => {
+                Msg::Status { text, state, port, own, trouble } => {
+                    self.server_runs.set(own);
                     self.status.set_text(&text);
                     self.last_port.set(port);
                     if self.last_state.get() != Some(state) {
@@ -615,6 +661,7 @@ impl App {
                     let _ = reply.send(again);
                 }
                 Msg::Done => self.set_busy(false),
+                Msg::Close => nwg::stop_thread_dispatch(),
             }
         }
     }
@@ -810,6 +857,7 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
 /// stopped from somewhere else, and looks after the server.
 fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
     let mut care = Caretaker::default();
+    let mut take_over = TakeOver::default();
     let (report, bell) = (tx.clone(), wake);
     let say = move |line: &str| {
         let _ = report.send(Msg::Log(line.to_string()));
@@ -823,15 +871,23 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         seen = Seen::next(seen, &st, Instant::now());
         let trouble = seen.and_then(|seen| seen.trouble(&st, Instant::now()));
         let public = public::current(&env);
-        let status = Msg::Status { text: st.summary(), state: st.state, port: st.port, trouble };
+        let status = Msg::Status {
+            text: st.summary(),
+            state: st.state,
+            port: st.port,
+            own: st.managed && st.state != State::Stopped,
+            trouble,
+        };
         if tx.send(status).is_err() {
             return false;
         }
         wake.notice();
-        care.look(&env, &st, public.as_ref(), false, &|line| {
+        let log = |line: &str| {
             let _ = tx.send(Msg::Log(line.to_string()));
             wake.notice();
-        });
+        };
+        take_over.look(&mut care, &env.data_dir, &log);
+        care.look(&env, &st, public.as_ref(), false, &log);
         true
     };
     std::thread::spawn(move || caretaker::keep_looking(say, look));

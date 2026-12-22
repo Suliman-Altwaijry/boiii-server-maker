@@ -7,8 +7,8 @@ use crate::{icons, App};
 use bsm_core::discord;
 use eframe::egui;
 
-const PAGE_HINT: &str = "This works while this window is open (it can be minimized), or while bsm watch \
-    runs. Nothing here needs a restart of the server.";
+const PAGE_HINT: &str = "This works while this window is open, and in the background when you close it and \
+    keep the server running. Nothing here needs a restart of the server.";
 
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";

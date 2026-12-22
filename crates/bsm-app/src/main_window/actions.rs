@@ -46,6 +46,8 @@ pub enum Action {
     Restart,
     /// The same without these parts, and why: what happened to the map.
     RestartWithout(Vec<Part>, String, Cause),
+    /// Stops the server and closes the window.
+    StopAndClose,
     /// The user has read that the server was started again.
     MendedRead,
     /// Uses again what was left out.
@@ -128,6 +130,11 @@ impl App {
                 self.run_job(ctx, "Start server", start_job);
             }
             Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| public::stop(env, log).map(drop)),
+            Action::StopAndClose => self.run_job(ctx, "Stop server", |env, log, tx| {
+                public::stop(env, log)?;
+                let _ = tx.send(Message::Close);
+                Ok(())
+            }),
             Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
                 server::stop(env, log)?;
                 server::start(env, log)?;

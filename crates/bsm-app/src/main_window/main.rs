@@ -41,7 +41,7 @@ use bsm_core::server::{self, Check, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
-use bsm_core::{autostart, content, crash, net, paths, sent_invite, update, APP_TITLE, VERSION};
+use bsm_core::{autostart, content, crash, install, net, paths, sent_invite, update, APP_TITLE, VERSION};
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
@@ -132,14 +132,55 @@ struct Dialog {
     text: String,
     yes: &'static str,
     no: Option<&'static str>,
+    /// Neither of the two is possible too. Without that, Esc says no.
+    cancel: bool,
     reply: Option<Sender<bool>>,
 }
 
+/// What the user is asked before the window closes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    /// A job would stop halfway. Yes: close all the same.
+    Halfway,
+    /// The server is running. Yes: it goes on. No: stop it first.
+    Server,
+}
+
+/// For [`App::queued`], not for `--do`.
+const STOP_AND_CLOSE: &str = "stop and close";
+
 impl Dialog {
+    fn before_closing(job: &str) -> Self {
+        Dialog {
+            title: "Close now?".into(),
+            text: format!("\"{job}\" is not finished yet. If you close the window now, it stops halfway."),
+            yes: "Close anyway",
+            no: Some("Keep it open"),
+            cancel: false,
+            reply: None,
+        }
+    }
+
+    fn about_the_server(public: bool) -> Self {
+        let port = if public { ", keeps the router's port open" } else { "" };
+        Dialog {
+            title: "The server is still running".into(),
+            text: format!(
+                "It can go on without this window. The program then looks after it in the background: it \
+                 starts the server again after a crash{port} and does what the Automation page says.\n\nTo \
+                 stop the server later, open this program again."
+            ),
+            yes: "Keep it running",
+            no: Some("Stop the server"),
+            cancel: true,
+            reply: None,
+        }
+    }
+
     /// A message with a single OK button.
     fn notice(title: impl Into<String>, text: impl Into<String>) -> Self {
         let text = text.into().replace("\r\n", "\n");
-        Dialog { title: title.into(), text, yes: "OK", no: None, reply: None }
+        Dialog { title: title.into(), text, yes: "OK", no: None, cancel: false, reply: None }
     }
 }
 
@@ -197,7 +238,7 @@ struct App {
     /// Title of the job running on a worker thread, if any.
     busy: Option<String>,
     /// Answer to "keep it open?" when closed in the middle of a job.
-    closing: Option<Receiver<bool>>,
+    closing: Option<(Closing, Receiver<bool>)>,
     close_anyway: bool,
 
     /// Worker threads send their results here.
@@ -379,38 +420,59 @@ impl App {
         self.old_invite = None;
     }
 
-    /// Some jobs should not end halfway, such as opening the router's port.
+    /// Some jobs should not end halfway, such as opening the router's port, and
+    /// a running server should not lose its care by accident.
     fn ask_before_closing(&mut self, ctx: &egui::Context) {
-        match self.closing.as_ref().map(Receiver::try_recv) {
-            Some(Ok(true)) => {
-                self.close_anyway = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        match self.closing.as_ref().map(|(what, answer)| (*what, answer.try_recv())) {
+            Some((_, Ok(true))) => return self.leave(ctx),
+            Some((Closing::Server, Ok(false))) => {
+                self.closing = None;
+                self.queued.insert(0, STOP_AND_CLOSE.into());
             }
-            Some(Ok(false) | Err(TryRecvError::Disconnected)) => self.closing = None,
-            Some(Err(TryRecvError::Empty)) | None => {}
+            Some((_, Err(TryRecvError::Empty))) | None => {}
+            Some(_) => self.closing = None,
         }
         if self.close_anyway || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        let Some(job) = self.busy.as_ref().filter(|job| must_finish(job)) else { return };
         // A job that waits for an answer is not in the middle of anything.
-        if self.dialog.is_some() && self.closing.is_none() {
+        let waits = self.dialog.is_some() && self.closing.is_none();
+        let job = self.busy.clone().filter(|job| must_finish(job) && !waits);
+        let (what, question) = if let Some(job) = job {
+            (Closing::Halfway, Dialog::before_closing(&job))
+        } else if self.has_own_server() && !install::is_closing_windows() {
+            (Closing::Server, Dialog::about_the_server(self.open_to_internet().is_some()))
+        } else {
             return;
-        }
+        };
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if self.closing.is_none() {
             let (reply, answer) = channel();
-            self.dialog = Some(Dialog {
-                title: "Close now?".into(),
-                text: format!(
-                    "\"{job}\" is not finished yet. If you close the window now, it stops halfway."
-                ),
-                yes: "Close anyway",
-                no: Some("Keep it open"),
-                reply: Some(reply),
-            });
-            self.closing = Some(answer);
+            self.dialog = Some(Dialog { reply: Some(reply), ..question });
+            self.closing = Some((what, answer));
         }
+    }
+
+    /// A server that this program started is running.
+    fn has_own_server(&self) -> bool {
+        self.status.as_ref().is_some_and(|s| s.managed && s.state != State::Stopped)
+    }
+
+    /// Closes the window. A running server is looked after without it.
+    fn leave(&mut self, ctx: &egui::Context) {
+        self.closing = None;
+        self.close_anyway = true;
+        if self.has_own_server() {
+            if let Err(e) = bsm_core::background::start(&paths::exe_dir(), &paths::data_dir()) {
+                let text = format!(
+                    "{e}\n\nThe server runs on, but nobody looks after it then. If that is all right, close \
+                     the window again."
+                );
+                self.dialog = Some(Dialog::notice("That did not work", text));
+                return;
+            }
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// After a dialog or the gallery: back to where the keyboard was.
@@ -466,6 +528,7 @@ impl App {
             "start" => Action::Start,
             "public" => Action::GoPublic,
             "stop" => Action::Stop,
+            STOP_AND_CLOSE => Action::StopAndClose,
             autostart::ACTION => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,

@@ -9,7 +9,7 @@ use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
 use eframe::egui::{self, RichText};
 
-const BAN_HINT: &str = "Removes this player now and each time they come back, while this window is open. \
+const BAN_HINT: &str = "Removes this player now and each time they come back. \
     Someone determined can return as a new player; a password keeps strangers out for good.";
 
 const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the command to send.";

@@ -1,5 +1,6 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
+use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
@@ -10,7 +11,7 @@ use bsm_core::{
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const HELP: &str = "\
 Boiii Server Maker - command line
@@ -25,6 +26,7 @@ Boiii Server Maker - command line
                              keep the router port open, change workshop maps, keep
                              banned players out, and do what the Automation page of
                              the window app says. The window app does the same.
+                             --background: go on without this terminal
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -94,6 +96,8 @@ struct Args {
     wait: Option<u64>,
     mend: bool,
     follow: bool,
+    background: bool,
+    unseen: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
@@ -114,6 +118,8 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         wait: None,
         mend: false,
         follow: false,
+        background: false,
+        unseen: false,
         steam_user: None,
         no_download: false,
         repair: false,
@@ -203,6 +209,8 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--wait" => a.wait = Some(value("--wait")?.parse().map_err(|_| "--wait needs seconds")?),
             "--mend" => a.mend = true,
             "--follow" => a.follow = true,
+            "--background" => a.background = true,
+            background::UNSEEN => a.unseen = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
@@ -256,6 +264,9 @@ fn print_status(env: &Env) -> State {
             println!("Note: {}", newer.explain());
         }
     }
+    if st.state != State::Stopped && st.managed {
+        println!("{}", background::who(&env.data_dir));
+    }
     if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
         println!("BOIII's report about it: {}", report.display());
     }
@@ -308,16 +319,25 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
     println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
     let Some(address) = &report.address else { return Ok(3) };
     println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
-    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch.");
+    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch --background.");
     Ok(0)
 }
 
 /// Looks after the server until it is stopped on purpose.
+const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm start, or bsm public.";
+
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     let mut care = Caretaker::that_stays_up();
     if server::load_run(&load()).is_none() {
-        return Err(Error::other("The server is not running. Start it first: bsm start, or bsm public."));
+        return Err(Error::other(NOTHING_TO_WATCH));
+    }
+    if !care.in_charge(data) && background::relieve(data) {
+        println!("Taking over from the background...");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !care.in_charge(data) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
     }
     if !care.in_charge(data) {
         println!("Another window of this program looks after the server already.");
@@ -343,6 +363,34 @@ fn watch(data: &Path) -> Result<i32, Error> {
         gone < 10
     });
     println!("The server was stopped.");
+    Ok(0)
+}
+
+/// The same after the window was closed: without a console, and until a window
+/// opens again. What it does is written down for that one.
+fn watch_unseen(data: &Path) -> Result<i32, Error> {
+    let Some(duty) = background::on_duty(data) else { return Ok(1) };
+    let note = |line: &str| background::note(data, line);
+    let mut care = Caretaker::default();
+    let (mut last, mut gone) = (None, 0);
+    let mut game_log = scores::Follower::default();
+    caretaker::keep_looking(note, || {
+        if duty.is_touched() {
+            return false;
+        }
+        let env = Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
+        // A restart from somewhere else is a stop, and a start a moment later.
+        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
+        let status = server::status(&env);
+        if last.replace(status.state).is_some_and(|last| last != status.state) {
+            note(&status.summary());
+        }
+        care.look(&env, &status, public::current(&env).as_ref(), false, &note);
+        if env.settings.scoreboard && care.in_charge(data) {
+            let _ = game_log.import(&env.server_dir, &env.data_dir);
+        }
+        gone < 10
+    });
     Ok(0)
 }
 
@@ -556,6 +604,15 @@ fn run() -> Result<i32, Error> {
                 }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
+            Ok(0)
+        }
+        "watch" if args.unseen => watch_unseen(&data),
+        "watch" if args.background => {
+            if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
+                return Err(Error::other(NOTHING_TO_WATCH));
+            }
+            background::start(&paths::exe_dir(), &data)?;
+            println!("The server is looked after in the background until it is stopped. The window app takes over when you open it.");
             Ok(0)
         }
         "watch" => watch(&data),

@@ -7,6 +7,7 @@
 use crate::actions::ask;
 use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
+use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Mended, Players};
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
@@ -90,6 +91,8 @@ pub enum Message {
     GoTo(Tab),
     /// The running job is over.
     Done,
+    /// Close the window; the server is stopped.
+    Close,
 }
 
 /// Looks at the PC: what is installed, what is missing, which maps and mods exist.
@@ -144,6 +147,7 @@ impl App {
         let mut last_old_invite = None;
         let mut last_addresses = self.addresses.clone();
         let mut care = Caretaker::default();
+        let mut take_over = TakeOver::default();
         let mut last_players: Option<Players> = None;
         let mut game_log = scores::Follower::default();
         let mut last_vitals: Option<Vitals> = None;
@@ -178,6 +182,7 @@ impl App {
             let log = |line: &str| {
                 let _ = tx.send(Message::Log(line.to_string()));
             };
+            take_over.look(&mut care, &env.data_dir, &log);
             let players =
                 care.look(&env, &status, open.as_ref(), players_visible.load(Ordering::Relaxed), &log);
             if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
@@ -451,7 +456,8 @@ impl App {
                 }
                 Message::AskYesNo { title, text, yes, no, reply } => {
                     call_for_attention(self.window);
-                    self.dialog = Some(Dialog { title, text, yes, no: Some(no), reply: Some(reply) });
+                    self.dialog =
+                        Some(Dialog { title, text, yes, no: Some(no), cancel: false, reply: Some(reply) });
                 }
                 Message::Tool(tool) if tool == self.discovery.tool => {}
                 // The checklist says how far it is.
@@ -484,6 +490,10 @@ impl App {
                 }
                 Message::Port(port) => self.follow_port(port),
                 Message::GoTo(tab) => self.tab = tab,
+                Message::Close => {
+                    self.close_anyway = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Message::Done => {
                     // The server start uses up "continue from save"; take that from the file.
                     let disk = Settings::load(&paths::data_dir());

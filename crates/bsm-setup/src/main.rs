@@ -19,7 +19,7 @@ use bsm_core::install::{self, Copy, Installed};
 use bsm_core::proc::ProcInfo;
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, paths, public, update, APP_NAME, APP_TITLE, VERSION};
+use bsm_core::{autostart, background, paths, public, update, APP_NAME, APP_TITLE, VERSION};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -199,7 +199,9 @@ fn install(opts: &Options) -> Result<bool, String> {
     }
 
     // Windows of the old version are closed and opened again as the new one.
-    let still_open = install::close(&open, CLOSING);
+    let data = paths::data_dir();
+    let unseen = background::is_on(&data);
+    let still_open = install::close(&open, &data, CLOSING);
     // One that is still open keeps its file until the next update.
     let patience = if still_open.is_empty() { LETTING_GO } else { Duration::ZERO };
     install::remove_replaced(dir, patience);
@@ -218,6 +220,10 @@ fn install(opts: &Options) -> Result<bool, String> {
         [MAIN_EXE, CLASSIC_EXE].into_iter().filter(|w| was(&open, w) && !was(&still_open, w)).collect();
     if again.is_empty() && opts.launch && still_open.is_empty() {
         again.push(MAIN_EXE);
+    }
+    // A window looks after a running server. Without one, that goes on unseen.
+    if again.is_empty() && unseen && !background::is_on(&data) {
+        let _ = background::start(dir, &data);
     }
     for exe in again {
         let mut window = std::process::Command::new(dir.join(exe));
@@ -259,7 +265,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
             list.display()
         )
     })?;
-    let still_open = install::close(&installed.open_programs(dir), CLOSING);
+    let still_open = install::close(&installed.open_programs(dir), &paths::data_dir(), CLOSING);
     if let Some(program) = still_open.first() {
         return Err(format!(
             "{} is still open (process {}). Nothing was removed. Close it and try again.",

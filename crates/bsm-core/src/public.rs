@@ -251,7 +251,7 @@ impl Plan {
                 "- The mod menu checks player names only, and a stranger can use the same name. A password is safer.\n",
             );
         }
-        s.push_str("- This PC stays awake while the server is public and this program is open.\n");
+        s.push_str("- This PC stays awake while the server is public.\n");
         Some(s)
     }
 }

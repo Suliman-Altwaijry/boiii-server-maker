@@ -13,8 +13,8 @@ const PUBLIC_HINT: &str =
     "Starts the server, lets players through the Windows Firewall and asks your router to \
     open the port. You are asked before anything changes, and Stop server closes the port again.";
 
-const KEEP_OPEN_HINT: &str = "Keep this window open: it keeps the PC awake, the port open, and restarts \
-    the server after a crash.";
+const LOOKED_AFTER_HINT: &str = "This program keeps the PC awake and the port open, and starts the server \
+    again after a crash. You can close the window: it asks, and goes on in the background.";
 
 const TUNNEL_HINT: &str = "For friends over the internet when your provider shares one public address \
     (4G/5G) and you do not use a VPN: a free UDP tunnel such as playit.gg, pointing to 127.0.0.1 and \
@@ -90,7 +90,7 @@ impl App {
             return;
         };
         icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
-        muted(ui, KEEP_OPEN_HINT);
+        muted(ui, LOOKED_AFTER_HINT);
         ui.add_space(4.0);
         if button_if(ui, idle, icons::PUBLIC_OFF, "Close to the internet").clicked() {
             actions.push(Action::GoPrivate);

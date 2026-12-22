@@ -8,6 +8,7 @@
 pub mod antivirus;
 pub mod autopilot;
 pub mod autostart;
+pub mod background;
 pub mod boiii_files;
 pub mod caretaker;
 pub mod content;
@@ -45,6 +46,7 @@ pub mod sent_invite;
 pub mod server;
 pub mod server_log;
 pub mod settings;
+pub mod signal;
 pub mod steam;
 pub mod steamcmd;
 pub mod update;

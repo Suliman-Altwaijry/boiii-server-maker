@@ -49,16 +49,20 @@ through the Windows Firewall, asks your router to open the port, and copies
 the invite. The first time it tells you what it will change and asks; after
 that it is one click. Windows also asks for permission for the firewall.
 
-"Stop server" closes the router's port again. Keep the window open while the
-server is public: it keeps the PC awake, asks the router again after the
-router restarts, and starts the server again when it crashes or stops
-answering (with "Autosave every round" on, from the last round). If it keeps
-crashing, it runs without the mod menu, the game rules, the room for more
-than 4 players and the script mods, until you press "Use it again". Without
-a window, "bsm watch" does the same from a terminal.
+"Stop server" closes the router's port again. While the server is public, this
+program keeps the PC awake, asks the router again after the router restarts,
+and starts the server again when it crashes or stops answering (with
+"Autosave every round" on, from the last round). If it keeps crashing, it
+runs without the mod menu, the game rules, the room for more than 4 players
+and the script mods, until you press "Use it again".
 
 A server that is not public is started again as well, and the PC stays awake
 while somebody is playing on it.
+
+You can close the window: it asks whether the server shall go on. If so, a
+small program without a window (bsm.exe) looks after it until the server is
+stopped or you open the window again. The Log page then shows what happened
+meanwhile.
 
 "Start with Windows" (Host page, off until you switch it on): after a reboot
 the window opens and starts the server again, as soon as you have signed in
@@ -83,10 +87,10 @@ leave the mod menu off: with the menu on and "Only for" empty, everyone can
 use every cheat, and a name on the list can be copied by a stranger.
 
 Somebody misbehaves? While the server runs, the Host page lists the players:
-"Kick" removes one, "Ban" also removes them whenever they come back (while
-this window is open; "Allow again" undoes it). Below the list you can send a
-message to everybody in the game. Someone determined can return as a new
-player, so a password is the way to keep strangers out for good.
+"Kick" removes one, "Ban" also removes them whenever they come back ("Allow
+again" undoes it). Below the list you can send a message to everybody in the
+game. Someone determined can return as a new player, so a password is the way
+to keep strangers out for good.
 
 The firewall rule stays after "Stop server". To remove it: Windows Security >
 Firewall > Advanced settings > Inbound Rules > "Boiii Server Maker".
@@ -185,8 +189,8 @@ Players       A welcome text; chat commands (!help, !round, !stats, !players,
 
 Automation
 ----------
-These work while the window is open (it can be minimized) or "bsm watch"
-runs.
+These work while the window is open, and in the background when you close it
+and keep the server running.
 
 Restart every day   At the hour you choose, as soon as nobody is playing.
 Stop when empty     After the minutes you choose. Closes the router's port.
@@ -220,8 +224,8 @@ When a game ends the next map loads; after the last it starts at the top.
 Official maps only: the game changes the map itself.
 With a workshop map in the rotation: this program changes the map, by
 restarting the server on the next one a few seconds after the game ends
-(the game itself crashes when it leaves a workshop map). Keep the window
-open. Players are dropped at the change and rejoin with the same invite.
+(the game itself crashes when it leaves a workshop map). Players are
+dropped at the change and rejoin with the same invite.
 From a terminal, "bsm next" does the same change by hand.
 
 Mod menu
