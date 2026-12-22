@@ -11,8 +11,9 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
-use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{CopyFileExW, GetDiskFreeSpaceExW};
+use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
@@ -47,13 +48,28 @@ pub fn write_whole(path: &Path, text: &str) -> Result<()> {
     io_ctx(moved, "write", path)
 }
 
-/// Renames over an existing file. Virus scanners and backup programs hold a
-/// file for a moment; that is waited out.
+/// Renames over an existing file.
 pub(crate) fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
+    patiently(|| fs::rename(new, path))
+}
+
+/// Reads a file that [`write_whole`] writes. "Not found" means that there is
+/// none, and not that it is being replaced just now.
+pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
+    patiently(|| fs::read(path))
+}
+
+/// Virus scanners and backup programs hold a file for a moment; that is
+/// waited out.
+fn patiently<T>(work: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut tries = 0;
     loop {
-        match fs::rename(new, path) {
-            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 20 => {
+        let done = {
+            let _turn = Turn::take();
+            work()
+        };
+        match done {
+            Err(e) if (e.kind() == ErrorKind::PermissionDenied || in_use(&e)) && tries < 20 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(25));
             }
@@ -62,11 +78,47 @@ pub(crate) fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// One at a time, among all programs of this app: on a busy PC, Windows says
+/// "not found" for up to a third of a second while a file is replaced.
+struct Turn(HANDLE);
+
+impl Turn {
+    /// None if it cannot be had. Then it goes without, as good as it can.
+    fn take() -> Option<Turn> {
+        let name: Vec<u16> = "Local\\BoiiiServerMaker-files\0".encode_utf16().collect();
+        // SAFETY: the name ends with a zero and lives through the call.
+        let mutex = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if mutex.is_null() {
+            return None;
+        }
+        // SAFETY: a handle of our own. Abandoned: a program ended while it
+        // had its turn, which is over with that.
+        match unsafe { WaitForSingleObject(mutex, 1000) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Some(Turn(mutex)),
+            _ => {
+                // SAFETY: as above, and not used any more.
+                unsafe { CloseHandle(mutex) };
+                None
+            }
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // SAFETY: taken by this thread, and closed only here.
+        unsafe {
+            ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+
 /// Reads a JSON file of this program. A missing one gives the defaults. So
 /// does a damaged one, which is kept next to it as `<name>.corrupt`, because
 /// the next save replaces it.
 pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(bytes) = read(path) else {
         return T::default();
     };
     // Some editors put an invisible mark in front of the text.
@@ -487,6 +539,25 @@ mod tests {
         });
         assert_eq!(load_json::<Vec<u32>>(&path)[0], 59);
         assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_file_that_is_held_for_a_moment_is_not_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("list.json");
+        write_whole(&path, "[1, 2, 3]").unwrap();
+        // What a virus scanner does: nobody else can open it.
+        let held = open_alone(&path).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(120));
+                drop(held);
+            });
+            assert_eq!(load_json::<Vec<u32>>(&path), [1, 2, 3]);
+        });
+        let start = std::time::Instant::now();
+        assert!(load_json::<Vec<u32>>(&tmp.path().join("none.json")).is_empty());
+        assert!(start.elapsed() < Duration::from_millis(400), "nobody waits for a file that is not there");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 use crate::error::{io_ctx, Error, Result};
 use crate::server::{self, Env, CLIENT_EXE};
 use crate::{fsutil, net, proc};
+use std::io::Write;
 use std::path::PathBuf;
 
 /// What [`prepare`] worked out.
@@ -113,20 +114,24 @@ pub fn favorites_file(game_dir: &std::path::Path) -> PathBuf {
 /// Adds `address:port` to the game's favourites. Returns false if it was
 /// already there. Other lines in the file are kept as they are.
 pub fn add_favorite_line(file: &std::path::Path, endpoint: &str) -> Result<bool> {
-    let existing = std::fs::read_to_string(file).unwrap_or_default();
-    if existing.lines().any(|l| l.trim().eq_ignore_ascii_case(endpoint)) {
+    // A list that cannot be read is an error: it is not to be written anew.
+    let existing = match fsutil::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        read => io_ctx(read, "read", file)?,
+    };
+    if String::from_utf8_lossy(&existing).lines().any(|l| l.trim().eq_ignore_ascii_case(endpoint)) {
         return Ok(false);
     }
     if let Some(parent) = file.parent() {
         io_ctx(std::fs::create_dir_all(parent), "create", parent)?;
     }
-    let mut text = existing;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push_str("\r\n");
-    }
-    text.push_str(endpoint);
-    text.push_str("\r\n");
-    io_ctx(std::fs::write(file, text), "write", file)?;
+    let new_line = if existing.is_empty() || existing.ends_with(b"\n") { "" } else { "\r\n" };
+    let added = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(format!("{new_line}{endpoint}\r\n").as_bytes()));
+    io_ctx(added, "write", file)?;
     Ok(true)
 }
 
@@ -257,6 +262,12 @@ mod tests {
         assert!(add_favorite_line(&file, "127.0.0.1:27030").unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\r\n127.0.0.1:27030\r\n");
         assert!(!add_favorite_line(&file, "51.2.3.4:27017").unwrap());
+
+        // It cannot be read: the list stays as it is.
+        let held = fsutil::open_alone(&file).unwrap();
+        assert!(add_favorite_line(&file, "127.0.0.1:1").is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\r\n127.0.0.1:27030\r\n");
 
         let none = fake(false, false, false, Settings::default());
         assert!(matches!(add_favorite(&none.env), Err(Error::NeedGame(_))));

@@ -18,7 +18,8 @@ pub(super) fn rotation_file(env: &Env) -> PathBuf {
 
 /// Which map of a tool-driven rotation is up (counts on; taken modulo the length).
 pub fn rotation_index(env: &Env) -> usize {
-    fs::read_to_string(rotation_file(env)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+    let noted = fsutil::read(&rotation_file(env)).unwrap_or_default();
+    String::from_utf8_lossy(&noted).trim().parse().unwrap_or(0)
 }
 
 pub fn set_rotation_index(env: &Env, index: usize) -> Result<()> {
@@ -50,14 +51,14 @@ pub(super) fn remember_last_game(env: &Env) -> Result<()> {
 /// server started). This is the signal for [`next_map`], and works whether
 /// or not the finished games are recorded on the scoreboard.
 pub fn game_ended(env: &Env) -> bool {
-    let Ok(seen) = fs::read_to_string(last_game_file(env)) else {
+    let Ok(seen) = fsutil::read(&last_game_file(env)) else {
         // Nothing noted yet (the server was started by an older version):
         // take the log as it is now, so an old game never counts as new.
         let _ = remember_last_game(env);
         return false;
     };
     match last_game_in_log(env) {
-        Some(last) if last != seen.trim() => remember_last_game(env).is_ok(),
+        Some(last) if last != String::from_utf8_lossy(&seen).trim() => remember_last_game(env).is_ok(),
         _ => false,
     }
 }
