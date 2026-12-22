@@ -8,9 +8,9 @@
 extern crate native_windows_gui as nwg;
 
 use bsm_core::caretaker::{self, Caretaker};
-use bsm_core::server::{self, Env, SetupOptions, State};
+use bsm_core::server::{self, Culprit, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
+use bsm_core::{crash, left_out, net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -33,6 +33,8 @@ enum Msg {
         text: String,
         state: State,
         port: u16,
+        /// A server whose map ended, by its output file, and what ended it.
+        ended: Option<(PathBuf, Culprit)>,
     },
     Error(String),
     Info(String, String),
@@ -101,6 +103,8 @@ struct App {
     game_override: RefCell<Option<PathBuf>>,
     last_port: Cell<u16>,
     last_state: Cell<Option<State>>,
+    /// The server that the user was asked about after its map had ended.
+    asked_about: RefCell<PathBuf>,
 }
 
 const NO_MOD: &str = "No mod";
@@ -305,7 +309,19 @@ impl App {
                 }
             });
         } else if handle == &self.btn_start.handle {
-            self.run_job("Start server", |env, log, _| {
+            let wake = self.notice.sender();
+            self.run_job("Start server", move |env, log, tx| {
+                let out = left_out::list(&env.data_dir, &env.settings);
+                if !out.is_empty() {
+                    let (reply_tx, reply_rx) = channel();
+                    let parts = out.iter().map(|out| out.describe()).collect::<Vec<_>>().join("\r\n\r\n");
+                    let text = format!("{parts}\r\n\r\nUse it again now?");
+                    let _ = tx.send(Msg::AskYesNo("Start server".into(), text, reply_tx));
+                    wake.notice();
+                    if reply_rx.recv().unwrap_or(false) {
+                        left_out::use_all_again(&env.data_dir)?;
+                    }
+                }
                 public::close(env, log);
                 server::start(env, log)?;
                 if env.settings.menu {
@@ -425,6 +441,37 @@ impl App {
         env.settings.tunnel_address().map(str::to_string).or(public.map(|o| o.address))
     }
 
+    /// Asks, once for each server, whether to go on without what ended its map.
+    fn offer_way_out(&self, run: PathBuf, culprit: &Culprit) {
+        let Some(part) = &culprit.part else { return };
+        if self.busy.get() || *self.asked_about.borrow() == run {
+            return;
+        }
+        *self.asked_about.borrow_mut() = run;
+        let params = nwg::MessageParams {
+            title: "The map ended",
+            content: &format!(
+                "Nobody can join: a mistake in {} ended the map.\r\n\r\n{}\r\n\r\nStart the server again without {}? Everything else stays as it is.",
+                culprit.whose(),
+                culprit.error.describe(),
+                part.name(),
+            ),
+            buttons: nwg::MessageButtons::YesNo,
+            icons: nwg::MessageIcons::Warning,
+        };
+        if nwg::modal_message(&self.window, &params) != nwg::MessageChoice::Yes {
+            return;
+        }
+        self.run_job("Start again", |env, log, _| {
+            match server::restart_without_culprit(env, &server::status(env), log)? {
+                true => Ok(()),
+                false => {
+                    Err(Error::other("The server was not started again. The log says what ended the map."))
+                }
+            }
+        });
+    }
+
     fn go_public(&self) {
         let wake = self.notice.sender();
         self.run_job("Go public", move |env, log, tx| {
@@ -540,7 +587,7 @@ impl App {
                     self.mod_box.set_collection(mods);
                     self.mod_box.set_selection_string(&selected);
                 }
-                Msg::Status { text, state, port } => {
+                Msg::Status { text, state, port, ended } => {
                     self.status.set_text(&text);
                     self.last_port.set(port);
                     if self.last_state.get() != Some(state) {
@@ -548,6 +595,9 @@ impl App {
                             self.append_log(&text);
                         }
                         self.last_state.set(Some(state));
+                    }
+                    if let Some((run, culprit)) = ended {
+                        self.offer_way_out(run, &culprit);
                     }
                 }
                 Msg::Error(e) => {
@@ -785,11 +835,14 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
         let st = server::status(&env);
-        if tx.send(Msg::Status { text: st.summary(), state: st.state, port: st.port }).is_err() {
+        let public = public::current(&env);
+        // A public server gets its way out without a question.
+        let ended = st.log.clone().zip(st.stopped_by.clone()).filter(|_| public.is_none());
+        if tx.send(Msg::Status { text: st.summary(), state: st.state, port: st.port, ended }).is_err() {
             return false;
         }
         wake.notice();
-        care.look(&env, &st, public::current(&env).as_ref(), false, &|line| {
+        care.look(&env, &st, public.as_ref(), false, &|line| {
             let _ = tx.send(Msg::Log(line.to_string()));
             wake.notice();
         });
