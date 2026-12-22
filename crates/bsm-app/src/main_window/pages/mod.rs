@@ -181,6 +181,7 @@ impl App {
         }
         self.tab = tab;
         match tab {
+            Tab::Host => self.look_at_startup(),
             Tab::Setup => self.refresh(ctx),
             Tab::Friends => self.look_at_firewall(ctx),
             _ => {}

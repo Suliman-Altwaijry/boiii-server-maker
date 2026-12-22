@@ -208,7 +208,10 @@ fn install(opts: &Options) -> Result<bool, String> {
     let patience = if still_open.is_empty() { LETTING_GO } else { Duration::ZERO };
     install::remove_replaced(dir, patience);
     if let Some(old) = &opts.moved_from {
-        if autostart::is_on(&old.dir.join(MAIN_EXE)) {
+        let old_exe = old.dir.join(MAIN_EXE);
+        let was_on = autostart::is_on(&old_exe);
+        let _ = autostart::set(&old_exe, false);
+        if was_on {
             let _ = autostart::set(&target, true);
         }
         if still_open.is_empty() {

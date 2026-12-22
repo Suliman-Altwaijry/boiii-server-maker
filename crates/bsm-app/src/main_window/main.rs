@@ -305,6 +305,13 @@ impl App {
             _ => std::ptr::null_mut(),
         };
         bsm_core::window_icon::set(window as isize);
+        let exe = std::env::current_exe().unwrap_or_default();
+        let mut log = vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())];
+        if autostart::follow(&exe, &data) {
+            log.push(
+                "This program was moved. \"Start with Windows\" opens it from its new folder now.".into(),
+            );
+        }
         let mut app = App {
             window,
             saved: settings.clone(),
@@ -331,10 +338,10 @@ impl App {
             left_out: Vec::new(),
             focus: None,
             message: String::new(),
-            starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
+            starts_with_windows: false,
             players_visible: Arc::default(),
             last_state: None,
-            log: vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())],
+            log,
             busy: None,
             closing: None,
             close_anyway: false,
@@ -367,6 +374,7 @@ impl App {
             files_came: false,
             wants_public: false,
         };
+        app.look_at_startup();
         app.start_status_poller(cc.egui_ctx.clone());
         app.start_server_log(cc.egui_ctx.clone());
         app.start_update_look(cc.egui_ctx.clone());
@@ -414,6 +422,11 @@ impl App {
             return None;
         }
         net::limit_of_invite(net::preferred(&self.addresses)?.kind)
+    }
+
+    /// It can be switched off in Windows too.
+    fn look_at_startup(&mut self) {
+        self.starts_with_windows = std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe));
     }
 
     /// The invite is on the clipboard, on its way to the friends.
