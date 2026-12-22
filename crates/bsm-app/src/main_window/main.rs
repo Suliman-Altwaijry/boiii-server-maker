@@ -39,7 +39,7 @@ use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, content, crash, net, paths, update, APP_TITLE, VERSION};
+use bsm_core::{autostart, content, crash, net, paths, sent_invite, update, APP_TITLE, VERSION};
 use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
 use std::collections::HashMap;
@@ -167,6 +167,8 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// The address that friends have, when the server is at another one now.
+    old_invite: Option<String>,
     /// A newer version of this program.
     update: Option<String>,
     /// What had the keyboard's focus before a dialog came up.
@@ -253,6 +255,7 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            old_invite: None,
             update: update::known(&data),
             left_out: Vec::new(),
             focus: None,
@@ -328,6 +331,16 @@ impl App {
         let ip =
             net::preferred(&self.addresses).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
         net::connect_command(&ip, port, &self.settings.password)
+    }
+
+    /// The invite is on the clipboard, on its way to the friends.
+    fn invite_was_copied(&mut self) {
+        if self.settings.tunnel_address().is_none() {
+            if let Some(open) = self.open_to_internet() {
+                sent_invite::note(&paths::data_dir(), &open.address);
+            }
+        }
+        self.old_invite = None;
     }
 
     /// Some jobs should not end halfway, such as opening the router's port.

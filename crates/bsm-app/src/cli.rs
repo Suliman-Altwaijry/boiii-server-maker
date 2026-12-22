@@ -5,8 +5,8 @@ use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, server_log,
-    steamcmd, update, Error,
+    crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, sent_invite,
+    server_log, steamcmd, update, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -261,6 +261,9 @@ fn print_status(env: &Env) -> State {
     }
     if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
         println!("Open to the internet at {}", open.address);
+        if let Some(old) = sent_invite::outdated(env, Some(&open)) {
+            println!("Note: the last invite had {old}. Send friends the new one: bsm join");
+        }
     }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
@@ -716,6 +719,7 @@ fn run() -> Result<i32, Error> {
                     "OPEN TO THE INTERNET\n\n  {}\n",
                     net::connect_to(&open.address, &env.settings.password)
                 );
+                sent_invite::note(&env.data_dir, &open.address);
             }
             println!(
                 "{}",

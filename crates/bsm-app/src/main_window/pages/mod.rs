@@ -449,6 +449,19 @@ impl App {
     }
 
     /// Names the Workshop map or mod that is out of date.
+    /// The provider has given out another address.
+    fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let (Some(old), Some(open)) = (&self.old_invite, self.open_to_internet()) else { return };
+        let text = "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
+                    friends the new one.";
+        notice(ui, icons::MAIL, text, WARN, |ui| {
+            let hint = format!("Before: {old}. Now: {}.", open.address);
+            if button(ui, icons::COPY, "Copy new invite").on_hover_text(hint).clicked() {
+                actions.push(Action::CopyInvite);
+            }
+        });
+    }
+
     fn newer_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // One is enough at a time; those that only need a restart come first.
         let here = self.newer.iter().find(|newer| newer.here);
@@ -483,6 +496,7 @@ impl App {
             self.left_out_notice(ui, actions);
         }
         if self.running() {
+            self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }
         let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();

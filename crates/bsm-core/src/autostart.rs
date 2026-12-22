@@ -78,7 +78,7 @@ pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     if let Err(why) = public::keep_open(env, log) {
         // After a power cut the router may need longer than this PC.
         log(&format!(
-            "The router could not be asked to open the port ({why}). Trying again every 10 minutes."
+            "The router could not be asked to open the port ({why}). It is asked again in a moment."
         ));
     }
     let status = server::wait_and_mend(env, server::LOADING_TIME, log)?;

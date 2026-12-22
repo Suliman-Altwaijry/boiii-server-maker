@@ -16,7 +16,9 @@ use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Seen, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
-use bsm_core::{antivirus, crash, net, paths, proc, saves, scores, script_mods, update, Error, APP_TITLE};
+use bsm_core::{
+    antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
+};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -48,6 +50,9 @@ pub enum Message {
     StartedWith(Option<Box<Settings>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
+    /// The internet address in the invite that the user copied, if the server
+    /// is not there any more.
+    OldInvite(Option<String>),
     /// The newer version of this program, if there is one.
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
@@ -127,6 +132,7 @@ impl App {
         let tx = self.tx.clone();
         let mut last_saves: Option<Vec<saves::Save>> = None;
         let mut last_open: Option<Opening> = None;
+        let mut last_old_invite = None;
         let mut last_addresses = self.addresses.clone();
         let mut care = Caretaker::default();
         let mut last_players: Option<Players> = None;
@@ -153,6 +159,11 @@ impl App {
             if open != last_open {
                 let _ = tx.send(Message::Public(open.clone()));
                 last_open = open.clone();
+            }
+            let old_invite = sent_invite::outdated(&env, open.as_ref());
+            if old_invite != last_old_invite {
+                let _ = tx.send(Message::OldInvite(old_invite.clone()));
+                last_old_invite = old_invite;
             }
             let log = |line: &str| {
                 let _ = tx.send(Message::Log(line.to_string()));
@@ -368,6 +379,7 @@ impl App {
                     self.status = Some(status);
                 }
                 Message::Public(open) => self.public = open,
+                Message::OldInvite(address) => self.old_invite = address,
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,

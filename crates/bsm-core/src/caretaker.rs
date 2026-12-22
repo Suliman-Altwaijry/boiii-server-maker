@@ -11,6 +11,7 @@ use crate::left_out::Part;
 use crate::newer::{self, Newer};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
+use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::{content, crash, fsutil, net, proc};
@@ -49,10 +50,6 @@ fn looking(interval: Duration, log: impl Fn(&str), mut look: impl FnMut() -> boo
 const PLAYERS_INTERVAL: Duration = Duration::from_secs(5);
 const PLAYERS_RETRY: Duration = Duration::from_secs(30);
 
-/// How often the router is asked again for the port of a public server. It
-/// forgets the port when it restarts.
-const RENEW_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
 /// Time between two tries to tell the server about BOIII's server list.
 const LIST_RETRY: Duration = Duration::from_secs(30);
 
@@ -72,10 +69,7 @@ pub struct Caretaker {
     /// it runs again it is looked after as if it were public.
     unfinished: bool,
     awake: bool,
-    renewed: Option<Instant>,
-    /// Server port the router was last asked for.
-    asked_for: Option<u16>,
-    router_silent: bool,
+    renewal: Renewal,
     /// The last try to change whether BOIII's server list is told.
     list_tried: Option<Instant>,
     players: PlayerWatch,
@@ -375,28 +369,20 @@ impl Caretaker {
 
     fn keep_port_open(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) {
         let Some(open) = open else {
-            (self.renewed, self.asked_for, self.router_silent) = (None, None, false);
+            self.renewal = Renewal::default();
             return;
         };
-        let now = Instant::now();
-        let lasts = open.mapping.as_ref().and_then(|m| m.renew_within()).map(Duration::from_secs);
-        let every = lasts.map_or(RENEW_INTERVAL, |lasts| lasts.min(RENEW_INTERVAL));
-        let due = now.saturating_duration_since(*self.renewed.get_or_insert(now)) >= every;
-        // Restarted on another port: ask at once, but not over and over.
-        let moved = status.port != open.port && self.asked_for != Some(status.port);
-        if status.state == State::Stopped || !(due || moved) {
+        if status.state == State::Stopped {
             return;
         }
-        self.renewed = Some(now);
-        self.asked_for = Some(status.port);
-        let renewed = public::keep_open(env, log);
-        // Say it once, not every ten minutes.
-        if let (Err(why), false) = (&renewed, self.router_silent) {
-            log(&format!(
-                "The router could not be asked to keep the port open ({why}). Trying again every 10 minutes."
-            ));
+        let here = net::default_local_ip();
+        if !self.renewal.is_due(open, status.port, here, Instant::now()) {
+            return;
         }
-        self.router_silent = renewed.is_err();
+        let answer = public::keep_open(env, log);
+        if let Some(news) = self.renewal.asked(status.port, here, Instant::now(), answer) {
+            log(&news);
+        }
     }
 }
 

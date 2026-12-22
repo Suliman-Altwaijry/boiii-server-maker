@@ -16,6 +16,7 @@ use crate::left_out;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
+use crate::sent_invite;
 use crate::server::{self, Env, SetupOptions, State, Status};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -42,6 +43,11 @@ impl Mapping {
     /// Seconds after which to ask again at the latest, so that it never runs out.
     pub fn renew_within(&self) -> Option<u64> {
         (self.lease > 0).then_some(u64::from(self.lease) / 2)
+    }
+
+    /// Whether the router agreed in that time.
+    pub(crate) fn is_from_the_last(&self, time: Duration) -> bool {
+        now().saturating_sub(self.opened_at) < time.as_secs()
     }
 
     /// False once the router has dropped it: the port may be another device's now.
@@ -490,7 +496,15 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
             let address = format!("{ip}:{external}");
             // Reachable although the router says nothing now: it may still have the port from before.
             let mapping = mapping.or_else(|| saved.open.take()?.mapping.filter(|m| m.still_ours(now())));
-            saved.open = Some(Opening { address: address.clone(), port, mapping });
+            let open = Opening { address: address.clone(), port, mapping };
+            if sent_invite::outdated(&env, Some(&open)).is_some() {
+                let text =
+                    "Your internet address is not the same as the last time. Friends need this new invite: \
+                            the old one, and the server in their Favorites, lead nowhere now.";
+                findings.push((Level::Warn, text.into()));
+            }
+            sent_invite::note(&env.data_dir, &address);
+            saved.open = Some(open);
             store(&env, &saved)?;
             findings.extend(tell_the_list(&env));
             findings.insert(

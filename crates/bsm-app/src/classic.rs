@@ -10,7 +10,7 @@ extern crate native_windows_gui as nwg;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Culprit, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, left_out, net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
+use bsm_core::{crash, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -389,7 +389,10 @@ impl App {
             let port = self.last_port.get();
             let password = self.password.text();
             let cmd = match self.internet_address() {
-                Some(address) => net::connect_to(&address, password.trim()),
+                Some(address) => {
+                    sent_invite::note(&paths::data_dir(), &address);
+                    net::connect_to(&address, password.trim())
+                }
                 None => net::connect_command(&ip, port, password.trim()),
             };
             nwg::Clipboard::set_data_text(&self.window, &cmd);

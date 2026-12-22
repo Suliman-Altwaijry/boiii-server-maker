@@ -315,6 +315,9 @@ If a friend cannot get in
 Ask what BOIII says to them, and look for it on the Friends page under "A
 friend cannot get in?" (or: bsm join). The usual reasons:
 - "No response": the server is not running, or not open to the internet.
+- "No response" to somebody who could join before: your internet address has
+  changed. Many providers give out a new one every day. The window says so;
+  send the new invite ("Copy new invite").
 - "Missing DLC map": every map except Shadows of Evil needs an add-on (DLC)
   of the game or a Workshop download. "Copy a message for friends" lists
   what your map needs.
