@@ -37,7 +37,7 @@ enum Msg {
     Error(String),
     Info(String, String),
     /// steamcmd did not finish: ask whether to try again.
-    AskRetry(Sender<bool>),
+    AskRetry(String, Sender<bool>),
     /// A yes/no question from a worker thread (title, text, where to send the answer).
     AskYesNo(String, String, Sender<bool>),
     /// Put this text on the clipboard.
@@ -489,7 +489,7 @@ impl App {
                     return Ok(());
                 }
                 let (reply_tx, reply_rx) = channel();
-                let _ = tx.send(Msg::AskRetry(reply_tx));
+                let _ = tx.send(Msg::AskRetry(steamcmd::what_went_wrong(&root), reply_tx));
                 wake.notice();
                 if !reply_rx.recv().unwrap_or(false) {
                     log("steamcmd download cancelled.");
@@ -569,10 +569,11 @@ impl App {
                 }
                 Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
                 Msg::Port(port) => self.port.set_text(&port.to_string()),
-                Msg::AskRetry(reply) => {
+                Msg::AskRetry(why, reply) => {
+                    let why = why.replace('\n', "\r\n");
                     let params = nwg::MessageParams {
                         title: "steamcmd did not finish",
-                        content: "The server files are not complete yet.\r\n\r\nMost common reason: the sign-in was not approved in the Steam mobile app in time, or the password was mistyped.\r\n\r\nRetry: get your phone ready first, then approve the sign-in as soon as steamcmd asks.",
+                        content: &format!("The server files are not complete yet.\r\n\r\n{why}"),
                         buttons: nwg::MessageButtons::RetryCancel,
                         icons: nwg::MessageIcons::Warning,
                     };

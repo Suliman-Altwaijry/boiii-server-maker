@@ -102,13 +102,18 @@ pub fn find_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
     None
 }
 
+/// Where Steam notes down an app of a library, and how far its install is.
+pub fn manifest(library: &Path, app_id: u32) -> PathBuf {
+    library.join("steamapps").join(format!("appmanifest_{app_id}.acf"))
+}
+
 /// Folder of an app that Steam has begun to install and not finished.
 pub fn unfinished_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
     const UNINSTALLED: u32 = 1;
     const FULLY_INSTALLED: u32 = 4;
     libraries.iter().find_map(|lib| {
         let apps = lib.join("steamapps");
-        let text = fs::read_to_string(apps.join(format!("appmanifest_{app_id}.acf"))).ok()?;
+        let text = fs::read_to_string(manifest(lib, app_id)).ok()?;
         let state: u32 = vdf::acf_value(&text, "StateFlags")?.parse().ok()?;
         let unfinished = state > UNINSTALLED && state & FULLY_INSTALLED == 0;
         unfinished.then(|| apps.join("common").join(vdf::acf_installdir(&text).unwrap_or_default()))

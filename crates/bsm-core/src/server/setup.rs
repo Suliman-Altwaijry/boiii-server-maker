@@ -108,7 +108,7 @@ fn zombies_bytes_missing(env: &Env) -> u64 {
 }
 
 /// Says so before a copy that would fill the drive.
-pub(super) fn need_room(folder: &Path, needed: u64, free: Option<u64>) -> Result<()> {
+pub(crate) fn need_room(folder: &Path, needed: u64, free: Option<u64>) -> Result<()> {
     /// Windows itself and the server's logs need some too.
     const RESERVE: u64 = 500 * 1024 * 1024;
     match free {
@@ -147,6 +147,12 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
         if env.has_server_files() {
             log("Repair: the Steam install of the dedicated server is not on this PC, so the server's own files cannot be compared with it. The Zombies files are still compared with the game.");
             return Ok(());
+        }
+        if env.steamcmd_stopped_early() {
+            return Err(Error::NeedServerFiles(
+                "The download of the server files with steamcmd did not finish. Press \"Download with steamcmd\" again: it goes on where it stopped."
+                    .into(),
+            ));
         }
         return Err(Error::NeedServerFiles(
             "The dedicated server files (Steam tool \"Call of Duty: Black Ops III - Unranked Dedicated Server\", \
@@ -193,6 +199,9 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
             stats.files_skipped,
             stats.junctions_created
         ));
+    }
+    if let Some(root) = env.server_dir.parent() {
+        crate::steamcmd::forget_download(root);
     }
     if !env.has_server_files() {
         return Err(Error::Other(format!(

@@ -86,6 +86,13 @@ pub fn checks(env: &Env) -> Vec<Check> {
 
     out.push(if env.has_server_files() {
         Check { name: "Server files", state: Ok, detail: env.server_dir.display().to_string() }
+    } else if env.steamcmd_stopped_early() && env.steam_server_dir.is_none() {
+        Check {
+            name: "Server files",
+            state: Missing,
+            detail: "the download did not finish. Press \"Download with steamcmd\" again: it goes on where it stopped."
+                .into(),
+        }
     } else if steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER).is_some() {
         Check {
             name: "Server files",

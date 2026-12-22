@@ -49,7 +49,11 @@ impl Env {
         self.data_dir.join("logs")
     }
     pub fn has_server_files(&self) -> bool {
-        steam::is_server_dir(&self.server_dir)
+        steam::is_server_dir(&self.server_dir) && !self.steamcmd_stopped_early()
+    }
+    /// steamcmd began to download the server files and did not get to the end.
+    pub fn steamcmd_stopped_early(&self) -> bool {
+        self.server_dir.parent().is_some_and(crate::steamcmd::stopped_early)
     }
     /// Official and workshop maps, and mods, found on this PC.
     pub fn content(&self) -> Content {

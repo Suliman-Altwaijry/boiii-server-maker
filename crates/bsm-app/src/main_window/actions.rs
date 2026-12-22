@@ -455,10 +455,8 @@ fn steamcmd_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui
             log(&format!("Server files downloaded to {}. Press Start server.", dir.display()));
             return Ok(());
         }
-        let retry = "The server files are not complete yet.\n\nMost common reason: the sign-in was not \
-                     approved in the Steam mobile app in time, or the password was mistyped.\n\nGet your \
-                     phone ready first, then approve the sign-in as soon as steamcmd asks.";
-        if !ask(tx, wake, "steamcmd did not finish", retry.into(), "Try again") {
+        let retry = format!("The server files are not complete yet.\n\n{}", steamcmd::what_went_wrong(&root));
+        if !ask(tx, wake, "steamcmd did not finish", retry, "Try again") {
             log("steamcmd download cancelled.");
             return Ok(());
         }

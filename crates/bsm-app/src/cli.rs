@@ -548,7 +548,8 @@ fn run() -> Result<i32, Error> {
                     println!("\nServer files downloaded to {}. Now run: bsm setup", dir.display());
                     return Ok(0);
                 }
-                print!("\nThe server files are not complete yet (sign-in timed out or was refused?). Try again? [Y/n] ");
+                println!("\nThe server files are not complete yet. {}", steamcmd::what_went_wrong(&root));
+                print!("Try again? [Y/n] ");
                 let _ = std::io::stdout().flush();
                 let mut answer = String::new();
                 if std::io::stdin().lock().read_line(&mut answer).is_err()
