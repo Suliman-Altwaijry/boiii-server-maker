@@ -37,7 +37,7 @@ use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, State, Status};
 use bsm_core::settings::Settings;
 use bsm_core::{autostart, content, crash, net, paths, APP_TITLE, VERSION};
-use eframe::egui;
+use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -452,16 +452,47 @@ fn fall_back_to_classic() {
     }
 }
 
+/// The ways to draw the window, in the order in which they are tried.
+///
+/// DirectX 12 is part of Windows, so it also works with a basic display driver
+/// and over Remote Desktop. It takes the graphics card that uses the least
+/// power: the other one is free for a game on the same PC.
+fn ways_to_draw() -> [(&'static str, eframe::Renderer, egui_wgpu::WgpuConfiguration); 3] {
+    // Without this, hundreds of megabytes are set aside, as for a game.
+    let small = || {
+        let usual = egui_wgpu::WgpuConfiguration::default();
+        let describe = usual.device_descriptor.clone();
+        let memory_hints = wgpu::MemoryHints::MemoryUsage;
+        egui_wgpu::WgpuConfiguration {
+            device_descriptor: Arc::new(move |card| wgpu::DeviceDescriptor {
+                memory_hints: memory_hints.clone(),
+                ..describe(card)
+            }),
+            ..usual
+        }
+    };
+    let directx = egui_wgpu::WgpuConfiguration {
+        supported_backends: wgpu::Backends::DX12,
+        power_preference: wgpu::PowerPreference::LowPower,
+        ..small()
+    };
+    let vulkan = egui_wgpu::WgpuConfiguration { supported_backends: wgpu::Backends::VULKAN, ..small() };
+    [
+        ("DirectX 12", eframe::Renderer::Wgpu, directx),
+        ("Vulkan", eframe::Renderer::Wgpu, vulkan),
+        ("OpenGL", eframe::Renderer::Glow, small()),
+    ]
+}
+
 fn main() {
     if std::env::args().any(|a| a == "--classic") {
         fall_back_to_classic();
         return;
     }
-    // Try DirectX/Vulkan first (works with a broken or basic display driver
-    // and over Remote Desktop), then OpenGL, then the classic window.
+    // If none of the ways to draw it works, the classic window opens.
     crash::write_down(paths::data_dir());
     let mut errors: Vec<String> = Vec::new();
-    for renderer in [eframe::Renderer::Wgpu, eframe::Renderer::Glow] {
+    for (way, renderer, wgpu_options) in ways_to_draw() {
         let mut viewport = egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} {VERSION}"))
             .with_inner_size([1120.0, 800.0])
@@ -470,7 +501,7 @@ fn main() {
         if let Some(icon) = window_icon() {
             viewport = viewport.with_icon(icon);
         }
-        let options = eframe::NativeOptions { renderer, viewport, ..Default::default() };
+        let options = eframe::NativeOptions { renderer, wgpu_options, viewport, ..Default::default() };
         // A mistake while it is open brings it back too: the server may need it.
         let before = errors.last().cloned();
         let create: eframe::AppCreator = Box::new(move |cc| {
@@ -483,8 +514,8 @@ fn main() {
         });
         match crash::contained(|| eframe::run_native(APP_TITLE, options, create)) {
             Ok(Ok(())) => return,
-            Ok(Err(e)) => errors.push(format!("{renderer:?}: {e}")),
-            Err(e) => errors.push(format!("{renderer:?}: {e}")),
+            Ok(Err(e)) => errors.push(format!("{way}: {e}")),
+            Err(e) => errors.push(format!("{way}: {e}")),
         }
     }
     // Keep the reason, so a support question can be answered.
