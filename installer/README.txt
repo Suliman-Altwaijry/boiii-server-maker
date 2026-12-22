@@ -63,11 +63,16 @@ takes the entry out of the startup apps.
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's
-  settings and press "Go public" again, or forward the UDP port to this PC
-  by hand.
+  settings and press "Go public" again. Or forward the UDP port to this PC
+  there by hand, switch on "I opened the port myself" (Friends page) and
+  press "Go public" again.
 - "Your provider shares one address" (common on 4G/5G): no program can open
   a port then. Use a free UDP tunnel such as playit.gg (Friends page), or
   Radmin VPN with friends you know.
+
+A public server is in BOIII's server list, where everybody in the game can
+find it. "Show in BOIII's server list" (Friends page) keeps it out. A server
+that is not public, or that uses a tunnel, is never in the list.
 
 Strangers can join a public server without a password. Set a password, or
 leave the mod menu off: with the menu on and "Only for" empty, everyone can

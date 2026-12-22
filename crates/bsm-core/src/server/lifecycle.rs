@@ -13,6 +13,13 @@ pub struct RunInfo {
     /// Password of the remote console. Empty: started by an older version.
     #[serde(default)]
     pub console_password: String,
+    /// It tells BOIII's server list about itself. Older versions always did.
+    #[serde(default = "yes")]
+    pub announced: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +168,19 @@ pub fn load_run(env: &Env) -> Option<RunInfo> {
 
 pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
     fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(run)?)
+}
+
+/// Notes what the running server was told about BOIII's server list, also in
+/// its config: after an update of itself, BOIII reads that again.
+pub(crate) fn note_announced(env: &Env, announced: bool) -> Result<()> {
+    if let Some(run) = load_run(env).filter(|run| run.announced != announced) {
+        save_run(env, &RunInfo { announced, ..run })?;
+        let path = env.cfg_path();
+        let config = io_ctx(fs::read_to_string(&path), "read", &path)?;
+        let config = config.replacen(&announced_line(!announced), &announced_line(announced), 1);
+        io_ctx(fs::write(&path, config), "write", &path)?;
+    }
+    Ok(())
 }
 
 pub(super) fn managed_process(run: &RunInfo) -> Option<proc::ProcInfo> {
@@ -452,6 +472,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         return Err(damaged_error(&damaged));
     }
     install_scripts(env, log)?;
+    let announced = crate::public::is_announced(env);
     let console_password = write_config(env, &sel, log)?;
     let port = env.settings.port;
     if !net::port_free(port) {
@@ -538,6 +559,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         map: env.settings.map.clone(),
         log: log_path,
         console_password,
+        announced,
     };
     save_run(env, &run)?;
     // Only for the hint that a change waits for a restart.

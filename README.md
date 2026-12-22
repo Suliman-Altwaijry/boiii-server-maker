@@ -71,6 +71,8 @@ While the window stays open, the app keeps the PC awake, asks for the port again
 
 For a server that is always on, switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
 
+A public server is also shown in BOIII's server list, where everybody in the game can find it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there. If you forwarded the port in your router yourself, switch on **I opened the port myself** on the same page (or `--forwarded on`) and press **Go public** as well: the app then asks the router nothing, and follows a public address that changes.
+
 If no way in can be opened, the server still runs for your home network and the app says why: UPnP and NAT-PMP are off, the router refused, or your provider shares one public address between customers (carrier-grade NAT, common on 4G/5G). In the last case no program can open a port; use a UDP tunnel such as playit.gg or a VPN.
 
 The server's remote console gets a new random password at every start, known only to this PC. To use your own admin tool, put `set rcon_password "..."` into `servermaker_custom.cfg`; the app then uses the same one.

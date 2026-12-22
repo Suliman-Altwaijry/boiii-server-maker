@@ -158,9 +158,11 @@ impl App {
                 let wake = ctx.clone();
                 self.run_job(ctx, "Go public", move |env, log, tx| go_public_job(env, log, tx, &wake));
             }
-            Action::GoPrivate => self.run_job(ctx, "Close to the internet", |env, log, _| {
-                public::close(env, log);
-                log("The server is no longer open to the internet. It keeps running for your home network.");
+            Action::GoPrivate => self.run_job(ctx, "Close to the internet", |env, log, tx| {
+                if let Some(still_open) = public::make_private(env, log) {
+                    log(&still_open);
+                    let _ = tx.send(Message::Info("Still open".into(), still_open));
+                }
                 Ok(())
             }),
             Action::Kick(player) => self.kick(ctx, player),

@@ -56,6 +56,11 @@ pub struct Settings {
     /// Maps played one after another. Empty = only `map`. When a game ends
     /// the server loads the next one and starts again at the top after the last.
     pub rotation: Vec<String>,
+    /// The user has forwarded the port in the router. Often this PC cannot see
+    /// that, and the router is not asked.
+    pub port_forwarded: bool,
+    /// Show the server in BOIII's server list while it is public.
+    pub listed: bool,
     /// Write each finished game (round, kills, points per player) to the scoreboard.
     pub scoreboard: bool,
     /// Save the game to the slot "auto" at the start of every round.
@@ -143,6 +148,9 @@ impl Settings {
             steam_user: d.steam_user,
             playit_address: d.playit_address,
             use_playit: d.use_playit,
+            port_forwarded: d.port_forwarded,
+            // The running server is told at once.
+            listed: d.listed,
             presets: d.presets,
             continue_save: d.continue_save,
             discord_webhook: d.discord_webhook,
@@ -237,6 +245,8 @@ impl Default for Settings {
             use_playit: false,
             presets: BTreeMap::new(),
             rotation: Vec::new(),
+            port_forwarded: false,
+            listed: true,
             scoreboard: true,
             autosave: false,
             continue_save: String::new(),

@@ -53,6 +53,9 @@ const PLAYERS_RETRY: Duration = Duration::from_secs(30);
 /// forgets the port when it restarts.
 const RENEW_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
+/// Time between two tries to tell the server about BOIII's server list.
+const LIST_RETRY: Duration = Duration::from_secs(30);
+
 /// Time the players get to see the end-of-game screen before the map changes.
 const GAME_OVER_PAUSE: Duration = Duration::from_secs(8);
 
@@ -73,6 +76,8 @@ pub struct Caretaker {
     /// Server port the router was last asked for.
     asked_for: Option<u16>,
     router_silent: bool,
+    /// The last try to change whether BOIII's server list is told.
+    list_tried: Option<Instant>,
     players: PlayerWatch,
     pilot: Autopilot,
     discord: Discord,
@@ -133,6 +138,7 @@ impl Caretaker {
             return None;
         }
         self.keep_port_open(env, status, open, log);
+        self.keep_the_list_right(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
         // A finished game moves a rotation with workshop maps on.
@@ -173,6 +179,29 @@ impl Caretaker {
             let culprit = Culprit::new(env, error);
             let end = if culprit.error.stops { ", which ended the map" } else { "" };
             log(&format!("ERROR in {}{end}: {}", culprit.whose(), culprit.error.describe()));
+        }
+    }
+
+    /// BOIII's server list hears of a server exactly while it is public, and the
+    /// switch for that takes effect without a restart.
+    fn keep_the_list_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        let run = server::load_run(env).filter(|_| status.managed && status.state == State::Running);
+        let wanted = public::is_announced(env);
+        if run.is_none_or(|run| run.announced == wanted) {
+            self.list_tried = None;
+            return;
+        }
+        let now = Instant::now();
+        if self.list_tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        self.list_tried = Some(now);
+        if public::announce(env).is_ok() {
+            log(if wanted {
+                "BOIII's server list shows the server in a moment."
+            } else {
+                "BOIII's server list is not told about the server any more, and forgets it after a while."
+            });
         }
     }
 
@@ -619,6 +648,7 @@ mod tests {
             map: String::new(),
             log: PathBuf::new(),
             console_password: String::new(),
+            announced: false,
         };
         let start = Instant::now();
         let mut dog = Watchdog::default();

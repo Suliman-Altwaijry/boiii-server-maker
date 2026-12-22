@@ -65,6 +65,8 @@ Options (saved for next time):
   --mod ID           Workshop mod to load (see: bsm mods); \"none\" for no mod
   --rotation A,B,C   Maps played one after another (none = stay on --map)
   --scoreboard on|off  Record finished games (see: bsm scores)
+  --listed on|off      Show a public server in BOIII's server list
+  --forwarded on|off   You opened the port in your router yourself
   --autosave on|off  Save the game at the start of every round (slot auto)
   --continue SLOT    (start) Continue from saved game 1, 2, 3 or auto
   --menu on|off      In-game mod menu (hold AIM and press MELEE)
@@ -168,6 +170,8 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 }
                 settings.continue_save = v;
             }
+            "--forwarded" => settings.port_forwarded = on_off("--forwarded", &value("--forwarded")?)?,
+            "--listed" => settings.listed = on_off("--listed", &value("--listed")?)?,
             "--scoreboard" => settings.scoreboard = on_off("--scoreboard", &value("--scoreboard")?)?,
             "--menu" => settings.menu = on_off("--menu", &value("--menu")?)?,
             "--menu-players" => {
@@ -290,7 +294,7 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
     println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
     let Some(address) = &report.address else { return Ok(3) };
     println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
-    println!("\nbsm stop closes it again. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch.");
+    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch.");
     Ok(0)
 }
 

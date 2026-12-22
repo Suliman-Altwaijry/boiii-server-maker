@@ -216,7 +216,10 @@ pub struct Report {
     pub addresses: Vec<Addr>,
     pub public_ip: Option<Ipv4Addr>,
     pub firewall: Firewall,
+    /// Asked only if the server announces itself.
     pub masters: Vec<MasterResult>,
+    /// The switch for the server list.
+    pub listed: bool,
     pub tunnel: Option<String>,
     /// Where players on the internet connect to, while the server is public.
     pub open: Option<String>,
@@ -234,7 +237,8 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
     let firewall = firewall_for(&env.client_exe());
     let open = crate::public::current(env).filter(|_| status.state != crate::server::State::Stopped);
     let mut masters = Vec::new();
-    if let Some(ip) = public_ip {
+    let announced = crate::public::is_announced(env);
+    if let Some(ip) = public_ip.filter(|_| announced) {
         log("Asking the BOIII server list...");
         // The list knows the router's port, which can differ from the server's.
         let listed = open.as_ref().and_then(|o| o.mapping.as_ref()).map_or(port, |m| m.external);
@@ -250,6 +254,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         public_ip,
         firewall,
         masters,
+        listed: env.settings.listed,
         tunnel: env.settings.tunnel_address().map(|s| s.to_string()),
         open: open.map(|o| o.address),
     }
@@ -312,7 +317,7 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
                 out.push((
                     Level::Info,
                     format!(
-                        "For friends over the internet without a VPN: press Go public, which asks your router to open the port, or forward UDP port {} in your router to this PC yourself. Compare the router's WAN/internet address with {ip}: if they differ, the provider shares the address (common on 4G/5G) and forwarding cannot work.",
+                        "For friends over the internet without a VPN: press Go public, which asks your router to open the port, or forward UDP port {} in your router to this PC yourself and then press Go public. Compare the router's WAN/internet address with {ip}: if they differ, the provider shares the address (common on 4G/5G) and forwarding cannot work.",
                         r.server_port
                     ),
                 ));
@@ -334,6 +339,13 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
         } else if r.server_answers {
             out.push((Level::Info, "The BOIII server list does not show your server (normal for a few minutes after a start, and behind a shared address).".into()));
         }
+    } else if r.server_answers && r.public_ip.is_some() {
+        let why = match (&r.tunnel, r.listed) {
+            (Some(_), _) => "it can only show the address of this PC, not the tunnel",
+            (None, false) => "that is switched off on the Friends page",
+            (None, true) => "only a public server is announced there",
+        };
+        out.push((Level::Info, format!("Your server is not in BOIII's server list: {why}.")));
     }
     out
 }
@@ -431,6 +443,7 @@ mod tests {
                 entries: 100,
                 error: String::new(),
             }],
+            listed: true,
             tunnel: None,
             open: None,
         };
@@ -457,6 +470,12 @@ mod tests {
         good.open = Some("51.235.8.110:27019".into());
         let text = format(&good);
         assert!(text.contains("players connect to 51.235.8.110:27019") && !text.contains("press Go public"));
+
+        let mut home = base.clone();
+        home.masters.clear();
+        assert!(format(&home).contains("only a public server is announced"));
+        home.listed = false;
+        assert!(format(&home).contains("switched off on the Friends page"));
 
         let mut off = base;
         off.server_answers = false;

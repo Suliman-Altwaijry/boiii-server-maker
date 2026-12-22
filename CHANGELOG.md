@@ -34,6 +34,9 @@
 
 **Safer**
 
+- **Only a public server is in BOIII's server list.** Before, every server was announced there from its start on, also one for your home network or behind a tunnel, together with your internet address. Now "Go public" announces it, right after the port is open, and "Close to the internet" ends that. The switch "Show in BOIII's server list" on the Friends page (`--listed off`) keeps a public server out of it. If you opened the port in your router by hand, see the next point.
+- **"I opened the port myself"** (Friends page, `--forwarded on`) is for a router without UPnP or NAT-PMP. Many routers do not let a PC try its own public address, so "Go public" could not see a port that you had forwarded, and said that the server was not public. With the switch on it asks the router nothing, gives you the invite, and follows your public address when the provider changes it.
+- **"Close to the internet" says what is still open:** a port that you opened in the router yourself, a tunnel, or a port that the router did not close. Before, it said that the server was closed.
 - The server's remote console gets a random password at every start. Before, it had none.
 - Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside. A file that a virus scanner holds, or that is being replaced at that moment, no longer counts as empty: the next save could have put the defaults in its place.
 - "Add to favourites" leaves the game's list alone when it cannot be read. Before, the list could be replaced by this one server.

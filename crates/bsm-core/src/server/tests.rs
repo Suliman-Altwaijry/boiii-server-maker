@@ -492,7 +492,54 @@ fn the_remote_console_is_never_open_to_everybody() {
         (write_config(&env, &selection, &quiet).unwrap(), result(&env)),
         ("mytool".into(), "mytool".into())
     );
-    assert!(config_text(&env.settings, &selection, "").is_err());
+    assert!(config_text(&env.settings, &selection, "", false).is_err());
+}
+
+#[test]
+fn only_a_public_server_is_in_the_server_list() {
+    let f = fake(true, true, true);
+    let mut env = env_of(&f, plain());
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    let selection = official("zm_zod");
+    let config = |env: &Env| {
+        write_config(env, &selection, &|_| {}).unwrap();
+        fs::read_to_string(env.cfg_path()).unwrap()
+    };
+    let (silent, announced) = ("set sv_lanonly \"1\"", "set sv_lanonly \"0\"");
+    assert!(config(&env).contains(silent), "it was only started");
+    let public = |address: &str| {
+        fs::create_dir_all(&env.data_dir).unwrap();
+        let open = format!("{{\"open\":{{\"address\":\"{address}\",\"port\":27017,\"mapping\":null}}}}");
+        fs::write(env.data_dir.join("public.json"), open).unwrap();
+    };
+    public("51.235.8.110:27017");
+    assert!(config(&env).contains(announced));
+    // Told while it runs: the config follows, for a BOIII that updates itself.
+    let run = |announced| RunInfo {
+        pid: 0,
+        created: 1,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+        announced,
+    };
+    save_run(&env, &run(true)).unwrap();
+    note_announced(&env, false).unwrap();
+    assert!(!load_run(&env).unwrap().announced);
+    assert!(fs::read_to_string(env.cfg_path()).unwrap().contains(silent));
+    // One that an older version started said nothing about it, and was announced.
+    let old = serde_json::to_string(&run(false)).unwrap().replace(",\"announced\":false", "");
+    fs::write(env.run_file(), old).unwrap();
+    assert!(load_run(&env).unwrap().announced);
+
+    // The list would show the address at home.
+    public("name.joinmc.link:12345");
+    assert!(config(&env).contains(silent));
+    public("51.235.8.110:27017");
+    env.settings.listed = false;
+    assert!(config(&env).contains(silent), "switched off");
 }
 
 #[test]
@@ -553,6 +600,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         map: "zm_zod".into(),
         log: PathBuf::new(),
         console_password: String::new(),
+        announced: false,
     };
     // The note is gone: stopped on purpose.
     assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
@@ -580,6 +628,7 @@ fn a_map_change_that_fails_is_tried_again() {
         map: "zm_zod".into(),
         log: PathBuf::new(),
         console_password: String::new(),
+        announced: false,
     };
     save_run(&env, &run).unwrap();
     let lines = RefCell::new(Vec::<String>::new());
@@ -651,7 +700,7 @@ fn menu_script_is_complete_and_matches_the_config() {
         assert!(MENU_SCRIPT.contains(&format!("(\"{dvar}\")")), "script does not read {dvar}");
         let s = Settings { menu: true, ..Default::default() };
         assert!(
-            config_text(&s, &official("zm_zod"), "pw").unwrap().contains(&format!("set {dvar} ")),
+            config_text(&s, &official("zm_zod"), "pw", false).unwrap().contains(&format!("set {dvar} ")),
             "config does not set {dvar}"
         );
     }
@@ -885,7 +934,7 @@ fn config_rejects_injection_and_honours_settings() {
         map: "zm_factory".into(),
         ..Default::default()
     };
-    let cfg = config_text(&s, &official("zm_factory"), "pw").unwrap();
+    let cfg = config_text(&s, &official("zm_factory"), "pw", false).unwrap();
     assert!(cfg.contains("set live_steam_server_name \"My ^1Red Server\""));
     assert!(cfg.contains("set g_password \"secret\""));
     assert!(cfg.contains("set com_maxclients \"2\""));
@@ -998,6 +1047,7 @@ fn says_which_script_ended_the_map() {
         map: "zm_zod".into(),
         log: log.clone(),
         console_password: String::new(),
+        announced: false,
     };
     lifecycle::save_run(&env, &run).unwrap();
     assert_eq!(status(&env).stopped_by, None);
@@ -1060,6 +1110,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         map: "zm_zod".into(),
         log: log.clone(),
         console_password: String::new(),
+        announced: false,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1159,6 +1210,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         map: "zm_zod".into(),
         log: PathBuf::from("x.log"),
         console_password: String::new(),
+        announced: false,
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
     assert_eq!(status(&env).state, State::Stopped);

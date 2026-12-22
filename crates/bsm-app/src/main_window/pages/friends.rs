@@ -22,6 +22,12 @@ const TUNNEL_HINT: &str = "For friends over the internet when your provider shar
 const NET_CHECK_HINT: &str =
     "Looks at the firewall, your public address and the BOIII server list. Changes nothing.";
 
+const LIST_HINT: &str = "While the server is public, everybody can find it in the game. Off: only people \
+    with your invite.";
+const FORWARDED_HINT: &str = "For a router without UPnP or NAT-PMP, after you have forwarded the server's \
+    UDP port to this PC there. Go public then asks the router nothing.";
+const LIST_TUNNEL_HINT: &str = "Not with a tunnel: the list can only show the address of this PC.";
+
 const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, where to get the map and \
     the mod, and the command.";
 
@@ -51,7 +57,24 @@ impl App {
         card(ui, icons::TUNNEL, "Tunnel address (Playit)", |ui| self.tunnel_card(ui, actions));
     }
 
-    fn public_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn public_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        self.public_state(ui, actions);
+        ui.add_space(8.0);
+        // The list would show this PC's address, and the tunnel is not there.
+        let tunnel = self.settings.tunnel_address().is_some();
+        let mut listed = self.settings.listed && !tunnel;
+        let hint = if tunnel { LIST_TUNNEL_HINT } else { LIST_HINT };
+        ui.add_enabled_ui(!tunnel, |ui| {
+            switch_row(ui, &mut listed, "Show in BOIII's server list", hint);
+        });
+        if tunnel {
+            return;
+        }
+        self.settings.listed = listed;
+        switch_row(ui, &mut self.settings.port_forwarded, "I opened the port myself", FORWARDED_HINT);
+    }
+
+    fn public_state(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
         let Some(open) = self.open_to_internet() else {
             muted(ui, PUBLIC_HINT);

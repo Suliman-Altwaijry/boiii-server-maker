@@ -39,12 +39,18 @@ pub fn validate_settings(s: &Settings) -> Result<()> {
     if !s.mod_id.is_empty() && !s.mod_id.chars().all(|c| c.is_ascii_digit()) {
         return Err(Error::Other("The mod id must be a Steam Workshop number.".into()));
     }
-    config_text(s, &official, "checking only").map(|_| ())
+    config_text(s, &official, "checking only", false).map(|_| ())
+}
+
+/// The line of the config that decides whether BOIII's server list is told.
+pub(super) fn announced_line(announced: bool) -> String {
+    format!("set sv_lanonly \"{}\"", u8::from(!announced))
 }
 
 /// Text of the generated config. `console_password` opens the server's remote
-/// console and must never be empty (see [`crate::rcon`]).
-pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Result<String> {
+/// console and must never be empty (see [`crate::rcon`]). `announced`: BOIII's
+/// server list is told about the server.
+pub fn config_text(s: &Settings, sel: &Selection, console_password: &str, announced: bool) -> Result<String> {
     if console_password.is_empty() {
         return Err(Error::other("The remote console needs a password."));
     }
@@ -111,7 +117,8 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
          set g_logsync \"1\"\n\
          set sv_lobby_mode \"zm\"\n\
          set sv_skip_lobby \"1\"\n\
-         set sv_lanonly \"0\"\n\
+         // 1: BOIII's server list is not told about this server.\n\
+         {announced}\n\
          \n\
          exec \"gamedata/gamesettings/zm/gamesettings_default.cfg\"\n\
          exec \"gamedata/configs/common/default_xboxlive.cfg\"\n\
@@ -135,6 +142,7 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
          set workshop_id \"{workshop_id}\"\n\
          set sv_maprotation \"{rotation}\"\n\
          {rest}",
+        announced = announced_line(announced),
         rotation = sel.rotation_text(),
         rest =
             sel.rotation_rest().map(|r| format!("set sv_maprotationcurrent \"{r}\"\n")).unwrap_or_default(),
