@@ -70,7 +70,7 @@ meanwhile.
 "Start with Windows" (Host page, off until you switch it on): after a reboot
 the window opens and starts the server again, as soon as you have signed in
 to Windows. If it was public, it is public again. Uninstalling this program
-takes the entry out of the startup apps.
+takes the entry out of the startup apps. In a terminal: bsm autostart on
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's
@@ -351,6 +351,7 @@ bsm.exe does the same from a terminal:
     bsm start --wait 180
     bsm public
     bsm watch
+    bsm autostart on
     bsm log --follow
     bsm update
     bsm report

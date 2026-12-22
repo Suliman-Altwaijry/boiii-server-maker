@@ -84,7 +84,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 **You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm public` starts that program by itself. For a server that you started with `bsm start`, use `bsm watch --background`, or `bsm watch` to see what it does.
 
-**For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
+**For a server that is always on,** switch on **Start with Windows** on the Host page, or run `bsm autostart on` (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
 
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
@@ -119,6 +119,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe firewall                                  # let friends at home through the Windows Firewall
 .\bsm.exe join                                      # the invite, and help if a friend cannot get in
 .\bsm.exe watch --background                        # start it again after a crash, without a window
+.\bsm.exe autostart on                              # start it again after a restart of Windows
 .\bsm.exe players                                   # who is in the game
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
