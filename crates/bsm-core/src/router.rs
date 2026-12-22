@@ -101,7 +101,7 @@ impl Router {
         }
     }
 
-    fn find_natpmp_at(target: SocketAddr) -> Option<Router> {
+    pub(crate) fn find_natpmp_at(target: SocketAddr) -> Option<Router> {
         let local_ip = Ipv4Addr::LOCALHOST;
         Some(Router { line: Line::NatPmp(NatPmp::at(target, local_ip)?), local_ip })
     }

@@ -218,6 +218,8 @@ pub struct Report {
     pub firewall: Firewall,
     pub masters: Vec<MasterResult>,
     pub tunnel: Option<String>,
+    /// Where players on the internet connect to, while the server is public.
+    pub open: Option<String>,
 }
 
 /// Runs all checks. Takes several seconds (firewall query, master servers).
@@ -230,12 +232,15 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
     let public_ip = public_ip(&env.data_dir.join("tmp"));
     log("Reading the Windows firewall rules for the server...");
     let firewall = firewall_for(&env.client_exe());
+    let open = crate::public::current(env).filter(|_| status.state != crate::server::State::Stopped);
     let mut masters = Vec::new();
     if let Some(ip) = public_ip {
         log("Asking the BOIII server list...");
+        // The list knows the router's port, which can differ from the server's.
+        let listed = open.as_ref().and_then(|o| o.mapping.as_ref()).map_or(port, |m| m.external);
         let protocol = status.info.get("protocol").and_then(|p| p.parse().ok()).unwrap_or(8);
         for host in MASTER_HOSTS {
-            masters.push(query_master(host, ip, port, protocol));
+            masters.push(query_master(host, ip, listed, protocol));
         }
     }
     Report {
@@ -246,6 +251,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         firewall,
         masters,
         tunnel: env.settings.tunnel_address().map(|s| s.to_string()),
+        open: open.map(|o| o.address),
     }
 }
 
@@ -298,7 +304,9 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
             let o = ip.octets();
             let shared = (o[0] == 100 && (64..128).contains(&o[1])) || ip.is_private();
             out.push((Level::Info, format!("Your public address is {ip}.")));
-            if shared {
+            if let Some(address) = &r.open {
+                out.push((Level::Good, format!("The server is public: players connect to {address}.")));
+            } else if shared {
                 out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use Radmin VPN or a tunnel.".into()));
             } else {
                 out.push((
@@ -424,6 +432,7 @@ mod tests {
                 error: String::new(),
             }],
             tunnel: None,
+            open: None,
         };
         let text = format(&base);
         assert!(text.contains("[ OK ] The server is running"));
@@ -444,6 +453,10 @@ mod tests {
                 && text.contains("tunnel address x.joinmc.link:1")
         );
         assert!(!text.contains("carrier-grade"));
+
+        good.open = Some("51.235.8.110:27019".into());
+        let text = format(&good);
+        assert!(text.contains("players connect to 51.235.8.110:27019") && !text.contains("press Go public"));
 
         let mut off = base;
         off.server_answers = false;

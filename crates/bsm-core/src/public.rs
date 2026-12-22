@@ -14,10 +14,11 @@ use crate::firewall::{self, Answer};
 use crate::fsutil;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
-use crate::router::{self, is_internet_address, Router, Way};
+use crate::router::{self, is_internet_address, OpenPort, Router, Way};
 use crate::server::{self, Env, SetupOptions, State};
 use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -445,7 +446,10 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     if let Some((ip, external)) = facts.candidate().filter(|_| !own_address && status.state == State::Running)
     {
         log("Trying the public address...");
-        let try_once = || net::query(ip.into(), external, Duration::from_millis(1500)).is_some();
+        let try_once = || {
+            net::query(ip.into(), external, Duration::from_millis(1500))
+                .is_some_and(|there| same_server(&status.info, &there))
+        };
         facts.answered = try_once() || try_once();
     }
     let (address, confirmed) = match facts.verdict() {
@@ -503,7 +507,9 @@ fn open_router(
     let mut saved = load(env);
     let before = saved.open.take().and_then(|o| o.mapping);
     let first = before.as_ref().filter(|m| m.still_ours(now())).map_or(port, |m| m.external);
-    match router.open(port, first) {
+    let natpmp = || Router::find_by(Way::NatPmp);
+    let (router, opened) = open_with(router, natpmp, port, first);
+    match opened {
         Ok(open) => {
             log(&format!("The router sends UDP port {} to this PC.", open.external));
             let mapping =
@@ -521,6 +527,30 @@ fn open_router(
             (RouterAnswer::Refused(why), None, local_ip)
         }
     }
+}
+
+/// A router that refuses with UPnP may still agree when asked with NAT-PMP.
+fn open_with(
+    router: Router,
+    natpmp: impl FnOnce() -> Option<Router>,
+    port: u16,
+    first: u16,
+) -> (Router, std::result::Result<OpenPort, String>) {
+    let opened = router.open(port, first);
+    if opened.is_err() && router.way() == Way::Upnp {
+        if let Some(other) = natpmp() {
+            if let Ok(open) = other.open(port, first) {
+                return (other, Ok(open));
+            }
+        }
+    }
+    (router, opened)
+}
+
+/// Whether an answer from the public address came from this server. The port
+/// may lead to another PC at home that hosts a server too.
+fn same_server(here: &BTreeMap<String, String>, there: &BTreeMap<String, String>) -> bool {
+    ["hostname", "sv_maxclients"].iter().all(|key| here.get(*key) == there.get(*key))
 }
 
 // ----------------------------------------------------------------------------
@@ -809,5 +839,35 @@ mod tests {
             assert_eq!(current(&env).is_some(), shown, "{address}");
             assert_eq!(load(&env).open, open, "still known, so that Stop closes the port");
         }
+    }
+
+    #[test]
+    fn a_refusal_with_upnp_is_not_the_last_word() {
+        use crate::natpmp::fake;
+        let refuses = || FakeRouter::start(Behaviour { refuse: Some(606), ..Default::default() });
+        let how = fake::Behaviour { longest: 7200, ..Default::default() };
+        let (at, ports) = fake::start(how);
+        let (router, opened) = open_with(refuses().find(), || Router::find_natpmp_at(at), 27017, 27017);
+        assert_eq!((router.way(), opened.unwrap().external), (Way::NatPmp, 27017));
+        assert_eq!(ports.lock().unwrap().len(), 1);
+
+        // Neither: the first reason counts.
+        let (router, opened) = open_with(refuses().find(), || None, 27017, 27017);
+        assert_eq!((router.way(), opened.is_err()), (Way::Upnp, true));
+
+        // UPnP agrees: nobody else is asked.
+        let agrees = FakeRouter::start(Behaviour::default());
+        let (router, opened) = open_with(agrees.find(), || panic!("not needed"), 27017, 27017);
+        assert_eq!((router.way(), opened.is_ok()), (Way::Upnp, true));
+    }
+
+    #[test]
+    fn the_answer_of_another_pc_is_not_this_server() {
+        let info = |name: &str, players: &str| -> BTreeMap<String, String> {
+            let pairs = [("hostname", name), ("sv_maxclients", "4"), ("clients", players)];
+            pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        assert!(same_server(&info("Mine", "0"), &info("Mine", "1")), "somebody joined in between");
+        assert!(!same_server(&info("Mine", "0"), &info("Theirs", "0")));
     }
 }

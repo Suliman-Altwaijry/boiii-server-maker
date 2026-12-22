@@ -27,4 +27,4 @@ Describe the problem and what you expected instead.
 
 ## Logs or screenshots
 
-Include relevant excerpts. Remove passwords, account names, personal paths, and private connection details.
+Press **Copy problem report** on the Log page (or run `bsm report`) and paste it here. It leaves out passwords, account names, your Windows user name, internet addresses and player ids. Player names can still be in it, so read it before you post it. Do the same with other excerpts and screenshots.

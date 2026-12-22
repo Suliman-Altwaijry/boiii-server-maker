@@ -35,6 +35,8 @@ Boiii Server Maker - command line
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends and network advice
+  bsm report                 Show what a bug report needs, without passwords, account
+                             names and internet addresses
   bsm fetch-server --steam-user NAME
                              Download the server files with steamcmd (you type the
                              password in steamcmd itself; this tool never sees it)
@@ -432,6 +434,10 @@ fn run() -> Result<i32, Error> {
             if !server::next_map(&env, &log)? {
                 println!("There is no rotation that this tool switches (none set, or official maps only: the game changes those itself).");
             }
+            Ok(0)
+        }
+        "report" => {
+            println!("{}", bsm_core::report::text(&Env::discover(settings), &[]));
             Ok(0)
         }
         "saves" => {

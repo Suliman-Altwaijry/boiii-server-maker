@@ -21,6 +21,7 @@ pub mod payload;
 pub mod proc;
 pub mod public;
 pub mod rcon;
+pub mod report;
 pub mod router;
 pub mod saves;
 pub mod scores;

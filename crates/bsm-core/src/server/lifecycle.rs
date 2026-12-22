@@ -151,7 +151,8 @@ pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
     }
 }
 
-pub(super) fn log_tail(path: &Path, lines: usize) -> String {
+/// The last lines of a text file.
+pub fn log_tail(path: &Path, lines: usize) -> String {
     let text = fs::read(path).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\r\n")

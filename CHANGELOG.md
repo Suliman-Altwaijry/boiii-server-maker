@@ -8,6 +8,7 @@
 - A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
 - **Start with Windows** (off by default): the server comes back after a reboot.
 - The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
+- **Copy problem report** on the Log page, and `bsm report`: what a bug report needs, without passwords, account names and internet addresses.
 
 **Safer**
 
@@ -23,6 +24,8 @@
 - Invites no longer name the address of a virtual adapter (WSL, Hyper-V, VMware, VirtualBox, Docker).
 - The status line and the map picture stay inside a narrow window.
 - Only the newest 30 server logs are kept.
+- A port that another program holds on 127.0.0.1 only counts as taken; before, the server could stay at "loading the map".
+- "Check network" no longer tells you to go public when the server is public already.
 
 ## 0.51.0
 

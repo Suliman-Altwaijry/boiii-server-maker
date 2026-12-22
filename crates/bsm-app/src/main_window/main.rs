@@ -256,7 +256,7 @@ impl App {
         }
     }
 
-    /// `BoiiiServerMaker.exe --do start` (also public, stop, resume, setup, netcheck, favorite),
+    /// `BoiiiServerMaker.exe --do start` (also public, stop, resume, setup, netcheck, favorite, report),
     /// for shortcuts and scripts. Runs one queued action whenever the window is idle.
     fn run_queued_action(&mut self, ctx: &egui::Context) {
         let idle = self.discovered && self.busy.is_none() && self.dialog.is_none();
@@ -271,6 +271,7 @@ impl App {
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
             "favorite" => Action::Favorite,
+            "report" => Action::Report,
             _ => return,
         };
         self.perform(ctx, action);

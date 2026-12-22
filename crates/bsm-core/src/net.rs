@@ -42,9 +42,12 @@ pub fn query(addr: IpAddr, port: u16, timeout: Duration) -> Option<BTreeMap<Stri
     Some(parse_info(&text))
 }
 
-/// True if nothing on this PC is using the UDP port.
+/// True if nothing on this PC is using the UDP port. Windows lets a server
+/// have a port that another program holds on just one address, such as
+/// 127.0.0.1, and then gives that one the packets; so each is tried.
 pub fn port_free(port: u16) -> bool {
-    UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).is_ok()
+    let addresses = [Some(Ipv4Addr::UNSPECIFIED), Some(Ipv4Addr::LOCALHOST), default_local_ip()];
+    addresses.into_iter().flatten().all(|ip| UdpSocket::bind((ip, port)).is_ok())
 }
 
 /// First free UDP port at or after `start`.
@@ -264,6 +267,9 @@ mod tests {
         let held_port = held.local_addr().unwrap().port();
         assert!(!port_free(held_port));
         assert_ne!(next_free_port(held_port), Some(held_port));
+        // Held on this PC's own address only.
+        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        assert!(!port_free(local.local_addr().unwrap().port()));
     }
 
     #[test]

@@ -9,10 +9,14 @@ use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
-use bsm_core::{autostart, game, net, netcheck, paths, public, saves, steam, steamcmd, Error};
+use bsm_core::{autostart, game, net, netcheck, paths, public, report, saves, steam, steamcmd, Error};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
+
+const REPORT_COPIED: &str = "The report is on the clipboard. Paste it into your bug report or message.\n\n\
+    Passwords, account names, your Windows user name, internet addresses and player ids were taken out. \
+    Player names can still be in the server's output, so read it before you post it.";
 
 /// Steam's app id of "Call of Duty: Black Ops III - Unranked Dedicated Server".
 const SERVER_APP_ID: u32 = 545990;
@@ -47,6 +51,8 @@ pub enum Action {
     CopyInvite,
     Favorite,
     NetCheck,
+    /// Put what a helper needs to know on the clipboard.
+    Report,
     /// Put text on the clipboard; the label names it in the toast ("Log copied").
     Copy(String, &'static str),
 
@@ -143,6 +149,14 @@ impl App {
                     let report = netcheck::check(env, log);
                     log(&netcheck::format(&report));
                     let _ = tx.send(Message::NetFindings(netcheck::findings(&report)));
+                    Ok(())
+                });
+            }
+            Action::Report => {
+                let lines = self.log.clone();
+                self.run_job(ctx, "Problem report", move |env, _, tx| {
+                    let _ = tx.send(Message::Clipboard(report::text(env, &lines)));
+                    let _ = tx.send(Message::Info("Problem report".into(), REPORT_COPIED.into()));
                     Ok(())
                 });
             }

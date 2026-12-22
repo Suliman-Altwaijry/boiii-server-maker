@@ -96,7 +96,9 @@ Setup     The checklist, Run setup, Repair files, getting the server files,
           and the folders.
 Scores    Best games: the round reached and each player's kills, headshots,
           points and downs, recorded when a game ends.
-Log       What the program did.
+Log       What the program did. "Copy problem report" puts what a helper needs
+          to know on the clipboard, without passwords, account names and
+          internet addresses.
 
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the same functions
@@ -213,6 +215,7 @@ bsm.exe does the same from a terminal:
     bsm start --wait 180
     bsm public
     bsm watch
+    bsm report
     bsm players
     bsm kick 2
     bsm say Restart in five minutes
