@@ -1,8 +1,9 @@
-//! Workshop maps and mods that exist in a newer version than the one the
-//! server plays. Whoever has the newer one cannot join. Two things show it:
+//! Workshop maps and mods, and BOIII itself, that exist in a newer version than
+//! the one the server plays. Whoever has the newer one cannot join. Two things show it:
 //! Steam replaced the files on this PC after the server was started, or BOIII
 //! compared them with the Workshop and says that they are too old.
 
+use crate::boiii_version;
 use crate::content::{self, Item};
 use crate::proc;
 use crate::script_errors;
@@ -25,9 +26,22 @@ pub struct Newer {
 }
 
 impl Newer {
+    /// BOIII gets its new version itself when it starts.
+    fn boiii() -> Newer {
+        Newer { title: "BOIII".into(), id: String::new(), here: true }
+    }
+
+    pub fn is_boiii(&self) -> bool {
+        self.id.is_empty()
+    }
+
     pub fn explain(&self) -> String {
         let title = &self.title;
-        if self.here {
+        if self.is_boiii() {
+            "BOIII has a new version. Your friends get it when they start their game, the server when it is \
+             restarted. Until then some may not be able to join."
+                .into()
+        } else if self.here {
             format!(
                 "Steam has updated \"{title}\". Players with the new version cannot join until the server is \
                  restarted."
@@ -120,6 +134,7 @@ pub struct Watch {
     /// Process and creation time of the server that is looked at.
     run: Option<(u32, u64)>,
     played: Vec<Played>,
+    boiii: boiii_version::Watch,
     looked: Option<Instant>,
     pub found: Vec<Newer>,
 }
@@ -146,8 +161,12 @@ impl Watch {
             return Vec::new();
         }
         self.looked = Some(now);
-        let started = UNIX_EPOCH + Duration::from_secs(proc::since_1970(run.created));
+        let created = proc::since_1970(run.created);
+        let started = UNIX_EPOCH + Duration::from_secs(created);
         let mut found = Vec::new();
+        if self.boiii.is_outdated(env, created) {
+            found.push(Newer::boiii());
+        }
         for played in &mut self.played {
             let here = played.was_replaced(started, SystemTime::now());
             if here || warnings.iter().any(|(_, id)| *id == played.item.id) {
@@ -164,6 +183,11 @@ impl Watch {
         let new = found.iter().filter(|newer| !self.found.contains(newer)).cloned().collect();
         self.found = found;
         new
+    }
+
+    /// Whether it is BOIII that a restart would bring up to date.
+    pub fn boiii_waits(&self) -> bool {
+        self.found.iter().any(Newer::is_boiii)
     }
 
     /// Whether a restart would help.

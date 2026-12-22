@@ -70,7 +70,7 @@ meanwhile.
 "Start with Windows" (Host page, off until you switch it on): after a reboot
 the window opens and starts the server again, as soon as you have signed in
 to Windows. If it was public, it is public again. Uninstalling this program
-takes the entry out of the startup apps.
+takes the entry out of the startup apps. In a terminal: bsm autostart on
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's
@@ -311,6 +311,14 @@ a server that is running goes on. For the portable version, stop the server,
 close the window and unpack the new zip over the old files.
 Setup > New versions of this app has the switch, and "Look now".
 
+New versions of BOIII
+---------------------
+BOIII updates itself, but only when it starts. A server that runs for weeks
+would keep its old version, and after some updates friends with the new one
+cannot join ("Invalid protocol"). While a server runs, this program looks at
+BOIII's list of files every six hours. When there is a new version it says
+so, and starts the server again as soon as nobody is playing.
+
 If your antivirus program blocks boiii.exe
 ------------------------------------------
 BOIII changes the game while it runs, and some scanners take that for
@@ -351,6 +359,7 @@ bsm.exe does the same from a terminal:
     bsm start --wait 180
     bsm public
     bsm watch
+    bsm autostart on
     bsm log --follow
     bsm update
     bsm report
@@ -366,6 +375,8 @@ bsm.exe does the same from a terminal:
 
 After "bsm public" the server is looked after in the background until "bsm
 stop". After "bsm start" that takes one more command: bsm watch --background
+"bsm status" names the last things that happened there, such as a crash and
+the start after it; "bsm log --background" shows all of it.
 
 Where things are kept
 ---------------------

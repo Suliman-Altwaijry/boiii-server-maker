@@ -10,6 +10,7 @@ pub mod autopilot;
 pub mod autostart;
 pub mod background;
 pub mod boiii_files;
+pub mod boiii_version;
 pub mod caretaker;
 pub mod content;
 pub mod crash;

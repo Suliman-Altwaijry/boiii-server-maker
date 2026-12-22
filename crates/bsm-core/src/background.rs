@@ -5,7 +5,7 @@
 use crate::caretaker::Caretaker;
 use crate::error::{io_ctx, Error, Result};
 use crate::signal::{self, Signal};
-use crate::{autopilot, fsutil, paths, proc};
+use crate::{autopilot, fsutil, paths, proc, server};
 use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -23,7 +23,7 @@ const HAND_OVER: Duration = Duration::from_secs(60);
 /// How long a new one takes at most to begin; an antivirus program may look
 /// at it first.
 const BEGINNING: Duration = Duration::from_secs(15);
-/// Nobody reads more than this.
+/// Nobody reads more than this. The oldest go first.
 const MOST_NOTES: u64 = 256 * 1024;
 
 /// Each data folder has a server of its own.
@@ -104,7 +104,7 @@ pub fn relieve(data_dir: &Path) -> bool {
 pub fn note(data_dir: &Path, line: &str) {
     let path = notes(data_dir);
     if std::fs::metadata(&path).is_ok_and(|file| file.len() > MOST_NOTES) {
-        return;
+        let _ = fsutil::keep_ends(&path, 0, MOST_NOTES / 2);
     }
     if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(path) {
         let _ = writeln!(file, "{} {}", autopilot::stamp(), line.replace("\r\n", "\n").replace('\n', " "));
@@ -116,6 +116,26 @@ pub fn take_notes(data_dir: &Path) -> Vec<String> {
     let Ok(text) = fsutil::read(&notes(data_dir)) else { return Vec::new() };
     let _ = std::fs::remove_file(notes(data_dir));
     String::from_utf8_lossy(&text).lines().map(str::to_string).collect()
+}
+
+/// The last lines of that, for somebody who opens no window. They stay.
+pub fn last_notes(data_dir: &Path, most: usize) -> String {
+    server::log_tail(&notes(data_dir), most)
+}
+
+/// The last things that somebody would want to know: what it did, and what
+/// went wrong, without the lines in between.
+pub fn headlines(data_dir: &Path, most: usize) -> Vec<String> {
+    let all = last_notes(data_dir, usize::MAX);
+    let mut found: Vec<String> = all
+        .lines()
+        .rev()
+        .filter(|line| line.contains(" --- ") || line.contains(" ERROR"))
+        .take(most)
+        .map(|line| line.replace("--- ", "").trim_end_matches("---").trim_end().to_string())
+        .collect();
+    found.reverse();
+    found
 }
 
 /// For a window that opens: takes over from the one in the background.
@@ -190,6 +210,28 @@ mod tests {
         assert!(lines[1].ends_with(" The server stopped unexpectedly."), "{lines:?}");
         assert!(take_notes(data).is_empty());
         assert!(who(data).contains("window"));
+    }
+
+    #[test]
+    fn the_newest_notes_are_kept_and_the_important_ones_stand_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        assert!(last_notes(data, 5).is_empty() && headlines(data, 5).is_empty());
+        note(data, "--- Long ago ---");
+        let line = "Server: RUNNING ".repeat(20);
+        while std::fs::metadata(notes(data)).unwrap().len() <= MOST_NOTES {
+            note(data, &line);
+        }
+        note(data, "--- The server stopped unexpectedly: starting it again ---");
+        note(data, "ERROR: no map");
+        note(data, "Server: stopped");
+        assert!(std::fs::metadata(notes(data)).unwrap().len() < MOST_NOTES * 2 / 3);
+        assert!(last_notes(data, 1).ends_with("Server: stopped"));
+        let found = headlines(data, 5);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].ends_with(" The server stopped unexpectedly: starting it again"), "{found:?}");
+        assert!(found[1].ends_with(" ERROR: no map"), "{found:?}");
+        assert_eq!(headlines(data, 1).len(), 1);
     }
 
     #[test]

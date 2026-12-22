@@ -20,12 +20,22 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const MARKS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "BoiiiServerMaker";
 
+const ON: &str =
+    "Start with Windows is on: after you sign in to Windows, the window app opens and starts the server \
+                  again, public if it was public.";
+const OFF: &str = "Start with Windows is off: after a restart of Windows the server stays down.";
+
 /// The action the main window carries out when Windows opens it (`--do resume`).
 pub const ACTION: &str = "resume";
 
 /// True if Windows opens this program (`exe`, the main window) at sign-in.
 pub fn is_on(exe: &Path) -> bool {
     Startup::open(KEY_READ).is_ok_and(|startup| startup.is_on(exe))
+}
+
+/// The same in words, for `bsm autostart`.
+pub fn describe(exe: &Path) -> String {
+    Startup::open(KEY_READ).map_or(OFF.to_string(), |startup| startup.describe(exe))
 }
 
 pub fn set(exe: &Path, on: bool) -> Result<()> {
@@ -92,6 +102,18 @@ impl Startup {
 
     fn is_on(&self, exe: &Path) -> bool {
         self.entry_of(exe) && !self.is_switched_off()
+    }
+
+    fn describe(&self, exe: &Path) -> String {
+        let entry = self.entry().unwrap_or_default();
+        match program(&entry) {
+            Some(_) if self.is_switched_off() => {
+                format!("{OFF} Windows itself has it switched off (Settings > Apps > Startup).")
+            }
+            Some(_) if self.entry_of(exe) => ON.into(),
+            Some(other) => format!("{OFF} Windows opens another copy of this program: {}", other.display()),
+            None => OFF.into(),
+        }
     }
 
     /// Switching it off leaves the entry of another copy of this program alone.
@@ -224,6 +246,19 @@ mod tests {
         let startup = Startup { marks: None, ..startup };
         startup.write(exe, true).unwrap();
         assert!(startup.is_on(exe));
+    }
+
+    #[test]
+    fn it_says_why_nothing_starts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let startup = startup(tmp.path());
+        let (here, other) = (Path::new(r"C:\B.exe"), Path::new(r"D:\Copy\B.exe"));
+        assert_eq!(startup.describe(here), OFF);
+        startup.write(here, true).unwrap();
+        assert_eq!(startup.describe(here), ON);
+        assert!(startup.describe(other).ends_with(r"another copy of this program: C:\B.exe"));
+        mark(&startup, 3);
+        assert!(startup.describe(here).contains("Settings > Apps > Startup"));
     }
 
     #[test]

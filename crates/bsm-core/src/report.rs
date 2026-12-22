@@ -3,6 +3,7 @@
 //! account names, the Windows user name, internet addresses and player ids
 //! are taken out first.
 
+use crate::background;
 use crate::rcon;
 use crate::router::is_internet_address;
 use crate::server::{self, Env};
@@ -44,6 +45,7 @@ pub fn text(env: &Env, program_log: &[String]) -> String {
         format!("Checklist\n{}", server::format_checks(&server::checks(env))),
         format!("\nSettings\n{shown}"),
         format!("\nProgram log, last lines\n{}", program_log[last..].join("\n")),
+        format!("\nIn the background, last lines\n{}", or_none(background::last_notes(&env.data_dir, LINES))),
         format!("\nServer log, last lines\n{}", newest_server_log(env)),
         format!("\nMistakes of this program\n{}", mistakes(env)),
     ]
@@ -52,9 +54,14 @@ pub fn text(env: &Env, program_log: &[String]) -> String {
 }
 
 fn mistakes(env: &Env) -> String {
-    match server::log_tail(&crate::crash::file(&env.data_dir), LINES / 4) {
-        none if none.is_empty() => "(none)".into(),
-        lines => lines,
+    or_none(server::log_tail(&crate::crash::file(&env.data_dir), LINES / 4))
+}
+
+fn or_none(lines: String) -> String {
+    if lines.is_empty() {
+        "(none)".into()
+    } else {
+        lines
     }
 }
 
@@ -214,8 +221,17 @@ mod tests {
         std::fs::write(env.logs_dir().join("server-200.log"), long + "bad password hunter22").unwrap();
 
         let log = vec!["Invite: password hunter22; connect 51.235.8.110:27044".to_string()];
+        background::note(tmp.path(), "The address is now 51.235.8.110:27044");
         let report = text(&env, &log);
-        for there in [crate::VERSION, "Password set: yes", "27044", "[ !! ]", "line 499", "Invite:"] {
+        for there in [
+            crate::VERSION,
+            "Password set: yes",
+            "27044",
+            "[ !! ]",
+            "line 499",
+            "Invite:",
+            "The address is now",
+        ] {
             assert!(report.contains(there), "{there} is missing in:\n{report}");
         }
         for private in

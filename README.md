@@ -84,7 +84,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 **You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm public` starts that program by itself. For a server that you started with `bsm start`, use `bsm watch --background`, or `bsm watch` to see what it does.
 
-**For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
+**For a server that is always on,** switch on **Start with Windows** on the Host page, or run `bsm autostart on` (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
 
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
@@ -119,6 +119,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe firewall                                  # let friends at home through the Windows Firewall
 .\bsm.exe join                                      # the invite, and help if a friend cannot get in
 .\bsm.exe watch --background                        # start it again after a crash, without a window
+.\bsm.exe autostart on                              # start it again after a restart of Windows
 .\bsm.exe players                                   # who is in the game
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
@@ -131,7 +132,7 @@ Run these commands from the installed application folder in PowerShell:
 
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow`, and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
 
 You can edit `settings.json` there by hand, also while the window is open. If it cannot be read afterwards, the app says in which line, and goes on with the settings from before.
 
@@ -152,6 +153,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **It stays at "Starting", or "The server closed by itself":** the notice shows what BOIII warns about, for example a map or a file that is missing. "Repair files" stops the server and replaces what is damaged or missing. A large Workshop map can take some minutes on a slow PC.
 - **"Your internet address has changed":** many providers give out a new one every day or when the router restarts. The invite you sent leads nowhere then, and neither does the server in your friends' Favorites. Press **Copy new invite** and send it again. A tunnel (Friends page) keeps its address, and with **Also show how to join** on the Automation page, Discord always shows the current one.
 - **"The server is at another address in your home now":** the router has given this PC another address. Press **Copy new invite**. To keep it from happening again, give this PC a fixed address in the router's settings (often called DHCP reservation).
+- **New versions of BOIII:** BOIII updates itself, but only when it starts. Your friends' copies do that every day, a server that runs for weeks does not, and after some updates the two cannot play together ("Invalid protocol"). So while a server runs, this app looks at BOIII's list of files every six hours, the one that BOIII itself reads at every start. When there is a new version it says so, and starts the server again as soon as nobody is playing.
 - **New versions of this app:** the window asks GitHub once a day for the number of the newest release and shows a button when yours is older. GitHub sees your internet address, as every website does. Switch it off on the Setup page under **New versions of this app**; **Look now** there, or `bsm update`, asks at once.
 - **Antivirus programs:** some take `boiii.exe` for something bad, because it changes the game while that runs, and block or remove it. The app says so and opens Windows Security for you. Whether you trust the file is your decision; the app downloads it only from [BOIII's release page](https://github.com/Ezz-lol/boiii-free/releases/latest). It does not change your antivirus program, and that can stay on.
 - **Folder names in any language:** BOIII itself cannot read letters that are not in the PC's language for older programs. If your Windows account or the server folder has some, the server, "Play" and steamcmd are started through a link with a plain name in `C:\ProgramData\BoiiiServerMaker`. If BOIII ends at once when you open it yourself, try "Play".

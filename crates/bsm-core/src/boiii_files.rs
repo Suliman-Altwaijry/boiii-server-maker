@@ -4,11 +4,12 @@
 //! with BOIII yet, they are fetched here, from the place where BOIII gets them.
 //! From then on BOIII keeps them up to date, also as a server.
 
-use crate::download::{download, Batch};
+use crate::download::{download, download_within, Batch};
 use crate::error::{io_ctx, Error, Result};
 use sha1::{Digest, Sha1};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Everything BOIII consists of: `[["data/launcher/main.html", size, "SHA1"], ...]`.
 const LIST: &str = "https://r2.ezz.lol/boiii.json";
@@ -47,11 +48,35 @@ struct Item {
 
 impl Item {
     fn is(&self, path: &Path) -> bool {
-        fs::read(path).is_ok_and(|data| {
-            let sha1: String = Sha1::digest(&data).iter().map(|b| format!("{b:02x}")).collect();
-            data.len() as u64 == self.size && sha1.eq_ignore_ascii_case(&self.sha1)
-        })
+        fs::read(path)
+            .is_ok_and(|data| data.len() as u64 == self.size && hex(&data).eq_ignore_ascii_case(&self.sha1))
     }
+}
+
+fn hex(data: &[u8]) -> String {
+    Sha1::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub fn sha1_of(path: &Path) -> std::io::Result<String> {
+    fs::read(path).map(|data| hex(&data))
+}
+
+/// The SHA1 of the newest `boiii.exe`. `BSM_BOIII_LIST_ADDRESS` replaces the
+/// address for trials.
+pub fn newest_program(work_dir: &Path, patience: Duration) -> Result<String> {
+    let address = std::env::var("BSM_BOIII_LIST_ADDRESS").unwrap_or(LIST.to_string());
+    let answer = work_dir.join("tmp").join("boiii-list.json");
+    download_within(&address, &answer, patience)?;
+    let list = fs::read_to_string(&answer);
+    let _ = fs::remove_file(&answer);
+    let program = list.ok().and_then(|list| program_in(&list));
+    program.ok_or_else(|| Error::other("BOIII's list of files is not as expected."))
+}
+
+fn program_in(list: &str) -> Option<String> {
+    let list: Vec<(String, u64, String)> = serde_json::from_str(list).ok()?;
+    let (.., sha1) = list.into_iter().find(|(name, ..)| name == "boiii.exe")?;
+    (sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())).then_some(sha1)
 }
 
 fn on_disk(dir: &Path, name: &str) -> PathBuf {
@@ -143,6 +168,16 @@ fn fetch_to(list: &str, files: &str, work: &Path, boiii_dir: &Path, log: &dyn Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_program_in_the_list() {
+        let sha1 = "E9F4F541CC72EE56661306886305B6EB69D13821";
+        let list = format!(r#"[["data/a.lua", 1, "00"], ["boiii.exe", 7720960, "{sha1}"]]"#);
+        assert_eq!(program_in(&list).as_deref(), Some(sha1));
+        for bad in ["", "<html>", "[]", r#"[["boiii.exe", 1, "00"]]"#, r#"[["data/boiii.exe", 1, "00"]]"#] {
+            assert_eq!(program_in(bad), None, "{bad}");
+        }
+    }
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::sync::{Arc, Mutex};

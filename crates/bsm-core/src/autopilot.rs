@@ -18,7 +18,7 @@ const YOUNGEST: i64 = 60 * 60;
 pub struct Seen {
     pub running: bool,
     pub players: u32,
-    /// The server plays a map that is out of date.
+    /// The server plays a map, or runs a BOIII, that is out of date.
     pub outdated: bool,
     /// When the server was started, in seconds since 1970.
     pub started: u64,
@@ -31,7 +31,7 @@ pub struct Seen {
 pub enum Step {
     /// It is the hour for it.
     Restart,
-    /// With the new version of its map.
+    /// With the new version of its map, or of BOIII.
     Renew,
     Stop,
     Say(String),

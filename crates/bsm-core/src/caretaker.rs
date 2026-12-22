@@ -15,7 +15,7 @@ use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
-use crate::{content, crash, fsutil, net, proc};
+use crate::{boiii_version, content, crash, fsutil, net, proc};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -261,6 +261,7 @@ impl Caretaker {
             self.versions = newer::Watch::default();
             return;
         };
+        boiii_version::ask_if_due(env);
         for newer in self.versions.look(env, &run, &self.scripts.outdated, Instant::now()) {
             log(&newer.explain());
         }
@@ -287,10 +288,14 @@ impl Caretaker {
                 return false;
             }
             Some(step @ (Step::Restart | Step::Renew)) => {
-                log(if step == Step::Renew {
-                    "--- Nobody is playing: starting the server with the new version of its map ---"
-                } else {
-                    "--- Daily restart: nobody is playing ---"
+                log(match step {
+                    Step::Renew if self.versions.boiii_waits() => {
+                        "--- Nobody is playing: starting the server with the new version of BOIII ---"
+                    }
+                    Step::Renew => {
+                        "--- Nobody is playing: starting the server with the new version of its map ---"
+                    }
+                    _ => "--- Daily restart: nobody is playing ---",
                 });
                 let done = server::restart(&Env::discover(env.settings.clone()), log);
                 if done.is_err() {

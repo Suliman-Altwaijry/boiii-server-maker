@@ -7,8 +7,8 @@ use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, sent_invite,
-    server_log, steamcmd, update, Error,
+    autostart, crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods,
+    sent_invite, server_log, steamcmd, update, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,9 @@ Boiii Server Maker - command line
                              the window app says. The window app does the same,
                              and so does bsm public.
                              --background: go on without this terminal
+  bsm autostart [on|off]     Start the server again after a restart of Windows: once you
+                             sign in, the window app opens and does it, public if the
+                             server was public. The same switch is in the window
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -56,7 +59,9 @@ Boiii Server Maker - command line
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
-                             --follow also the next ones, until Ctrl+C
+                             --follow also the next ones, until Ctrl+C.
+                             --background: instead, what the part in the background
+                             did: crashes, restarts, a new address
   bsm update                 Look for a newer version of this program
   bsm report                 Show what a bug report needs, without passwords, account
                              names and internet addresses
@@ -246,6 +251,13 @@ fn on_off(name: &str, v: &str) -> Result<bool, String> {
     }
 }
 
+const NO_NOTES: &str =
+    "Nothing yet, or the window app has it: it takes this over to its Log page when it opens.";
+
+fn window_app() -> PathBuf {
+    paths::exe_dir().join("BoiiiServerMaker.exe")
+}
+
 fn log(line: &str) {
     println!("{line}");
 }
@@ -275,6 +287,11 @@ fn print_status(env: &Env) -> State {
             println!("{}", mended.explain());
         }
         println!("{}", background::who(&env.data_dir));
+    }
+    let lately = background::headlines(&env.data_dir, 3);
+    if !lately.is_empty() {
+        println!("Lately in the background (all of it: bsm log --background):");
+        lately.iter().for_each(|line| println!("  {line}"));
     }
     if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
         println!("BOIII's report about it: {}", report.display());
@@ -337,7 +354,12 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
     println!();
     match background::make_sure(&paths::exe_dir(), &env.data_dir) {
         Ok(()) => {
-            println!("{} You can close this terminal. bsm stop ends it.", background::who(&env.data_dir))
+            println!("{} You can close this terminal. bsm stop ends it.", background::who(&env.data_dir));
+            if !autostart::is_on(&window_app()) {
+                println!(
+                    "After a restart of Windows the server stays down, unless you say: bsm autostart on"
+                );
+            }
         }
         Err(e) => println!("{e}\n{} bsm stop ends the server.", background::who(&env.data_dir)),
     }
@@ -597,6 +619,18 @@ fn run() -> Result<i32, Error> {
                 Err(e) => missing_files(e),
             }
         }
+        "autostart" => {
+            let window = window_app();
+            if let Some(choice) = args.positional.first() {
+                let on = on_off("autostart", choice).map_err(Error::Other)?;
+                if on && !window.is_file() {
+                    return Err(Error::Other(format!("The window app is missing: {}", window.display())));
+                }
+                autostart::set(&window, on)?;
+            }
+            println!("{}", autostart::describe(&window));
+            Ok(0)
+        }
         "firewall" => {
             let env = Env::discover(settings);
             if let Err(e) = server::server_files_at_hand(&env) {
@@ -670,6 +704,16 @@ fn run() -> Result<i32, Error> {
                 Some(n) => n.parse().map_err(|_| Error::other("usage: bsm log [LINES] [--follow]"))?,
                 None => 40,
             };
+            if args.background {
+                if args.follow {
+                    return Err(Error::other(
+                        "--follow goes with the server's own log, not with --background",
+                    ));
+                }
+                let notes = background::last_notes(&data, most);
+                println!("{}", if notes.is_empty() { NO_NOTES } else { &notes });
+                return Ok(0);
+            }
             let _ = server_output(&Env::new(settings, data, Vec::new()).logs_dir(), most, args.follow);
             Ok(0)
         }
@@ -909,7 +953,7 @@ fn run() -> Result<i32, Error> {
 /// For somebody who double-clicked this program: without a word, its console
 /// would only flash up.
 fn show_the_way() {
-    let window = paths::exe_dir().join("BoiiiServerMaker.exe");
+    let window = window_app();
     println!("This is the command-line tool of {}.\n", bsm_core::APP_TITLE);
     println!("For its commands, open PowerShell or a terminal in this folder and type:  .\\bsm help\n");
     match window.is_file() {
