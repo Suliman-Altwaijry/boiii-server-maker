@@ -598,8 +598,11 @@ fn a_crashed_game_goes_on_only_from_its_own_autosave() {
     same_game_again(&env);
     assert_eq!(autosave_of_this_game(&env), None, "a new game");
 
-    let off = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
-    assert_eq!(autosave_of_this_game(&off), None);
+    saved_at(now + 60);
+    let in_the_game = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
+    assert!(autosave_of_this_game(&in_the_game).is_some(), "switched on in the menu of the game");
+    let off = env_of(&f, Settings { autosave: false, scoreboard: false, ..Settings::default() });
+    assert_eq!(autosave_of_this_game(&off), None, "nobody knows whether the game is over");
 }
 
 #[test]

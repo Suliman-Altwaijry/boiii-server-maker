@@ -65,9 +65,10 @@ pub fn game_ended(env: &Env) -> bool {
 
 /// The autosave of the game that is on, or was when the server crashed: not
 /// one of a game that had ended already. None if that cannot be told, which
-/// takes the server's reports of finished games.
+/// takes the server's reports of finished games. Whether the settings ask for
+/// autosaves does not matter: the menu in the game can switch them on too.
 pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
-    if !env.settings.autosave {
+    if !env.settings.reports_finished_games() {
         return None;
     }
     // Written at every server start and at every end of a game.
