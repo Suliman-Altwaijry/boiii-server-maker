@@ -2,7 +2,7 @@
 
 use crate::background::Message;
 use crate::theme::*;
-use crate::widgets::{big_button, chip, columns_of, example, icon_button, muted, paint_icon};
+use crate::widgets::*;
 use crate::{icons, thumbs, App};
 use bsm_core::content::{Item, Kind};
 use bsm_core::paths;
@@ -101,13 +101,14 @@ impl App {
         let screen = ctx.screen_rect();
         let size = egui::vec2((screen.width() - 90.0).min(960.0), (screen.height() - 70.0).min(700.0));
         let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut enter = false;
 
         let dim = egui::Area::new(egui::Id::new("gallery-dim"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
                 ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(160));
-                ui.allocate_rect(screen, egui::Sense::click())
+                ui.allocate_rect(screen, MOUSE)
             });
         close |= dim.inner.clicked();
 
@@ -136,28 +137,34 @@ impl App {
                         let search = egui::TextEdit::singleline(&mut self.map_search)
                             .desired_width(240.0)
                             .hint_text(example("Search"));
-                        let search = ui.add(search);
+                        let search = named(ui.add(search), "Search the maps");
+                        enter = search.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         if ctx.memory(|m| m.focused().is_none()) {
                             search.request_focus();
                         }
                     });
                 });
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .max_height(size.y - 100.0)
-                    .show(ui, |ui| close |= self.gallery_tiles(ui, ctx, picker));
+                egui::ScrollArea::vertical().auto_shrink([false, false]).max_height(size.y - 100.0).show(
+                    ui,
+                    |ui| {
+                        close |= self.gallery_tiles(ui, ctx, picker, enter);
+                        keyboard(ui);
+                    },
+                );
                 ui.add_space(4.0);
                 muted(ui, "More maps: subscribe in the Steam Workshop, let Steam finish, then press F5.");
             });
         if close {
             self.picker = None;
             self.map_search.clear();
+            self.focus_again(ctx);
         }
     }
 
-    /// Returns true when the gallery is done.
-    fn gallery_tiles(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, picker: Picker) -> bool {
+    /// Returns true when the gallery is done. `enter`: pressed in the search
+    /// field, it takes the first map that was found.
+    fn gallery_tiles(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, picker: Picker, enter: bool) -> bool {
         let words = self.map_search.trim().to_lowercase();
         let fits = |m: &&Item| m.title.to_lowercase().contains(&words) || m.name.contains(&words);
         let maps: Vec<Item> = self.discovery.maps.iter().filter(fits).cloned().collect();
@@ -168,8 +175,7 @@ impl App {
             );
             return false;
         }
-        // Enter takes the first map that was found.
-        if !words.is_empty() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if enter && !words.is_empty() {
             self.map_search.clear();
             return self.pick(picker, &maps[0].name);
         }
@@ -212,6 +218,11 @@ impl App {
         times: usize,
     ) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let kind = if map.kind == Kind::WorkshopMap { ", Workshop map" } else { "" };
+        let words = format!("{}{kind}", map.title);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, chosen, &words)
+        });
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -231,7 +242,7 @@ impl App {
         title.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 20.0);
         let title = painter.layout_job(title);
         painter.galley(strip.left_center() + egui::vec2(10.0, -title.rect.height() / 2.0), title, INK);
-        let ring = match (chosen, response.hovered()) {
+        let ring = match (chosen && !response.has_focus(), response.hovered() || response.has_focus()) {
             (true, _) => Stroke::new(2.0_f32, ACCENT),
             (_, true) => Stroke::new(1.5_f32, INK),
             _ => Stroke::NONE,

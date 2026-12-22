@@ -65,7 +65,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.label("Start in round");
                 let mut round = rules.start_round.max(1);
-                ui.add(egui::DragValue::new(&mut round).range(1..=100).speed(0.2));
+                let input = ui.add(egui::DragValue::new(&mut round).range(1..=100).speed(0.2));
+                named(input, "Start in round");
                 for quick in START_ROUNDS {
                     if ui.selectable_label(round == quick, quick.to_string()).clicked() {
                         round = quick;
@@ -91,24 +92,22 @@ impl App {
                 .desired_width(560.0)
                 .char_limit(WELCOME_LENGTH)
                 .hint_text(example("Shown to everybody who joins"));
-            ui.add(welcome);
+            named(ui.add(welcome), "Welcome text");
             ui.add_space(4.0);
             switch_row(ui, &mut rules.chat_commands, "Chat commands", CHAT_HINT);
             let hint = "Starts over in round 1, so nobody joins a half-finished game.";
             switch_row(ui, &mut rules.fresh_game, "New game when everybody has left", hint);
             ui.horizontal(|ui| {
                 let mut on = rules.afk_minutes > 0;
-                if switch(ui, &mut on).changed() {
+                if switch(ui, &mut on, "Remove players who do nothing").changed() {
                     rules.afk_minutes = if on { 10 } else { 0 };
                 }
                 ui.label("Remove players who do nothing for");
-                ui.add_enabled_ui(on, |ui| {
-                    let mut minutes = if on { rules.afk_minutes.max(2) } else { 10 };
-                    ui.add(egui::DragValue::new(&mut minutes).range(2..=240).speed(0.2));
-                    if on {
-                        rules.afk_minutes = minutes;
-                    }
-                });
+                let mut minutes = if on { rules.afk_minutes.max(2) } else { 10 };
+                number(ui, on, &mut minutes, 2..=240, "Minutes without doing anything");
+                if on {
+                    rules.afk_minutes = minutes;
+                }
                 ui.label("minutes");
             });
         });

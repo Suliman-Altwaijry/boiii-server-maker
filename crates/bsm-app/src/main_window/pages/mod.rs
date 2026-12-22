@@ -3,7 +3,7 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{big_button, chip, notice, paint_icon, short, with_icon};
+use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{LeftOut, Part};
 use bsm_core::server::{Culprit, State};
@@ -74,6 +74,9 @@ impl App {
     pub(crate) fn sidebar(&mut self, ctx: &egui::Context) {
         let frame = egui::Frame::none().fill(SIDE).inner_margin(egui::Margin::same(14.0));
         egui::SidePanel::left("nav").exact_width(200.0).resizable(false).frame(frame).show(ctx, |ui| {
+            if self.dialog.is_some() || self.picker.is_some() {
+                ui.disable();
+            }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let icon = egui::Image::from_bytes("bytes://window-icon.png", ICON_PNG);
@@ -106,9 +109,9 @@ impl App {
     fn nav_entry(&self, ui: &mut egui::Ui, tab: Tab, icon: char, label: &str) -> egui::Response {
         let selected = self.tab == tab;
         let size = egui::vec2(ui.available_width(), 36.0);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        let (rect, mut response) = ui.allocate_exact_size(size, egui::Sense::click());
         response.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), selected, label)
         });
         let fill = match (selected, response.hovered() || response.has_focus()) {
             (true, _) => HIGHLIGHT,
@@ -117,6 +120,9 @@ impl App {
         };
         let painter = ui.painter();
         painter.rect_filled(rect, Rounding::same(8.0), fill);
+        if response.has_focus() {
+            painter.rect_stroke(rect, Rounding::same(8.0), Stroke::new(1.0_f32, INK));
+        }
         let middle = rect.center().y;
         if selected {
             let bar =
@@ -136,12 +142,20 @@ impl App {
 
         // A mark on the pages where something waits.
         let mark = match tab {
-            Tab::Setup if self.discovered && !self.discovery.ready => Some((String::new(), WARN)),
-            Tab::Mods if !self.script_errors.is_empty() => Some((String::new(), BAD)),
-            Tab::Host if !self.players.is_empty() => Some((self.players.len().to_string(), GOOD)),
+            Tab::Setup if self.discovered && !self.discovery.ready => {
+                Some((String::new(), WARN, "not ready yet".to_string()))
+            }
+            Tab::Mods if !self.script_errors.is_empty() => {
+                Some((String::new(), BAD, "a script has a mistake".to_string()))
+            }
+            Tab::Host if !self.players.is_empty() => {
+                let playing = self.players.len();
+                Some((playing.to_string(), GOOD, count(playing, "player")))
+            }
             _ => None,
         };
-        if let Some((text, color)) = mark {
+        if let Some((text, color, words)) = mark {
+            response = named(response, &format!("{label}, {words}"));
             let at = rect.right_center() - egui::vec2(16.0, 0.0);
             if text.is_empty() {
                 painter.circle_filled(at, 4.5, color);
@@ -226,7 +240,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.set_height(26.0);
             ui.spacing_mut().item_spacing.x = 7.0;
-            chip(ui, status.icon, status.headline, status.color);
+            let state = chip_with_text(ui, status.icon, status.headline, status.color).inner;
+            announced(state, &format!("Server: {}", status.headline));
             self.header_facts(ui, &map);
         });
         ui.horizontal(|ui| self.header_buttons(ui, actions));
@@ -310,7 +325,7 @@ impl App {
         let star = egui::Button::new(with_icon(icons::STAR, "", 15.5, GOLD)).fill(FIELD);
         let star = ui.add(star.min_size(egui::vec2(38.0, 38.0)));
         let hint = "Add this server to the Favorites list in the game on this PC";
-        push(star.on_hover_text(hint).clicked(), Action::Favorite);
+        push(named(star, hint).on_hover_text(hint).clicked(), Action::Favorite);
     }
 
     /// The mistake in a script that ended the map, if that is why there is none.
@@ -329,8 +344,7 @@ impl App {
             None => "Restart",
         };
         notice(ui, icons::ERROR, &text, BAD, |ui| {
-            let button = egui::Button::new(with_icon(icons::RESTART, label, 14.5, INK));
-            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+            if button_if(ui, self.busy.is_none(), icons::RESTART, label).clicked() {
                 actions.push(match guilty {
                     Some(part) => Action::RestartWithout(part.clone(), culprit.error.describe()),
                     None => Action::Restart,
@@ -350,8 +364,7 @@ impl App {
              window says so."
         );
         notice(ui, icons::WARNING, &text, WARN, |ui| {
-            let button = egui::Button::new(with_icon(icons::RESTART, label, 14.5, INK));
-            if ui.add_enabled(self.busy.is_none(), button).on_hover_text(hint).clicked() {
+            if button_if(ui, self.busy.is_none(), icons::RESTART, label).on_hover_text(hint).clicked() {
                 actions.push(Action::UseAgain);
             }
         });
@@ -376,8 +389,7 @@ impl App {
             n => format!("Your changes wait for a restart. It drops the {n} players who are in the game."),
         };
         notice(ui, icons::RESTART, &text, WARN, |ui| {
-            let button = egui::Button::new(with_icon(icons::RESTART, "Restart now", 14.5, INK));
-            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+            if button_if(ui, self.busy.is_none(), icons::RESTART, "Restart now").clicked() {
                 actions.push(Action::Restart);
             }
         });

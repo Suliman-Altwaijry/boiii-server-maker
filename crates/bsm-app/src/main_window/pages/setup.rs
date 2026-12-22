@@ -85,7 +85,7 @@ impl App {
             let login = egui::TextEdit::singleline(&mut self.settings.steam_user)
                 .desired_width(220.0)
                 .hint_text(example("Steam login name"));
-            ui.add(login);
+            named(ui.add(login), "Steam login name");
             if button_if(ui, idle, icons::CONSOLE, "Download with steamcmd").clicked() {
                 actions.push(Action::Steamcmd);
             }
@@ -98,10 +98,12 @@ impl App {
         let mut row = |ui: &mut egui::Ui, name: &str, dir: Option<&std::path::PathBuf>, change: Action| {
             ui.label(name);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if button_if(ui, dir.is_some_and(|d| d.is_dir()), icons::OPEN, "Open").clicked() {
+                let open = button_if(ui, dir.is_some_and(|d| d.is_dir()), icons::OPEN, "Open");
+                if named(open, &format!("Open the folder: {name}")).clicked() {
                     actions.push(Action::Open(dir.cloned().unwrap_or_default()));
                 }
-                if button_if(ui, idle, icons::FOLDER, "Change").clicked() {
+                let choose = button_if(ui, idle, icons::FOLDER, "Change");
+                if named(choose, &format!("Change the folder: {name}")).clicked() {
                     actions.push(change);
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

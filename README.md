@@ -129,6 +129,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Mod menu page.
 - **More than 4 players, game rules, script mods:** the scripts were checked with the parser from BOIII's script compiler, but have not run in the game yet. Workshop maps with scripts of their own may behave differently.
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
+- **Keyboard and screen readers:** the Tab key reaches everything in the window, and every control has a name for Narrator and other screen readers.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.
 
 Real-player menu interaction, remote joining, SteamCMD/client downloads, and broader map/mod compatibility still need validation. See [testing notes](docs/TESTING.md) for recorded coverage and outstanding checks.

@@ -35,11 +35,11 @@ fn address_note(kind: AddrKind) -> &'static str {
     }
 }
 
-fn level_badge(level: Level) -> (char, egui::Color32) {
+fn level_badge(level: Level) -> (char, egui::Color32, &'static str) {
     match level {
-        Level::Good => (icons::DONE, GOOD),
-        Level::Warn => (icons::WARNING, WARN),
-        Level::Info => (icons::INFO, MUTED),
+        Level::Good => (icons::DONE, GOOD, "Good"),
+        Level::Warn => (icons::WARNING, WARN, "Warning"),
+        Level::Info => (icons::INFO, MUTED, "Info"),
     }
 }
 
@@ -97,7 +97,9 @@ impl App {
         for address in &self.addresses {
             ui.horizontal(|ui| {
                 let command = net::connect_command(&address.ip.to_string(), port, &self.settings.password);
-                if icon_button(ui, true, icons::COPY, "Copy this command").clicked() {
+                if named(icon_button(ui, true, icons::COPY, "Copy this command"), &format!("Copy {command}"))
+                    .clicked()
+                {
                     actions.push(Action::Copy(command.clone(), "Command"));
                 }
                 ui.label(RichText::new(command).monospace());
@@ -112,7 +114,7 @@ impl App {
             let address = egui::TextEdit::singleline(&mut self.settings.playit_address)
                 .desired_width(300.0)
                 .hint_text(example("name.joinmc.link:12345"));
-            ui.add(address);
+            named(ui.add(address), "Address of the playit.gg tunnel");
             let valid = netcheck::normalize_tunnel(&self.settings.playit_address).is_some();
             if !self.settings.playit_address.trim().is_empty() && !valid {
                 ui.label(RichText::new("Needs the form host:port").color(WARN));
@@ -151,8 +153,8 @@ impl App {
         ui.add_space(4.0);
         for (level, text) in findings {
             ui.horizontal_top(|ui| {
-                let (icon, color) = level_badge(*level);
-                icon_label(ui, icon, "", 15.0, color);
+                let (icon, color, words) = level_badge(*level);
+                named(icon_label(ui, icon, "", 15.0, color), words);
                 ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
             });
         }

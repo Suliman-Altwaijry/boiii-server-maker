@@ -97,7 +97,7 @@ impl App {
             ui.horizontal(|ui| {
                 let before = self.settings.script_mods.contains(&m.name);
                 let mut on = before;
-                switch(ui, &mut on);
+                switch(ui, &mut on, &m.name);
                 if on != before {
                     self.settings.script_mods.retain(|name| *name != m.name);
                     if on {
@@ -121,10 +121,12 @@ impl App {
                 let details = format!("{}{what}", m.files.join("\n"));
                 ui.label(RichText::new(count).color(MUTED).size(13.5)).on_hover_text(details);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, true, icons::DELETE, "Remove it from this program").clicked() {
+                    let remove = icon_button(ui, true, icons::DELETE, "Remove it from this program");
+                    if named(remove, &format!("Remove {} from this program", m.name)).clicked() {
                         actions.push(Action::RemoveScriptMod(m.name.clone()));
                     }
-                    if icon_button(ui, true, icons::FOLDER, "Open its folder").clicked() {
+                    let folder = icon_button(ui, true, icons::FOLDER, "Open its folder");
+                    if named(folder, &format!("Open the folder of {}", m.name)).clicked() {
                         actions.push(Action::Open(m.folder.clone()));
                     }
                 });
@@ -159,7 +161,8 @@ impl App {
                     self.settings.mod_id = id.clone();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, true, icons::OPEN, "Its page in the Steam Workshop").clicked() {
+                    let page = icon_button(ui, true, icons::OPEN, "Its page in the Steam Workshop");
+                    if named(page, &format!("The page of {title} in the Steam Workshop")).clicked() {
                         actions.push(Action::OpenWorkshop(id.clone()));
                     }
                 });

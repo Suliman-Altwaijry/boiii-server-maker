@@ -52,7 +52,8 @@ impl App {
                     actions.push(Action::Open(paths::data_dir()));
                 }
                 let search = egui::TextEdit::singleline(&mut self.log_search).hint_text(example("Search"));
-                ui.add(search.desired_width(ui.available_width().min(220.0)));
+                let search = ui.add(search.desired_width(ui.available_width().min(220.0)));
+                named(search, "Search the log");
             });
 
             let words = self.log_search.trim().to_lowercase();
@@ -68,13 +69,14 @@ impl App {
                     let mut layouter = |ui: &egui::Ui, text: &str, width: f32| {
                         ui.fonts(|fonts| fonts.layout_job(coloured(text, width)))
                     };
-                    ui.add(
-                        egui::TextEdit::multiline(&mut text.as_str())
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(f32::INFINITY)
-                            .layouter(&mut layouter)
-                            .frame(false),
-                    );
+                    let mut text = text.as_str();
+                    let log = egui::TextEdit::multiline(&mut text)
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY)
+                        .layouter(&mut layouter)
+                        .frame(false);
+                    named(ui.add(log), "Log");
+                    keyboard(ui);
                 });
             ui.add_space(2.0);
             self.console_line(ui, actions);
@@ -89,8 +91,9 @@ impl App {
             let input = egui::TextEdit::singleline(&mut self.console_line)
                 .font(egui::TextStyle::Monospace)
                 .desired_width(ui.available_width() - 100.0)
+                .interactive(running)
                 .hint_text(example(hint));
-            let input = ui.add_enabled(running, input);
+            let input = named(ui.add_enabled(running, input), "Command for the server's console");
             if input.has_focus() {
                 // The commands from before, as in every console.
                 let (up, down) =

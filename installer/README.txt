@@ -102,7 +102,8 @@ Log         What the program did, and a line for commands to the server.
             clipboard, without passwords, account names and internet
             addresses.
 
-Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods.
+Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
+Tab key reaches every button. Screen readers such as Narrator work too.
 When a change needs a restart of the server, the window says so and has a
 button for it.
 

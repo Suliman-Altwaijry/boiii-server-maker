@@ -33,7 +33,8 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - The problem report, in the window and with `bsm report`: the passwords, the public address and the Windows user name were not in it.
 - `bsm watch`: starting a killed server again, standing back while another window looks after the server, and ending by itself after a stop.
 - Players: the list, kick, ban (removed again on coming back), allow again and messages, in the window and with `bsm`, against a stand-in that answers like BOIII's source code (`rcon.cpp`, `status.cpp`). A remote console command with an empty or no password was refused.
-- The classic window: "Go public" with No and with Yes, the invite, and "Stop server" closing the port.
+- The classic window: "Go public" with No and with Yes, the invite, "Stop server" closing the port, starting again without a script that ended the map, and using it again.
+- All pages of the main window as Windows' accessibility interface (UI Automation) sees them: every button, switch and input has a name. With the Tab key: past greyed-out buttons, along a page longer than the window, in a question, in the map gallery and back. Narrator itself was not listened to.
 - The firewall query on a real Windows 11 PC, and adding the rule once on that PC, whose settings let administrator commands through without a question. The rule had the right program, direction and protocol, and was removed again.
 
 **Go public, not tested**

@@ -25,7 +25,8 @@ fn medal(rank: usize) -> Color32 {
 
 fn rank_label(ui: &mut egui::Ui, rank: usize) {
     if rank <= 3 {
-        icon_label(ui, icons::SCORES, "", 17.0, medal(rank)).on_hover_text(format!("Place {rank}"));
+        let place = format!("Place {rank}");
+        named(icon_label(ui, icons::SCORES, "", 17.0, medal(rank)), &place).on_hover_text(place);
     } else {
         ui.label(RichText::new(format!("{rank}.")).size(15.0).color(MUTED));
     }

@@ -48,6 +48,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
 use widgets::icon_label;
+use widgets::keyboard;
 
 /// The window icon; the same artwork is embedded in the .exe by `build.rs`.
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
@@ -160,6 +161,8 @@ struct App {
     script_errors: Vec<(ScriptError, Option<String>)>,
     /// Parts that the server goes without because of a mistake in them.
     left_out: Vec<LeftOut>,
+    /// What had the keyboard's focus before a dialog came up.
+    focus: Option<egui::Id>,
     /// The message being typed for the players.
     message: String,
     /// Windows opens this window at sign-in.
@@ -236,6 +239,7 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             left_out: Vec::new(),
+            focus: None,
             message: String::new(),
             starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
             players_visible: Arc::default(),
@@ -304,11 +308,11 @@ impl App {
     /// Some jobs should not end halfway, such as opening the router's port.
     fn ask_before_closing(&mut self, ctx: &egui::Context) {
         match self.closing.as_ref().map(Receiver::try_recv) {
-            Some(Ok(false)) => {
+            Some(Ok(true)) => {
                 self.close_anyway = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Some(Ok(true) | Err(TryRecvError::Disconnected)) => self.closing = None,
+            Some(Ok(false) | Err(TryRecvError::Disconnected)) => self.closing = None,
             Some(Err(TryRecvError::Empty)) | None => {}
         }
         if self.close_anyway || !ctx.input(|i| i.viewport().close_requested()) {
@@ -327,11 +331,18 @@ impl App {
                 text: format!(
                     "\"{job}\" is not finished yet. If you close the window now, it stops halfway."
                 ),
-                yes: "Keep it open",
-                no: Some("Close anyway"),
+                yes: "Close anyway",
+                no: Some("Keep it open"),
                 reply: Some(reply),
             });
             self.closing = Some(answer);
+        }
+    }
+
+    /// After a dialog or the gallery: back to where the keyboard was.
+    fn focus_again(&self, ctx: &egui::Context) {
+        if let Some(widget) = self.focus {
+            ctx.memory_mut(|m| m.request_focus(widget));
         }
     }
 
@@ -396,6 +407,9 @@ impl eframe::App for App {
         let mut actions = Vec::new();
         self.take_dropped_files(ctx, &mut actions);
         self.shortcuts(ctx);
+        if self.dialog.is_none() && self.picker.is_none() {
+            self.focus = ctx.memory(|m| m.focused());
+        }
 
         self.sidebar(ctx);
         egui::CentralPanel::default()
@@ -410,17 +424,23 @@ impl eframe::App for App {
                     }
                     // Each page keeps its own place.
                     let area = egui::ScrollArea::vertical().id_salt(self.tab as usize);
-                    area.auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                        Tab::Host => self.host_page(ui, ctx, &mut actions),
-                        Tab::Rules => self.rules_page(ui),
-                        Tab::Mods => self.mods_page(ui, &mut actions),
-                        Tab::Cheats => self.cheats_page(ui, &mut actions),
-                        Tab::Friends => self.friends_page(ui, &mut actions),
-                        Tab::Automation => self.automation_page(ui, &mut actions),
-                        Tab::Scores => self.scores_page(ui),
-                        Tab::Setup => self.setup_page(ui, &mut actions),
-                        Tab::Log => self.log_page(ui, &mut actions),
+                    let page = area.auto_shrink([false, false]).show(ui, |ui| {
+                        match self.tab {
+                            Tab::Host => self.host_page(ui, ctx, &mut actions),
+                            Tab::Rules => self.rules_page(ui),
+                            Tab::Mods => self.mods_page(ui, &mut actions),
+                            Tab::Cheats => self.cheats_page(ui, &mut actions),
+                            Tab::Friends => self.friends_page(ui, &mut actions),
+                            Tab::Automation => self.automation_page(ui, &mut actions),
+                            Tab::Scores => self.scores_page(ui),
+                            Tab::Setup => self.setup_page(ui, &mut actions),
+                            Tab::Log => self.log_page(ui, &mut actions),
+                        }
+                        keyboard(ui);
                     });
+                    // egui's Tab key stops here when the page is longer than the window.
+                    let words = "The page. Page Up and Page Down scroll it.";
+                    ctx.accesskit_node_builder(page.id.with("area"), |node| node.set_name(words));
                 });
             });
         self.map_gallery(ctx);

@@ -86,12 +86,12 @@ impl App {
                     let now = current == index;
                     ui.horizontal(|ui| {
                         ui.set_height(34.0);
-                        let (icon, color) = match (done, now) {
-                            (true, _) => (icons::DONE, GOOD),
-                            (_, true) => (icons::CONTINUE, ACCENT),
-                            _ => (icons::TODO, MUTED),
+                        let (icon, color, words) = match (done, now) {
+                            (true, _) => (icons::DONE, GOOD, "Done"),
+                            (_, true) => (icons::CONTINUE, ACCENT, "Next"),
+                            _ => (icons::TODO, MUTED, "Later"),
                         };
-                        icon_label(ui, icon, "", 17.0, color);
+                        named(icon_label(ui, icon, "", 17.0, color), words);
                         let title = RichText::new(*title).size(15.0);
                         ui.label(if now { title.strong().color(Color32::WHITE) } else { title });
                         muted(ui, hint);
@@ -178,7 +178,8 @@ impl App {
     fn server_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Grid::new("server").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
             ui.label("Name");
-            ui.add(egui::TextEdit::singleline(&mut self.settings.server_name).desired_width(360.0));
+            let name = egui::TextEdit::singleline(&mut self.settings.server_name).desired_width(360.0);
+            named(ui.add(name), "Name of the server");
             ui.end_row();
 
             ui.label("Password");
@@ -186,7 +187,7 @@ impl App {
                 let password = egui::TextEdit::singleline(&mut self.settings.password)
                     .desired_width(220.0)
                     .hint_text(example("none: anyone can join"));
-                ui.add(password);
+                named(ui.add(password), "Password");
                 if icon_button(ui, true, icons::KEY, "Think of a password that is easy to type").clicked() {
                     actions.push(Action::NewPassword);
                 }
@@ -202,7 +203,12 @@ impl App {
                     let number = RichText::new(players.to_string()).color(color);
                     let fill = if selected { ACCENT_BUTTON } else { FIELD };
                     let tile = egui::Button::new(number).fill(fill).min_size(egui::vec2(34.0, 30.0));
-                    if ui.add(tile).clicked() {
+                    let tile = ui.add(tile);
+                    let words = format!("Room for {}", count(players.into(), "player"));
+                    tile.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, &words)
+                    });
+                    if tile.clicked() {
                         self.settings.max_players = players;
                     }
                 }
@@ -213,7 +219,8 @@ impl App {
 
             ui.label("UDP port");
             ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1));
+                let port = egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1);
+                named(ui.add(port), "UDP port");
                 muted_beside(ui, "Change it only if 27017 is taken. The game uses the next free port.");
             });
             ui.end_row();
@@ -269,13 +276,17 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 5.0;
-                    if icon_button(ui, true, icons::CLOSE, "Take it out").clicked() {
+                    let title = self.discovery.map_title(name);
+                    let mut press = |enabled: bool, icon: char, what: &str| {
+                        named(icon_button(ui, enabled, icon, what), &format!("{what}: {title}")).clicked()
+                    };
+                    if press(true, icons::CLOSE, "Take it out") {
                         edit = Some(RotationEdit::Remove(i));
                     }
-                    if icon_button(ui, i + 1 < maps.len(), icons::DOWN, "Later").clicked() {
+                    if press(i + 1 < maps.len(), icons::DOWN, "Later") {
                         edit = Some(RotationEdit::Down(i));
                     }
-                    if icon_button(ui, i > 0, icons::UP, "Earlier").clicked() {
+                    if press(i > 0, icons::UP, "Earlier") {
                         edit = Some(RotationEdit::Up(i));
                     }
                 });
@@ -335,19 +346,21 @@ impl App {
                     "auto" => "Autosave".to_string(),
                     number => format!("Slot {number}"),
                 };
-                ui.label(RichText::new(slot).strong().color(ACCENT));
+                ui.label(RichText::new(&slot).strong().color(ACCENT));
                 ui.label(RichText::new(format!("Round {}", save.round)).size(17.0).strong());
                 ui.label(self.discovery.map_title(&save.map));
                 if save.power {
                     muted(ui, "power on");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if icon_button(ui, true, icons::DELETE, "Delete this saved game").clicked() {
+                    let delete = icon_button(ui, true, icons::DELETE, "Delete this saved game");
+                    if named(delete, &format!("Delete the saved game: {slot}")).clicked() {
                         actions.push(Action::DeleteSave(save.slot.clone()));
                     }
                     let chosen = self.settings.continue_save == save.slot;
                     let label = if chosen { "Chosen" } else { "Continue" };
-                    if button_if(ui, !chosen, icons::CONTINUE, label).clicked() {
+                    let take = button_if(ui, !chosen, icons::CONTINUE, label);
+                    if named(take, &format!("{label}: {slot}")).clicked() {
                         actions.push(Action::ContinueSave(save.slot.clone()));
                     }
                     muted(ui, &saves::age_text(save.when));
@@ -366,7 +379,7 @@ impl App {
             let name = egui::TextEdit::singleline(&mut self.preset_name)
                 .desired_width(260.0)
                 .hint_text(example("Name for the current choices"));
-            let name = ui.add(name);
+            let name = named(ui.add(name), "Name for the new preset");
             let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if button(ui, icons::SAVE, "Save as preset").clicked() || enter {
                 actions.push(Action::SavePreset);
@@ -387,12 +400,14 @@ impl App {
                             muted(ui, &count(preset.script_mods.len(), "script mod"));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icon_button(ui, true, icons::DELETE, "Delete this preset").clicked() {
+                            let delete = icon_button(ui, true, icons::DELETE, "Delete this preset");
+                            if named(delete, &format!("Delete the preset {name}")).clicked() {
                                 actions.push(Action::DeletePreset(name.clone()));
                             }
                             let used = *preset == current;
                             let label = if used { "In use" } else { "Use" };
-                            if button_if(ui, !used, icons::DONE, label).clicked() {
+                            let take = button_if(ui, !used, icons::DONE, label);
+                            if named(take, &format!("{label}: the preset {name}")).clicked() {
                                 actions.push(Action::LoadPreset(name.clone()));
                             }
                         });

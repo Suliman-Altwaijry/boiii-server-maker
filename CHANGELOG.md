@@ -7,7 +7,7 @@
 - **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for". The original maps are adapted where they count on four: the teleporter of Kino der Toten, Pack-a-Punch on Shangri-La, the lander of Ascension, and the fights and teleporters of the newer maps.
 - **Game rules** page, on the server only: weapon sets (assault rifles, snipers, lucky dip, roulette, gun game and others, all with the weapons of the map), what comes out of the mystery box and what it costs, no perk limit, the start round, a zombie counter, joining a running game at once, points for late players, chat commands (`!help`), a new game when everybody has left, removing players who are away, and a welcome text. Also `bsm rules`.
 - **Script mods**: take in `.gsc` files, folders or `.zip` archives, switch on as many as you like, and they run together. Players download nothing. The page names mods that change the same thing (also when this program's own scripts do), says when a file is missing that a script needs, and shows a mistake in a script with its line. Also `bsm scripts`.
-- **A script that ends the map is named.** BOIII goes on running without a map when a script has a serious mistake, and nobody can join. The window now says "No map", names the script mod, the line and the reason, and offers "Switch it off and restart". Before, it said "Loading the map" or even "Running". `bsm status`, `bsm start` and the classic window say it too.
+- **A script that ends the map is named.** BOIII goes on running without a map when a script has a serious mistake, and nobody can join. The window now says "No map", names the script mod, the line and the reason, and offers "Switch it off and restart". Before, it said "Loading the map" or even "Running". `bsm status` and `bsm start` say it too, and the classic window asks whether to start again without it.
 - **The server goes on without the broken part.** When a script mod, the mod menu, the game rules or the room for more than 4 players ends the map, "Go public", a public server, `bsm watch` and Start with Windows leave out only that part, start again, and say so. "Use it again" brings it back. Also `bsm start --wait N --mend` and `bsm scripts again`.
 - **Mod menu**: weapon sets, camos, GobbleGums, places to go to, mystery box, a round picker, only headshots, game speed, no perk limit, a line that explains each entry, "Again" for what you did last, and letting single players into the menu.
 - **Automation** page: restart every day while nobody plays (tried again if the server does not come back), stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
@@ -20,6 +20,7 @@
 - "Copy a message for friends": what a new player needs, where to get the map and the mod, and the command to join.
 - A console line on the Log page for commands to the server, a search in the log, and a ranking of players on the Scores page.
 - Shortcuts: Ctrl+1 to Ctrl+9 for the pages, F5 looks for new maps and mods, Esc closes a question.
+- **Screen readers and the keyboard.** Every button, switch and input of the window has a name that Windows' Narrator and other screen readers can say, and a change of the server's state is announced. The Tab key reaches everything, shows where it is and scrolls along; Page Up and Page Down scroll the page.
 - **Copy problem report** on the Log page, and `bsm report`: what a bug report needs, without passwords, account names and internet addresses.
 
 **Changed**
@@ -44,6 +45,8 @@
 
 **Fixed**
 
+- Esc on the question "Close now?", while something is still being done, closed the window and stopped the job halfway. It keeps the window open now.
+- Enter in the map gallery always took the first map, also when another one was selected with the Tab key.
 - Workshop links that point to a folder that is gone are replaced.
 - A map chosen by hand wins over a rotation that starts with another map.
 - A rotation moves on with the scoreboard switched off, skips a map that does not start or is not on this PC any more, and tries again when no map starts. A map that crashes the server twice gives way to the next one.

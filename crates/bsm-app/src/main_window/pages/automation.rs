@@ -32,34 +32,36 @@ impl App {
     fn schedule_card(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         ui.horizontal(|ui| {
-            switch(ui, &mut s.daily_restart);
+            switch(ui, &mut s.daily_restart, "Restart every day");
             ui.label("Restart every day at");
-            ui.add_enabled_ui(s.daily_restart, |ui| {
-                egui::ComboBox::from_id_salt("restart_hour")
-                    .width(90.0)
-                    .selected_text(format!("{:02}:00", s.restart_hour))
-                    .show_ui(ui, |ui| {
-                        for hour in 0..24u8 {
-                            ui.selectable_value(&mut s.restart_hour, hour, format!("{hour:02}:00"));
-                        }
-                    });
-            });
+            let time = format!("{:02}:00", s.restart_hour);
+            if !s.daily_restart {
+                add_button(ui, false, egui::Button::new(time));
+                return;
+            }
+            let hour = egui::ComboBox::from_id_salt("restart_hour").width(90.0).selected_text(&time).show_ui(
+                ui,
+                |ui| {
+                    for hour in 0..24u8 {
+                        ui.selectable_value(&mut s.restart_hour, hour, format!("{hour:02}:00"));
+                    }
+                },
+            );
+            named(hour.response, &format!("Restart every day at {time}"));
         });
         muted(ui, RESTART_HINT);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let mut on = s.stop_when_empty > 0;
-            if switch(ui, &mut on).changed() {
+            if switch(ui, &mut on, "Stop the server when nobody plays").changed() {
                 s.stop_when_empty = if on { 60 } else { 0 };
             }
             ui.label("Stop the server after");
-            ui.add_enabled_ui(on, |ui| {
-                let mut minutes = if on { s.stop_when_empty.max(5) } else { 60 };
-                ui.add(egui::DragValue::new(&mut minutes).range(5..=1440).speed(1));
-                if on {
-                    s.stop_when_empty = minutes;
-                }
-            });
+            let mut minutes = if on { s.stop_when_empty.max(5) } else { 60 };
+            number(ui, on, &mut minutes, 5..=1440, "Minutes without players");
+            if on {
+                s.stop_when_empty = minutes;
+            }
             ui.label("minutes without players");
         });
         muted(ui, EMPTY_HINT);
@@ -69,17 +71,15 @@ impl App {
         let s = &mut self.settings;
         ui.horizontal(|ui| {
             let mut on = s.announce_minutes > 0;
-            if switch(ui, &mut on).changed() {
+            if switch(ui, &mut on, "Show messages in the game").changed() {
                 s.announce_minutes = if on { 15 } else { 0 };
             }
             ui.label("Show a message every");
-            ui.add_enabled_ui(on, |ui| {
-                let mut minutes = if on { s.announce_minutes.max(1) } else { 15 };
-                ui.add(egui::DragValue::new(&mut minutes).range(1..=240).speed(0.2));
-                if on {
-                    s.announce_minutes = minutes;
-                }
-            });
+            let mut minutes = if on { s.announce_minutes.max(1) } else { 15 };
+            number(ui, on, &mut minutes, 1..=240, "Minutes between two messages");
+            if on {
+                s.announce_minutes = minutes;
+            }
             ui.label("minutes");
         });
         if s.announce_minutes > 0 {
@@ -87,7 +87,7 @@ impl App {
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
                 .hint_text(example("Type !help to see the chat commands\nWe play every Friday at 8"));
-            ui.add(messages);
+            named(ui.add(messages), "Messages, one in each line");
         }
         muted(ui, MESSAGES_HINT);
     }
@@ -103,7 +103,7 @@ impl App {
                 .password(true)
                 .desired_width(380.0)
                 .hint_text(example("https://discord.com/api/webhooks/..."));
-            ui.add(webhook);
+            named(ui.add(webhook), "Address of the Discord webhook");
             if button_if(ui, idle && valid, icons::SEND, "Check it").clicked() {
                 actions.push(Action::CheckDiscord);
             }

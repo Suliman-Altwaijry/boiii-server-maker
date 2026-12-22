@@ -61,12 +61,13 @@ impl App {
                     let (text, color) = connection(player);
                     chip(ui, icons::NETWORK, &text, color);
                     ui.horizontal(|ui| {
+                        let name = shown_name(&player.name);
                         let kick = icon_button(ui, idle, icons::KICK, "Remove. They can join again.");
-                        if kick.clicked() {
+                        if named(kick, &format!("Remove {name}. They can join again.")).clicked() {
                             actions.push(Action::Kick(player.clone()));
                         }
                         let ban = icon_button(ui, idle && !player.is_bot(), icons::BAN, BAN_HINT);
-                        if ban.clicked() {
+                        if named(ban, &format!("Ban {name}. {BAN_HINT}")).clicked() {
                             actions.push(Action::Ban(player.clone()));
                         }
                     });
@@ -85,7 +86,7 @@ impl App {
                 .desired_width(420.0)
                 .char_limit(rcon::MAX_MESSAGE)
                 .hint_text(example("Message to everybody in the game"));
-            let input = ui.add(input);
+            let input = named(ui.add(input), "Message to everybody in the game");
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let ready = idle && !rcon::clean_message(&self.message).is_empty();
             let send = button_if(ui, ready, icons::SEND, "Send").clicked();
@@ -96,7 +97,7 @@ impl App {
         ui.horizontal(|ui| {
             for message in MESSAGES {
                 let quick = egui::Button::new(RichText::new(message).size(13.0).color(MUTED)).small();
-                if ui.add_enabled(idle, quick).clicked() {
+                if add_button(ui, idle, quick).clicked() {
                     self.message = message.into();
                 }
             }

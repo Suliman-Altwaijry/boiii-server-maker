@@ -56,7 +56,7 @@ impl App {
             let players = egui::TextEdit::singleline(&mut settings.menu_players)
                 .desired_width(300.0)
                 .hint_text(example("everyone"));
-            ui.add(players);
+            named(ui.add(players), "Players who may open the mod menu");
         });
         muted(ui, MENU_PLAYERS_HINT);
         ui.add_space(4.0);
@@ -107,7 +107,8 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("Starting points");
-            ui.add(egui::DragValue::new(&mut s.start_points).range(0..=10_000_000).speed(500));
+            let points = egui::DragValue::new(&mut s.start_points).range(0..=10_000_000).speed(500);
+            named(ui.add(points), "Starting points");
             for (label, value) in START_POINT_PRESETS {
                 if ui.selectable_label(s.start_points == value, label).clicked() {
                     s.start_points = value;
