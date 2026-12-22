@@ -10,6 +10,10 @@ use bsm_core::{autostart, background, crash, net, public, scores, sent_invite, v
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
+
+/// How long a window takes at most until it asks this one to end.
+const WINDOW_OPENS: Duration = Duration::from_secs(4);
 
 fn load(data: &Path) -> Env {
     Env::new(Settings::load(data), data.to_path_buf(), Vec::new())
@@ -42,7 +46,11 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         if let Err(e) = bring_back(data, &note) {
             note(&format!("ERROR: {e}"));
             // It tries once more, and says what is wrong. One that is open
-            // already shows the line above.
+            // already, or opens just now, shows the line above.
+            let deadline = Instant::now() + WINDOW_OPENS;
+            while !duty.is_touched() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(100));
+            }
             if !duty.is_touched() {
                 Command::new(&window_app).args(["--do", autostart::IN_THE_WINDOW]).spawn()?;
             }
