@@ -19,7 +19,7 @@ Historical validation recorded before the repository cleanup. These results were
 
 A small program in place of `boiii.exe` and a UPnP router written for the test, both on 127.0.0.1. No real router, firewall or game was involved.
 
-- 120 unit tests, including the router requests against stand-in routers for UPnP and NAT-PMP: open, renew, close, a port that belongs to another device, a router that only knows permanent ports, one that refuses, and none at all.
+- 126 unit tests, including the router requests against stand-in routers for UPnP and NAT-PMP: open, renew, close, a port that belongs to another device, a router that only knows permanent ports, one that refuses, and none at all.
 - `bsm public`: declined, accepted, a second time without a question, and `bsm stop` closing the port.
 - `bsm public` and `bsm stop` with a router that only knows NAT-PMP.
 - A router behind carrier-grade NAT, and no router: the server keeps running, no invite is handed out, the port is closed again and the message says what to do.
@@ -28,6 +28,8 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - Setup ended in the middle of copying a 2 GB file, then run again: the copy was whole. The same with a file that version 0.51.0 left damaged.
 - The setup program on a real PC, into a folder of its own: a first install, an update while `bsm watch` ran and while the window was open (all files new, the window came back, the server ran on), and uninstalling with the window open and a server running. Its question was read and declined.
 - Closing the main window in the middle of a setup: it asks, "Keep it open" lets the copy go on, and "Close anyway" closes it.
+- Mistakes put into a trial build on purpose: the care for the server went on after one, the window opened again after another, and the classic window opened after a second one in the window.
+- Large logs, with a stand-in server: a game log of 57 MB was put aside at a start and its games were on the scoreboard; a server log of 56 MB was shortened to 5 MB while the server ran, and the server went on writing to it. That the real BOIII server does the same is not tried.
 - The problem report, in the window and with `bsm report`: the passwords, the public address and the Windows user name were not in it.
 - `bsm watch`: starting a killed server again, standing back while another window looks after the server, and ending by itself after a stop.
 - Players: the list, kick, ban (removed again on coming back), allow again and messages, in the window and with `bsm`, against a stand-in that answers like BOIII's source code (`rcon.cpp`, `status.cpp`). A remote console command with an empty or no password was refused.

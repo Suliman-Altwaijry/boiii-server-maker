@@ -3,7 +3,7 @@
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, netcheck, paths, public, rcon, steamcmd, Error};
+use bsm_core::{crash, net, netcheck, paths, public, rcon, scores, steamcmd, Error};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -274,9 +274,10 @@ fn watch(data: &Path) -> Result<i32, Error> {
     }
     println!("Looking after the server. Ctrl+C ends this; the server keeps running.");
     let mut last = None;
-    let mut gone = 0;
+    let mut game_log = scores::Follower::default();
     // A restart from somewhere else is a stop, and a start a moment later.
-    while gone < 10 {
+    let mut gone = 0;
+    caretaker::keep_looking(log, || {
         let env = load();
         gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
         let status = server::status(&env);
@@ -286,10 +287,10 @@ fn watch(data: &Path) -> Result<i32, Error> {
         }
         care.look(&env, &status, public::current(&env).as_ref(), false, &log);
         if env.settings.scoreboard {
-            let _ = bsm_core::scores::import(&env.server_dir, &env.data_dir);
+            let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        std::thread::sleep(caretaker::INTERVAL);
-    }
+        gone < 10
+    });
     println!("The server was stopped.");
     Ok(0)
 }
@@ -582,6 +583,7 @@ fn run() -> Result<i32, Error> {
 }
 
 fn main() {
+    crash::write_down(paths::data_dir());
     match run() {
         Ok(code) => std::process::exit(code),
         Err(e) => {

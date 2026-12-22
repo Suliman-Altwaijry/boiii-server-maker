@@ -37,9 +37,17 @@ pub fn text(env: &Env, program_log: &[String]) -> String {
         format!("\nSettings\n{shown}"),
         format!("\nProgram log, last lines\n{}", program_log[last..].join("\n")),
         format!("\nServer log, last lines\n{}", newest_server_log(env)),
+        format!("\nMistakes of this program\n{}", mistakes(env)),
     ]
     .join("\n");
     Private::of(env).hide(&report.replace("\r\n", "\n"))
+}
+
+fn mistakes(env: &Env) -> String {
+    match server::log_tail(&crate::crash::file(&env.data_dir), LINES / 4) {
+        none if none.is_empty() => "(none)".into(),
+        lines => lines,
+    }
 }
 
 fn newest_server_log(env: &Env) -> String {

@@ -190,6 +190,30 @@ pub fn looks_zeroed(path: &Path) -> bool {
     }
 }
 
+/// The last part of a text file, from the start of a line. All of it if it is
+/// not larger than `most`.
+pub fn read_end(path: &Path, most: u64) -> std::io::Result<String> {
+    let mut f = fs::File::open(path)?;
+    let start = f.metadata()?.len().saturating_sub(most);
+    f.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    f.take(most).read_to_end(&mut bytes)?;
+    let line = match start {
+        0 => 0,
+        _ => bytes.iter().position(|b| *b == b'\n').map_or(0, |end| end + 1),
+    };
+    Ok(String::from_utf8_lossy(&bytes[line..]).to_string())
+}
+
+/// Shortens a log to its last part. Another program may go on writing to it,
+/// if it opened the file for appending.
+pub fn keep_end(path: &Path, most: u64) -> std::io::Result<()> {
+    let end = read_end(path, most)?;
+    fs::File::options().write(true).open(path)?.set_len(0)?;
+    let mut f = fs::File::options().append(true).open(path)?;
+    f.write_all(format!("(older lines were removed)\r\n{end}").as_bytes())
+}
+
 /// True if the last part of two files of the same size is the same. A copy
 /// that was cut off can have the right size and end in zeros, because Windows
 /// reserves the space first. This finds it without reading all of the file.
@@ -605,6 +629,23 @@ mod tests {
         assert!(order.last().unwrap().ends_with("a server.EXE"), "the program shows that all is there");
         assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
         assert_eq!(fs::read_dir(dst.join("zone")).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_log_is_shortened_while_it_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("server.log");
+        let mut writer = fs::File::options().create(true).append(true).open(&path).unwrap();
+        for n in 0..1000 {
+            writeln!(writer, "line {n}").unwrap();
+        }
+        assert_eq!(read_end(&path, 1_000_000).unwrap().lines().count(), 1000);
+        assert_eq!(read_end(&path, 20).unwrap(), "line 998\nline 999\n", "no half lines");
+        keep_end(&path, 100).unwrap();
+        writeln!(writer, "after").unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("(older lines were removed)\r\nline 989\n"), "{text}");
+        assert!(text.ends_with("line 999\nafter\n"), "{text}");
     }
 
     #[test]

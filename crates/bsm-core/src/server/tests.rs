@@ -414,6 +414,26 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
 }
 
 #[test]
+fn big_logs_of_the_game_are_put_aside_at_a_start() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = Settings { server_dir: Some(tmp.path().join("server")), ..Default::default() };
+    let env = Env::new(settings, tmp.path().join("data"), Vec::new());
+    let log = crate::scores::log_file(&env.server_dir);
+    let folder = log.parent().unwrap();
+    fs::create_dir_all(folder).unwrap();
+    let games = format!("BSM_GAME;5;zm_zod;9;0\n{}", "noise\n".repeat(500));
+    fs::write(&log, &games).unwrap();
+    fs::write(folder.join("games_zm.log.old"), "the one before").unwrap();
+    fs::write(folder.join("console.log"), "small").unwrap();
+    fs::write(folder.join("save.txt"), &games).unwrap();
+    put_big_logs_aside(&env, 1000);
+    assert!(!log.exists());
+    assert_eq!(fs::read_to_string(folder.join("games_zm.log.old")).unwrap(), games);
+    assert!(folder.join("console.log").exists() && folder.join("save.txt").exists());
+    assert_eq!(crate::scores::load(&env.data_dir).len(), 1, "its games are on the scoreboard");
+}
+
+#[test]
 fn only_the_newest_server_logs_are_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();

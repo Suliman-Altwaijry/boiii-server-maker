@@ -118,7 +118,9 @@ pub fn status(env: &Env) -> Status {
 
 pub(super) fn spawn_server(env: &Env, fs_game: &str, log_path: &Path) -> Result<std::process::Child> {
     let exe = env.client_exe();
-    let out = io_ctx(fs::File::create(log_path), "create", log_path)?;
+    // For appending, so that the file can be shortened while the server runs.
+    let out = fs::File::options().create(true).append(true).open(log_path);
+    let out = io_ctx(out, "create", log_path)?;
     let err = io_ctx(out.try_clone(), "create", log_path)?;
     proc::keep_std_handles_private();
     let child = std::process::Command::new(&exe) // full path on purpose
@@ -155,9 +157,36 @@ pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
     }
 }
 
+/// Size from which a log is shortened.
+const BIG_LOG: u64 = 50 * 1024 * 1024;
+
+/// Shortens the output log of a server that has been running for long.
+pub fn keep_log_small(env: &Env) {
+    let Some(run) = load_run(env) else { return };
+    if fs::metadata(&run.log).is_ok_and(|m| m.len() > BIG_LOG) {
+        let _ = fsutil::keep_end(&run.log, BIG_LOG / 10);
+    }
+}
+
+/// The game adds to its own logs for ever. Large ones are put aside while the
+/// server is down; the one put aside before is deleted.
+pub(super) fn put_big_logs_aside(env: &Env, big: u64) {
+    if env.settings.scoreboard {
+        let _ = crate::scores::import(&env.server_dir, &env.data_dir);
+    }
+    let folder = crate::scores::log_file(&env.server_dir);
+    let entries = folder.parent().and_then(|f| fs::read_dir(f).ok());
+    for path in entries.into_iter().flatten().flatten().map(|e| e.path()) {
+        let is_log = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"));
+        if is_log && fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > big) {
+            let _ = fs::rename(&path, path.with_extension("log.old"));
+        }
+    }
+}
+
 /// The last lines of a text file.
 pub fn log_tail(path: &Path, lines: usize) -> String {
-    let text = fs::read(path).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+    let text = fsutil::read_end(path, 1024 * 1024).unwrap_or_default();
     let all: Vec<&str> = text.lines().collect();
     all[all.len().saturating_sub(lines)..].join("\r\n")
 }
@@ -270,6 +299,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let log_path = env.logs_dir().join(format!("server-{stamp}.log"));
     let exe = env.client_exe();
 
+    put_big_logs_aside(env, BIG_LOG);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
     log(&format!("Starting: \"{}\" {}", exe.display(), launch_arguments(port, &fs_game)));

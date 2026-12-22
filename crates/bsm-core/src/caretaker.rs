@@ -6,13 +6,36 @@
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::server::{self, Env, RunInfo, State, Status};
-use crate::{content, fsutil, proc};
+use crate::{content, crash, fsutil, proc};
 use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// How often [`Caretaker::look`] is meant to be called.
-pub const INTERVAL: Duration = Duration::from_secs(2);
+/// Time between two looks at the server.
+const INTERVAL: Duration = Duration::from_secs(2);
+
+/// Calls `look` every two seconds until it returns false. A mistake in this
+/// program is reported and does not end it: a public server is not left alone.
+pub fn keep_looking(log: impl Fn(&str), look: impl FnMut() -> bool) {
+    looking(INTERVAL, log, look);
+}
+
+fn looking(interval: Duration, log: impl Fn(&str), mut look: impl FnMut() -> bool) {
+    let mut last = String::new();
+    loop {
+        match crash::contained(&mut look) {
+            Ok(true) => {}
+            Ok(false) => return,
+            // The same one can come every two seconds: say it once.
+            Err(e) if e.to_string() == last => {}
+            Err(e) => {
+                last = e.to_string();
+                log(&format!("ERROR: {last}"));
+            }
+        }
+        std::thread::sleep(interval);
+    }
+}
 
 /// How often the player list is read while somebody wants it, and after the
 /// server did not answer.
@@ -84,6 +107,7 @@ impl Caretaker {
             return None;
         }
         self.keep_port_open(env, status, open, log);
+        server::keep_log_small(env);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);
@@ -308,6 +332,23 @@ impl Watchdog {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_mistake_does_not_end_the_looking() {
+        let said = std::cell::RefCell::new(Vec::new());
+        let mut looks = 0;
+        looking(
+            Duration::ZERO,
+            |line| said.borrow_mut().push(line.to_string()),
+            || {
+                looks += 1;
+                assert!(![2, 3].contains(&looks), "a mistake");
+                looks < 5
+            },
+        );
+        assert_eq!((looks, said.borrow().len()), (5, 1));
+        assert!(said.borrow()[0].contains("a mistake"));
+    }
 
     #[test]
     fn only_one_is_in_charge_and_the_next_takes_over() {

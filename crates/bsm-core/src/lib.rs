@@ -8,6 +8,7 @@
 pub mod autostart;
 pub mod caretaker;
 pub mod content;
+pub mod crash;
 pub mod download;
 pub mod error;
 pub mod firewall;

@@ -10,7 +10,7 @@ use bsm_core::netcheck::Level;
 use bsm_core::public::{self, Opening};
 use bsm_core::server::{self, CheckState, Env, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, saves, scores, Error, APP_TITLE};
+use bsm_core::{crash, net, paths, saves, scores, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -87,13 +87,14 @@ impl App {
         let mut last_addresses = self.addresses.clone();
         let mut care = Caretaker::default();
         let mut last_players: Option<Players> = None;
+        let mut game_log = scores::Follower::default();
         let players_visible = self.players_visible.clone();
-        std::thread::spawn(move || loop {
+        let mut look = move || {
             let data = paths::data_dir();
             let env = Env::new(Settings::load(&data), data, Vec::new());
             let status = server::status(&env);
             if tx.send(Message::Status(status.clone())).is_err() {
-                break; // the window is gone
+                return false; // the window is gone
             }
             let addresses = net::addresses();
             if addresses != last_addresses {
@@ -124,12 +125,17 @@ impl App {
 
             // Finished games the server wrote to its log go onto the scoreboard,
             // if it is switched on.
-            if env.settings.scoreboard && scores::import(&env.server_dir, &env.data_dir).unwrap_or(0) > 0 {
+            if env.settings.scoreboard && game_log.import(&env.server_dir, &env.data_dir).unwrap_or(0) > 0 {
                 let _ = tx.send(Message::Scores(scores::best(scores::load(&env.data_dir))));
             }
 
             ctx.request_repaint();
-            std::thread::sleep(caretaker::INTERVAL);
+            true
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let log = |line: &str| drop(tx.send(Message::Log(line.to_string())));
+            caretaker::keep_looking(log, &mut look);
         });
     }
 
@@ -168,10 +174,12 @@ impl App {
                 let _ = log_tx.send(Message::Log(line.to_string()));
                 log_ctx.request_repaint();
             };
-            if let Err(e) = job(&env, &log, &tx) {
+            if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
                 let _ = tx.send(Message::Error(e.to_string()));
             }
-            let _ = tx.send(Message::Discovered(scan_pc(settings)));
+            if let Ok(found) = crash::contained(|| scan_pc(settings)) {
+                let _ = tx.send(Message::Discovered(found));
+            }
             let _ = tx.send(Message::Done);
             ctx.request_repaint();
         });

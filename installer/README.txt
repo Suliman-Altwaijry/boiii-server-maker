@@ -227,6 +227,7 @@ bsm.exe does the same from a terminal:
 Where things are kept
 ---------------------
 Settings, logs and the server folder:  %LOCALAPPDATA%\BoiiiServerMaker
+Errors of this program, if any:        crash.log in that folder
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;
   otherwise the server gets a new random one at every start)

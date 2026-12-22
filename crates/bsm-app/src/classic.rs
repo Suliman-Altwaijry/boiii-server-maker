@@ -10,7 +10,7 @@ extern crate native_windows_gui as nwg;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
+use bsm_core::{crash, net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -262,10 +262,12 @@ impl App {
                 let _ = log_tx.send(Msg::Log(line.to_string()));
                 wake.notice();
             };
-            if let Err(e) = job(&env, &log, &tx) {
+            if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
                 let _ = tx.send(Msg::Error(e.to_string()));
             }
-            let _ = tx.send(refresh_msg(settings));
+            if let Ok(found) = crash::contained(|| refresh_msg(settings)) {
+                let _ = tx.send(found);
+            }
             let _ = tx.send(Msg::Done);
             wake.notice();
         });
@@ -773,20 +775,26 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
 /// stopped from somewhere else, and looks after the server.
 fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
     let mut care = Caretaker::default();
-    std::thread::spawn(move || loop {
+    let (report, bell) = (tx.clone(), wake);
+    let say = move |line: &str| {
+        let _ = report.send(Msg::Log(line.to_string()));
+        bell.notice();
+    };
+    let look = move || {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
         let st = server::status(&env);
         if tx.send(Msg::Status { text: st.summary(), state: st.state, port: st.port }).is_err() {
-            break;
+            return false;
         }
         wake.notice();
         care.look(&env, &st, public::current(&env).as_ref(), false, &|line| {
             let _ = tx.send(Msg::Log(line.to_string()));
             wake.notice();
         });
-        std::thread::sleep(caretaker::INTERVAL);
-    });
+        true
+    };
+    std::thread::spawn(move || caretaker::keep_looking(say, look));
 }
 
 /// Segoe UI at the normal Windows dialog size, for every control.
@@ -801,6 +809,7 @@ fn main() {
     if let Err(e) = nwg::init() {
         nwg::fatal_message(APP_TITLE, &format!("Could not start the user interface: {e}"));
     }
+    crash::write_down(paths::data_dir());
     set_ui_font();
     let app = match build() {
         Ok(app) => app,

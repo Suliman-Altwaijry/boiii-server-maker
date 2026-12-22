@@ -33,7 +33,7 @@ use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
 use bsm_core::server::{self, Check, State, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, net, paths, APP_TITLE, VERSION};
+use bsm_core::{autostart, crash, net, paths, APP_TITLE, VERSION};
 use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -399,7 +399,8 @@ fn main() {
     }
     // Try DirectX/Vulkan first (works with a broken or basic display driver
     // and over Remote Desktop), then OpenGL, then the classic window.
-    let mut errors = Vec::new();
+    crash::write_down(paths::data_dir());
+    let mut errors: Vec<String> = Vec::new();
     for renderer in [eframe::Renderer::Wgpu, eframe::Renderer::Glow] {
         let mut viewport = egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} {VERSION}"))
@@ -409,8 +410,19 @@ fn main() {
             viewport = viewport.with_icon(icon);
         }
         let options = eframe::NativeOptions { renderer, viewport, ..Default::default() };
-        match eframe::run_native(APP_TITLE, options, Box::new(|cc| Ok(Box::new(App::new(cc))))) {
-            Ok(()) => return,
+        // A mistake while it is open brings it back too: the server may need it.
+        let before = errors.last().cloned();
+        let create: eframe::AppCreator = Box::new(move |cc| {
+            let mut app = App::new(cc);
+            if let Some(why) = before {
+                app.log.push(format!("ERROR: this window was opened again. {why}"));
+                app.queued.clear(); // `--do` was for the first one
+            }
+            Ok(Box::new(app))
+        });
+        match crash::contained(|| eframe::run_native(APP_TITLE, options, create)) {
+            Ok(Ok(())) => return,
+            Ok(Err(e)) => errors.push(format!("{renderer:?}: {e}")),
             Err(e) => errors.push(format!("{renderer:?}: {e}")),
         }
     }

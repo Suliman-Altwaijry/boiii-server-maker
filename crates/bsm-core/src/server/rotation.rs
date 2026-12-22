@@ -31,9 +31,11 @@ fn last_game_file(env: &Env) -> PathBuf {
 }
 
 /// The last finished game the server wrote into its log, as `<id>;<map>`.
+/// This is asked every two seconds and the log grows for weeks, so only its
+/// end is read.
 fn last_game_in_log(env: &Env) -> Option<String> {
-    let bytes = fs::read(crate::scores::log_file(&env.server_dir)).ok()?;
-    let games = crate::scores::parse_log(&String::from_utf8_lossy(&bytes));
+    let end = fsutil::read_end(&crate::scores::log_file(&env.server_dir), 256 * 1024).ok()?;
+    let games = crate::scores::parse_log(&end);
     games.last().map(|g| format!("{};{}", g.id, g.map))
 }
 
