@@ -23,8 +23,9 @@ How to use it
 3. Press "Start server". The first time this also sets everything up; the
    header then shows Starting and, after up to a minute, Running.
    If it says the server files are missing, the Setup page opens: press
-   "Install through Steam" (easiest), wait for Steam to finish, and press
-   Start server again. Without the Steam client use "Download with
+   "Install through Steam" (easiest) and leave the window open. It lights up
+   in the taskbar when Steam has finished, and offers to go on from there.
+   Without the Steam client use "Download with
    steamcmd": type your Steam login name in the box first; the password is
    typed in steamcmd's own window, never in this program. With the Steam
    mobile app, approve the sign-in on your phone straight away; if it times

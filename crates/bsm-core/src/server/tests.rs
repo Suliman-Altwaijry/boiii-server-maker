@@ -97,6 +97,7 @@ fn a_setup_that_was_cut_off_is_finished_by_the_next_one() {
     fs::write(env.zone_dir().join("core_common.ff"), &cut).unwrap();
     assert!(!env.has_server_files());
 
+    server_files_at_hand(&env).expect("Steam has them");
     run_setup(&env, no_download(), &|_| {}).unwrap();
     assert!(env.has_server_files());
     assert_eq!(fs::read(env.zone_dir().join("zm_zod.ff")).unwrap(), big);
@@ -124,6 +125,7 @@ fn an_unfinished_steam_install_is_waited_for() {
     let env = env_of(&f, Settings::default());
     let error = run_setup(&env, no_download(), &|_| {}).unwrap_err().to_string();
     assert!(error.contains("Steam has not finished"), "{error}");
+    assert_eq!(server_files_at_hand(&env).unwrap_err().to_string(), error);
     assert!(format_checks(&checks(&env)).contains("Steam has not finished"));
     assert!(!env.has_server_files());
 
@@ -878,6 +880,7 @@ fn missing_server_files_is_reported_as_such() {
         Err(Error::NeedServerFiles(_)) => {}
         other => panic!("expected NeedServerFiles, got {other:?}"),
     }
+    assert!(matches!(server_files_at_hand(&env), Err(Error::NeedServerFiles(_))));
     assert!(checks(&env).iter().any(|c| c.name == "Server files" && c.state == CheckState::Missing));
 }
 

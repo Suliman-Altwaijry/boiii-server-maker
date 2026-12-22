@@ -23,6 +23,12 @@ const REPORT_COPIED: &str = "The report is on the clipboard. Paste it into your 
     Passwords, account names, your Windows user name, internet addresses and player ids were taken out. \
     Player names can still be in the server's output, so read it before you post it.";
 
+const FILES_HERE: &str = "Everything that was missing is on this PC now. Go on?\n\n\
+    The first start puts the files in place, which can take a few minutes.";
+
+const NO_STEAM: &str = "\"Install through Steam\" needs the Steam program, and it was not found on this PC. \
+    Install it from store.steampowered.com, or use \"Download with steamcmd\" below: that works without it.";
+
 /// Steam's app id of "Call of Duty: Black Ops III - Unranked Dedicated Server".
 const SERVER_APP_ID: u32 = 545990;
 
@@ -32,6 +38,8 @@ pub enum Action {
     Start,
     /// Start if needed, and open the server to the internet.
     GoPublic,
+    /// The server files have come: offer to go on with what needed them.
+    GoOn,
     /// Close it to the internet again; the server keeps running.
     GoPrivate,
     Stop,
@@ -113,7 +121,10 @@ impl App {
 
     pub(crate) fn perform(&mut self, ctx: &egui::Context, action: Action) {
         match action {
-            Action::Start => self.run_job(ctx, "Start server", start_job),
+            Action::Start => {
+                self.wants_public = false;
+                self.run_job(ctx, "Start server", start_job);
+            }
             Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| public::stop(env, log).map(drop)),
             Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
                 server::stop(env, log)?;
@@ -155,7 +166,23 @@ impl App {
                     Err(e) => self.dialog = Some(Dialog::notice("Start with Windows", e.to_string())),
                 }
             }
+            Action::GoOn => {
+                let (public, wake) = (self.wants_public, ctx.clone());
+                let title = if public { "Go public" } else { "Start server" };
+                self.run_job(ctx, title, move |env, log, tx| {
+                    if !ask(tx, &wake, "The server files are here", FILES_HERE.into(), title) {
+                        log(&format!("The server files are here. \"{title}\" goes on from there."));
+                        return Ok(());
+                    }
+                    if public {
+                        go_public_job(env, log, tx, &wake)
+                    } else {
+                        start_job(env, log, tx)
+                    }
+                });
+            }
             Action::GoPublic => {
+                self.wants_public = true;
                 let wake = ctx.clone();
                 self.run_job(ctx, "Go public", move |env, log, tx| go_public_job(env, log, tx, &wake));
             }
@@ -240,14 +267,17 @@ impl App {
                 self.toast(format!("{label} copied"));
             }
 
+            Action::SteamInstall if !steam::has_client() => {
+                self.dialog = Some(Dialog::notice("Steam is not on this PC", NO_STEAM));
+            }
             Action::SteamInstall => {
                 open_url(&format!("steam://install/{SERVER_APP_ID}"));
                 self.log.push(
                     "Asked Steam to install \"Call of Duty: Black Ops III - Unranked Dedicated Server\" \
-                     (free tool, about 5 GB). When Steam has finished, press Start server."
+                     (free tool, about 5 GB). This window tells you when Steam has finished."
                         .into(),
                 );
-                self.toast("Steam was asked to install the server tool");
+                self.toast("Steam asks where to put it. This window tells you when it is done");
             }
             Action::Steamcmd => self.download_with_steamcmd(ctx),
             Action::PickServerDir => {
@@ -493,17 +523,12 @@ fn ensure_setup(
     options: SetupOptions,
     log: &dyn Fn(&str),
     tx: &Sender<Message>,
-    then: &str,
 ) -> Result<bool, Error> {
-    Ok(or_get_server_files(server::run_setup(env, options, log), tx, then)?.is_some())
+    Ok(or_get_server_files(server::run_setup(env, options, log), tx)?.is_some())
 }
 
 /// Turns "the server files are missing" into instructions on the Setup page (None).
-fn or_get_server_files<T>(
-    result: Result<T, Error>,
-    tx: &Sender<Message>,
-    then: &str,
-) -> Result<Option<T>, Error> {
+fn or_get_server_files<T>(result: Result<T, Error>, tx: &Sender<Message>) -> Result<Option<T>, Error> {
     match result {
         Ok(done) => Ok(Some(done)),
         Err(Error::NeedServerFiles(why)) => {
@@ -511,8 +536,9 @@ fn or_get_server_files<T>(
             let _ = tx.send(Message::Info(
                 "Server files needed".into(),
                 format!(
-                    "{why}\n\nOn the Setup page use \"Install through Steam\" (easiest), wait for Steam \
-                     to finish, then {then}"
+                    "{why}\n\nOn the Setup page use \"Install through Steam\" (easiest) and leave this window \
+                     open: it tells you when Steam has finished, and goes on from there. Without the Steam \
+                     client use \"Download with steamcmd\"."
                 ),
             ));
             Ok(None)
@@ -529,13 +555,12 @@ fn setup_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, repair: bool) 
         server::stop(env, log)?;
     }
     let options = SetupOptions { repair, ..SetupOptions::default() };
-    let then = "start again. Without the Steam client use \"Download with steamcmd\".";
-    ensure_setup(env, options, log, tx, then).map(drop)
+    ensure_setup(env, options, log, tx).map(drop)
 }
 
 fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
     // Setup is quick when everything is in place, so Start always makes sure of it.
-    if !ensure_setup(env, SetupOptions::default(), log, tx, "press Start again.")? {
+    if !ensure_setup(env, SetupOptions::default(), log, tx)? {
         return Ok(());
     }
     // Start is for your own network: a port left open by a crash is closed.
@@ -550,6 +575,10 @@ fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
 }
 
 fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
+    // First, because without them there is nothing to agree to.
+    if or_get_server_files(server::server_files_at_hand(env), tx)?.is_none() {
+        return Ok(());
+    }
     let plan = public::plan(env, true, log);
     if let Some(question) = plan.question() {
         if !ask(tx, wake, "Go public", question, "Go public") {
@@ -557,7 +586,7 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
             return Ok(());
         }
     }
-    let done = or_get_server_files(public::go(env, &plan, log), tx, "press Go public again.")?;
+    let done = or_get_server_files(public::go(env, &plan, log), tx)?;
     let Some(report) = done else { return Ok(()) };
 
     log(report.title());
@@ -634,7 +663,8 @@ fn steamcmd_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui
     loop {
         log("steamcmd is running in its own window...");
         if let Some(dir) = steamcmd::run_once(&exe, &root, &env.settings.steam_user, true)? {
-            log(&format!("Server files downloaded to {}. Press Start server.", dir.display()));
+            log(&format!("Server files downloaded to {}.", dir.display()));
+            let _ = tx.send(Message::FilesCame);
             return Ok(());
         }
         let retry = format!("The server files are not complete yet.\n\n{}", steamcmd::what_went_wrong(&root));

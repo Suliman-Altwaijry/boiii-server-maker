@@ -5,7 +5,7 @@
 //! applies at the start of the next frame.
 
 use crate::actions::ask;
-use crate::shell::open_url;
+use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::left_out::{self, LeftOut};
@@ -16,6 +16,7 @@ use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Seen, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
+use bsm_core::steam::ServerTool;
 use bsm_core::{
     antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
 };
@@ -61,6 +62,10 @@ pub enum Message {
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
     Addresses(Vec<net::Addr>),
+    /// How far Steam is with the server files.
+    Tool(ServerTool),
+    /// The server files have come.
+    FilesCame,
     /// A job failed; shown as a dialog and logged.
     Error(String),
     /// A notice with a title, shown as a dialog.
@@ -103,6 +108,8 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
         ready,
+        server_files: env.has_server_files(),
+        tool: ServerTool::find(&env.libraries),
     }
 }
 
@@ -254,6 +261,31 @@ impl App {
         });
     }
 
+    /// While the server files are missing: looks whether Steam has them now.
+    pub(crate) fn start_steam_look(&self, ctx: egui::Context) {
+        let (tx, needs_files) = (self.tx.clone(), self.needs_files.clone());
+        std::thread::spawn(move || {
+            let mut before = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if !needs_files.load(Ordering::Relaxed) {
+                    before = None;
+                    continue;
+                }
+                let Ok(tool) = crash::contained(ServerTool::look) else { continue };
+                if before == Some(tool) {
+                    continue;
+                }
+                let news = if tool.has_come(before) { Message::FilesCame } else { Message::Tool(tool) };
+                before = Some(tool);
+                if tx.send(news).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
     /// Reads what the server writes, while the Log page shows it.
     pub(crate) fn start_server_log(&self, ctx: egui::Context) {
         let (tx, visible) = (self.tx.clone(), self.server_log_visible.clone());
@@ -360,6 +392,7 @@ impl App {
                         self.tab = Tab::Setup;
                     }
                     self.discovered = true;
+                    self.needs_files.store(!discovery.server_files, Ordering::Relaxed);
                     self.discovery = discovery;
                 }
                 Message::Status(status) => {
@@ -396,11 +429,32 @@ impl App {
                 Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),
                 Message::Error(e) => {
                     self.log.push(format!("ERROR: {e}"));
+                    call_for_attention(self.window);
                     self.dialog = Some(Dialog::notice("That did not work", e));
                 }
-                Message::Info(title, text) => self.dialog = Some(Dialog::notice(title, text)),
+                Message::Info(title, text) => {
+                    call_for_attention(self.window);
+                    self.dialog = Some(Dialog::notice(title, text));
+                }
                 Message::AskYesNo { title, text, yes, no, reply } => {
-                    self.dialog = Some(Dialog { title, text, yes, no: Some(no), reply: Some(reply) })
+                    call_for_attention(self.window);
+                    self.dialog = Some(Dialog { title, text, yes, no: Some(no), reply: Some(reply) });
+                }
+                Message::Tool(tool) if tool == self.discovery.tool => {}
+                // The checklist says how far it is.
+                Message::Tool(tool) => {
+                    self.discovery.tool = tool;
+                    self.refresh(ctx);
+                }
+                Message::FilesCame => {
+                    call_for_attention(self.window);
+                    // Somebody who read that the files are missing, and went to
+                    // Steam, has left that notice open.
+                    if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
+                        self.dialog = None;
+                    }
+                    self.files_came = true;
+                    self.refresh(ctx);
                 }
                 Message::Clipboard(text) => ctx.copy_text(text),
                 Message::NetFindings(findings) => {

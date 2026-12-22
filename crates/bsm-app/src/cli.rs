@@ -284,6 +284,9 @@ fn missing_files(e: Error) -> Result<i32, Error> {
 
 /// Exit codes: 0 open to the internet, 2 cancelled or files missing, 3 running but not reachable.
 fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> {
+    if let Err(e) = server::server_files_at_hand(env) {
+        return missing_files(e);
+    }
     let plan = public::plan(env, change_firewall, &log);
     if let Some(question) = plan.question() {
         println!("\n{question}");

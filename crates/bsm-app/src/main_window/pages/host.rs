@@ -8,6 +8,7 @@ use crate::widgets::*;
 use crate::{icons, App, Tab};
 use bsm_core::content::{self, Kind};
 use bsm_core::saves::{self, Save};
+use bsm_core::steam::ServerTool;
 use eframe::egui::{self, Color32, RichText, Rounding};
 
 const ROTATION_HINT: &str = "Several maps one after another: when a game ends, the server loads the next \
@@ -64,8 +65,15 @@ impl App {
         let map = self.discovery.map_title(&self.settings.map);
         let running = self.running();
         let joined = !self.players.is_empty();
+        let files = match self.discovery.tool {
+            _ if self.discovery.server_files => "Setup gets what is still missing.",
+            ServerTool::NotThere => "Free on Steam, about 5 GB. Needed once.",
+            ServerTool::Installing => "Steam is not done yet. This window tells you when it is.",
+            ServerTool::Installed => "Steam has them. Setup puts them in place.",
+        };
+        let files = if ready { "Free on Steam, about 5 GB. Needed once." } else { files };
         let steps = [
-            (ready, "Get the server files", "Free on Steam, about 5 GB. Needed once.".to_string()),
+            (ready, "Get the server files", files.to_string()),
             (map_there, "Pick a map", if map_there { map } else { "Choose what you want to play.".into() }),
             (running, "Start the server", "Start server for your home, Go public for the internet.".into()),
             (joined, "Invite your friends", "They paste one command into the game.".into()),

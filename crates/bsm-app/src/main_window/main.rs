@@ -39,7 +39,9 @@ use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
+use bsm_core::steam::ServerTool;
 use bsm_core::{autostart, content, crash, net, paths, sent_invite, update, APP_TITLE, VERSION};
+use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
 use std::collections::HashMap;
@@ -51,6 +53,7 @@ use std::time::Instant;
 use theme::{apply_style, BG, WARN};
 use widgets::icon_label;
 use widgets::keyboard;
+use windows_sys::Win32::Foundation::HWND;
 
 /// The window icon; the same artwork is embedded in the .exe by `build.rs`.
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
@@ -81,6 +84,10 @@ struct Discovery {
     game_dir: Option<PathBuf>,
     /// Server files, client and Zombies files are in place.
     ready: bool,
+    /// The server files alone are.
+    server_files: bool,
+    /// How far Steam is with them.
+    tool: ServerTool,
 }
 
 impl Discovery {
@@ -136,6 +143,8 @@ impl Dialog {
 }
 
 struct App {
+    /// This window, for Windows itself.
+    window: HWND,
     /// Settings as edited in the window.
     settings: Settings,
     /// Settings as last written to disk; compared with `settings` to autosave.
@@ -217,6 +226,12 @@ struct App {
     saves: Vec<Save>,
     /// Actions named on the command line (`--do start`), carried out once the window is ready.
     queued: Vec<String>,
+    /// Tells the watcher that the server files are not on this PC yet.
+    needs_files: Arc<AtomicBool>,
+    /// They have come since: time to go on.
+    files_came: bool,
+    /// What the server files were needed for: Go public, and not Start server.
+    wants_public: bool,
 }
 
 impl App {
@@ -238,7 +253,12 @@ impl App {
             "log" => Tab::Log,
             _ => Tab::Host,
         };
+        let window = match cc.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as HWND,
+            _ => std::ptr::null_mut(),
+        };
         let mut app = App {
+            window,
             saved: settings.clone(),
             settings,
             tab,
@@ -292,10 +312,14 @@ impl App {
                 let args: Vec<String> = std::env::args().collect();
                 args.windows(2).filter(|w| w[0] == "--do").map(|w| w[1].to_lowercase()).collect()
             },
+            needs_files: Arc::default(),
+            files_came: false,
+            wants_public: false,
         };
         app.start_status_poller(cc.egui_ctx.clone());
         app.start_server_log(cc.egui_ctx.clone());
         app.start_update_look(cc.egui_ctx.clone());
+        app.start_steam_look(cc.egui_ctx.clone());
         app.refresh(&cc.egui_ctx);
         app
     }
@@ -427,6 +451,10 @@ impl App {
     /// for shortcuts and scripts. Runs one queued action whenever the window is idle.
     fn run_queued_action(&mut self, ctx: &egui::Context) {
         let idle = self.discovered && self.busy.is_none() && self.dialog.is_none();
+        if idle && std::mem::take(&mut self.files_came) && !self.running() {
+            self.perform(ctx, Action::GoOn);
+            return;
+        }
         if !idle || self.queued.is_empty() {
             return;
         }

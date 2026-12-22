@@ -5,6 +5,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::server::{Check, CheckState};
+use bsm_core::steam::ServerTool;
 use bsm_core::update;
 use eframe::egui::{self, RichText};
 
@@ -13,6 +14,11 @@ const REPAIR_HINT: &str = "Compares every game file with its source and replaces
 
 const SERVER_TOOL: &str =
     "The free Steam tool \"Call of Duty: Black Ops III - Unranked Dedicated Server\". Needed once.";
+
+const EASIEST: &str = "Easiest. This window tells you when Steam has finished.";
+
+const INSTALLING: &str =
+    "Steam has not finished yet: see Downloads in Steam. This window tells you when it has.";
 
 const STEAMCMD_HINT: &str = "Without the Steam client: steamcmd. Only your login name goes here; \
     the password is typed in steamcmd's own window.";
@@ -91,12 +97,13 @@ impl App {
 
     fn server_files_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
+        let installing = self.discovery.tool == ServerTool::Installing;
         muted(ui, SERVER_TOOL);
         ui.horizontal(|ui| {
             if button_if(ui, idle, icons::DOWNLOAD, "Install through Steam").clicked() {
                 actions.push(Action::SteamInstall);
             }
-            muted(ui, "Easiest. When Steam has finished, press Start server.");
+            muted_beside(ui, if installing { INSTALLING } else { EASIEST });
         });
 
         ui.separator();
