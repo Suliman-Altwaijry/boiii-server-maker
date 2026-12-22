@@ -36,7 +36,7 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - The classic window: "Go public" with No and with Yes, the invite, "Stop server" closing the port, starting again without a script that ended the map, and using it again.
 - All pages of the main window as Windows' accessibility interface (UI Automation) sees them: every button, switch and input has a name. With the Tab key: past greyed-out buttons, along a page longer than the window, in a question, in the map gallery and back. Narrator itself was not listened to.
 - The firewall query on a real Windows 11 PC, and adding the rule once on that PC, whose settings let administrator commands through without a question. The rule had the right program, direction and protocol, and was removed again.
-- The release workflow, rehearsed in a fresh clone on the test PC: every step of `release.yml` but the installation of Rust, with a stand-in for GitHub's `gh` that only wrote down what it was asked. GitHub itself has not run it.
+- The release workflow, rehearsed in a fresh clone on the test PC: every step of `release.yml` but the installation of Rust, with a stand-in for GitHub's `gh` that only wrote down what it was asked. GitHub itself has not run it. The setup program that came out of it, with a trial number, updated an installed 0.51.0 with its window open: the new window came up, and a file that the new version does not have was gone.
 
 **Go public, not tested**
 
