@@ -53,6 +53,7 @@
 
 **Changed**
 
+- `LICENSES.txt` goes with the programs: the license of this project, and those of the icons and of every library that is built in.
 - **A new icon**: a zombie climbs over the server. It is drawn twice, once in full and once with less in it for 16 to 32 pixels, so it stays readable in the title bar and in lists. After an update, the shortcuts show it at once.
 - Presets also remember the game rules and the script mods.
 - "Mods" and "Game rules" have pages of their own; "Cheats" is called "Mod menu".

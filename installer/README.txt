@@ -396,7 +396,7 @@ that is running is stopped, and its port on the router is closed.
 The server folder and settings are kept; delete
 %LOCALAPPDATA%\BoiiiServerMaker yourself if you do not want them.
 
-The icons are Google's Material Icons (Apache License 2.0, see
-LICENSE-icons.txt).
+LICENSES.txt has the license of this program, and those of the icons (Google's
+Material Icons) and the libraries in it.
 
 Not affiliated with Activision, Treyarch, Valve or the BOIII project.

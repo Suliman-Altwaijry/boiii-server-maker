@@ -4485,6 +4485,7 @@ name = "xtask"
 version = "0.51.0"
 dependencies = [
  "bsm-core",
+ "serde_json",
  "zip",
 ]
 

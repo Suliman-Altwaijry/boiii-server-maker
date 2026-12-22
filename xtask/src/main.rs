@@ -1,6 +1,8 @@
-//! Build helper: `cargo xtask package`
+//! Build helper.
 //!
-//! Builds the release programs and produces, in `dist\`:
+//! `cargo xtask version 0.52.0` gives the next release its number.
+//! `cargo xtask notes` prints what is new in it, for GitHub.
+//! `cargo xtask package` builds the release programs and produces, in `dist\`:
 //!
 //! * `BoiiiServerMakerSetup.exe`: the setup program with a zip of the files
 //!   to install appended to it.
@@ -8,6 +10,9 @@
 //!
 //! The installer contains only this project's own programs and a readme.
 //! No game files, no BOIII client.
+
+mod licenses;
+mod release;
 
 use std::fs;
 use std::io::{Cursor, Write};
@@ -26,13 +31,16 @@ const PORTABLE_OUTPUT: &str = "BoiiiServerMaker-portable.zip";
 
 fn main() {
     let task = std::env::args().nth(1).unwrap_or_default();
-    // Optional second argument: file name of the installer inside dist\.
-    let output = std::env::args().nth(2).unwrap_or_else(|| OUTPUT.to_string());
+    let word = std::env::args().nth(2);
+    // For `package`: the file name of the installer inside dist\.
+    let output = word.clone().unwrap_or_else(|| OUTPUT.to_string());
     let result = match task.as_str() {
         "package" if !output.contains(['/', '\\']) && output.to_lowercase().ends_with(".exe") => {
             package(&output)
         }
-        _ => Err("usage: cargo xtask package [InstallerFileName.exe]".to_string()),
+        "notes" => release::notes(&workspace_root()).map(|notes| print!("{notes}")),
+        "version" => release::set_version(&workspace_root(), &word.unwrap_or_default()),
+        _ => Err("usage: cargo xtask package [InstallerFileName.exe] | version NUMBER | notes".to_string()),
     };
     if let Err(e) = result {
         eprintln!("error: {e}");
@@ -139,11 +147,7 @@ fn zip_programs(root: &Path, release: &Path, layout: Layout) -> Result<Vec<u8>, 
     }
     let readme = root.join("installer").join("README.txt");
     files.push(("README.txt".into(), fs::read(&readme).map_err(|e| format!("{}: {e}", readme.display()))?));
-    let licence = root.join("assets").join("icons").join("LICENSE.txt");
-    files.push((
-        "LICENSE-icons.txt".into(),
-        fs::read(&licence).map_err(|e| format!("{}: {e}", licence.display()))?,
-    ));
+    files.push(("LICENSES.txt".into(), licenses::text(root)?.into_bytes()));
     if layout == Layout::Portable {
         files.push(("portable.txt".into(), Vec::new()));
     }

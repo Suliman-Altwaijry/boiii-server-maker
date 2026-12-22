@@ -194,7 +194,7 @@ The installer also updates the copy that is there, in its own folder and with th
 | `assets/branding` | App icon and banner sources (SVG/HTML) with the rendered PNG/ICO files; see `render.py`. |
 | `crates/bsm-app` | Main desktop interface (`src/main_window`), classic fallback (`src/classic.rs`), and CLI (`src/cli.rs`). |
 | `crates/bsm-setup` | Per-user installer and uninstaller. |
-| `xtask` | Release build and installer packaging. |
+| `xtask` | Release build, installer packaging, version number, release notes and licenses. |
 | `installer/README.txt` | User guide bundled with the installer. |
 | `docs` | Testing notes, publishing checklist, and the pictures of this page. |
 | `docs/menu-selftest` | Integration helpers for a bot in an actual game server. |
