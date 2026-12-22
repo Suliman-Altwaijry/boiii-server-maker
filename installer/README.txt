@@ -311,6 +311,14 @@ a server that is running goes on. For the portable version, stop the server,
 close the window and unpack the new zip over the old files.
 Setup > New versions of this app has the switch, and "Look now".
 
+New versions of BOIII
+---------------------
+BOIII updates itself, but only when it starts. A server that runs for weeks
+would keep its old version, and after some updates friends with the new one
+cannot join ("Invalid protocol"). While a server runs, this program looks at
+BOIII's list of files every six hours. When there is a new version it says
+so, and starts the server again as soon as nobody is playing.
+
 If your antivirus program blocks boiii.exe
 ------------------------------------------
 BOIII changes the game while it runs, and some scanners take that for

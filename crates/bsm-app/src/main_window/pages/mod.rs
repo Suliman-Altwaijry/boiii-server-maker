@@ -512,7 +512,7 @@ impl App {
         let Some(newer) = here.or(self.newer.first()) else { return };
         let mut text = newer.explain();
         if newer.here {
-            text.push_str(" That happens by itself when nobody is playing.");
+            text.push_str(" The restart comes by itself when nobody is playing.");
         }
         notice(ui, icons::DOWNLOAD, &text, WARN, |ui| {
             if newer.here {
