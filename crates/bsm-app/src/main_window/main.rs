@@ -26,7 +26,7 @@ mod widgets;
 
 use actions::Action;
 use background::Message;
-use bsm_core::content::Item;
+use bsm_core::content::{Item, Needed};
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -305,6 +305,10 @@ impl App {
     /// The way in for players on the internet, while the server runs.
     fn open_to_internet(&self) -> Option<&Opening> {
         self.public.as_ref().filter(|_| self.running())
+    }
+
+    fn needed_by_players(&self) -> Needed {
+        content::needed(&self.discovery.maps, &self.discovery.mods, &self.settings)
     }
 
     /// The command a friend pastes into the game console.

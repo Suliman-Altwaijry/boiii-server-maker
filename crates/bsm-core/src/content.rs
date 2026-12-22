@@ -29,6 +29,77 @@ pub fn official_title(name: &str) -> Option<&'static str> {
     OFFICIAL_MAPS.iter().find(|(map, _)| *map == name).map(|(_, title)| *title)
 }
 
+/// The add-on (DLC) of the game that a map belongs to. BOIII does not let
+/// anybody join who does not have the map. None: everybody with the game has
+/// it, or it is no map of the game.
+pub fn add_on(map: &str) -> Option<&'static str> {
+    Some(match map {
+        "zm_factory" => "The Giant Zombies Map",
+        "zm_castle" => "Awakening",
+        "zm_island" => "Eclipse",
+        "zm_stalingrad" => "Descent",
+        "zm_genesis" => "Salvation",
+        "zm_cosmodrome" | "zm_theater" | "zm_moon" | "zm_prototype" | "zm_tomb" | "zm_temple"
+        | "zm_sumpf" | "zm_asylum" => "Zombies Chronicles",
+        _ => return None,
+    })
+}
+
+/// An add-on of the game that players of a server need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddOn {
+    pub name: &'static str,
+    /// The titles of the maps that need it.
+    pub maps: Vec<&'static str>,
+}
+
+impl AddOn {
+    /// `the add-on "Awakening" (for Der Eisendrache)`
+    pub fn words(&self) -> String {
+        format!("the add-on \"{}\" (for {})", self.name, self.maps.join(", "))
+    }
+}
+
+/// What players need to join a server, besides the game and BOIII.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needed {
+    pub add_ons: Vec<AddOn>,
+    /// Workshop maps and the mod, as title and id.
+    pub workshop: Vec<(String, String)>,
+}
+
+/// What players of a server with these settings need. `maps` and `mods` are
+/// the ones on this PC.
+pub fn needed(maps: &[Item], mods: &[Item], s: &crate::settings::Settings) -> Needed {
+    let mut add_ons: Vec<AddOn> = Vec::new();
+    for map in s.play_list() {
+        let (Some(name), Some(title)) = (add_on(&map), official_title(&map)) else { continue };
+        match add_ons.iter_mut().find(|known| known.name == name) {
+            Some(known) if known.maps.contains(&title) => {}
+            Some(known) => known.maps.push(title),
+            None => add_ons.push(AddOn { name, maps: vec![title] }),
+        }
+    }
+    let workshop = played(maps, mods, s).into_iter().map(|item| (item.title.clone(), item.id.clone()));
+    Needed { add_ons, workshop: workshop.collect() }
+}
+
+/// The Workshop maps and the mod of a server with these settings.
+fn played<'a>(maps: &'a [Item], mods: &'a [Item], s: &crate::settings::Settings) -> Vec<&'a Item> {
+    let play_list = s.play_list();
+    let maps = play_list
+        .iter()
+        .filter_map(|name| maps.iter().find(|m| m.kind == Kind::WorkshopMap && m.name == *name));
+    let mods = mods.iter().filter(|m| !s.mod_id.is_empty() && m.id == s.mod_id);
+    let mut items: Vec<&Item> = Vec::new();
+    for item in maps.chain(mods) {
+        if !items.iter().any(|known| known.id == item.id) {
+            items.push(item);
+        }
+    }
+    items
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     OfficialMap,
@@ -254,26 +325,14 @@ pub struct Selection {
 }
 
 impl Content {
-    /// The Workshop maps and the mod that players of this server need, as
-    /// title and id.
-    pub fn needed_by_players(&self, s: &crate::settings::Settings) -> Vec<(String, String)> {
-        self.played_by(s).into_iter().map(|item| (item.title, item.id)).collect()
+    /// What players of a server with these settings need.
+    pub fn needed_by_players(&self, s: &crate::settings::Settings) -> Needed {
+        needed(&self.maps, &self.mods, s)
     }
 
     /// The Workshop maps and the mod of a server with these settings.
     pub fn played_by(&self, s: &crate::settings::Settings) -> Vec<Item> {
-        let play_list = s.play_list();
-        let maps = play_list
-            .iter()
-            .filter_map(|name| self.maps.iter().find(|m| m.kind == Kind::WorkshopMap && m.name == *name));
-        let mods = self.mods.iter().filter(|m| !s.mod_id.is_empty() && m.id == s.mod_id);
-        let mut items: Vec<Item> = Vec::new();
-        for item in maps.chain(mods) {
-            if !items.iter().any(|known| known.id == item.id) {
-                items.push(item.clone());
-            }
-        }
-        items
+        played(&self.maps, &self.mods, s).into_iter().cloned().collect()
     }
 }
 
@@ -395,6 +454,26 @@ mod tests {
         );
         assert_eq!(clean_title("2^10 is big"), "20 is big");
         assert_eq!(clean_title("a^b"), "a^b");
+    }
+
+    #[test]
+    fn players_need_the_add_ons_of_all_maps_of_a_server() {
+        for (map, title) in OFFICIAL_MAPS {
+            assert_eq!(add_on(map).is_none(), map == "zm_zod", "{title}");
+        }
+        assert_eq!(add_on("zm_town"), None, "a Workshop map");
+
+        let mut s = crate::settings::Settings { map: "zm_zod".into(), ..Default::default() };
+        assert_eq!(needed(&[], &[], &s), Needed::default());
+        s.rotation = ["zm_moon", "zm_castle", "zm_zod", "zm_tomb", "zm_moon"].map(String::from).to_vec();
+        let words: Vec<String> = needed(&[], &[], &s).add_ons.iter().map(AddOn::words).collect();
+        assert_eq!(
+            words,
+            [
+                "the add-on \"Zombies Chronicles\" (for Moon, Origins)",
+                "the add-on \"Awakening\" (for Der Eisendrache)"
+            ]
+        );
     }
 
     #[test]

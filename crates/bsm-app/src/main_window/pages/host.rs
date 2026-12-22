@@ -6,7 +6,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab};
-use bsm_core::content::Kind;
+use bsm_core::content::{self, Kind};
 use bsm_core::saves::{self, Save};
 use eframe::egui::{self, Color32, RichText, Rounding};
 
@@ -142,9 +142,15 @@ impl App {
                             actions.push(Action::OpenWorkshop(item.id.clone()));
                         }
                     }
-                    Some(_) => {
-                        chip(ui, icons::GAME, "Official map", MUTED);
-                    }
+                    Some(_) => match content::add_on(&map) {
+                        Some(add_on) => {
+                            chip(ui, icons::GAME, &format!("DLC: {add_on}"), MUTED)
+                                .on_hover_text("An add-on of the game. Every player needs it from Steam.");
+                        }
+                        None => {
+                            chip(ui, icons::GAME, "Official map", MUTED);
+                        }
+                    },
                     None if self.discovered => {
                         chip(ui, icons::WARNING, "Not on this PC", WARN);
                     }

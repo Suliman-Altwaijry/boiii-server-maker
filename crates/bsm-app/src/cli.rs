@@ -1,6 +1,7 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
 use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
@@ -45,7 +46,7 @@ Boiii Server Maker - command line
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
-  bsm join                   Show the connect commands for friends and network advice
+  bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
                              --follow also the next ones, until Ctrl+C
   bsm report                 Show what a bug report needs, without passwords, account
@@ -703,6 +704,10 @@ fn run() -> Result<i32, Error> {
                 net::join_help(port, &env.settings.password, &net::addresses()).replace("\r\n", "\n")
             );
             println!("TO SEND TO FRIENDS\n\n{}", message_for_friends(&env, port).replace("\r\n", "\n"));
+            let running = status.state != State::Stopped;
+            let reach = Reach::of(&env.settings, running, running && public::current(&env).is_some());
+            let needed = env.content().needed_by_players(&env.settings);
+            println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));
             Ok(0)
         }
         "fetch-server" => {

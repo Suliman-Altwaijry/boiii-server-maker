@@ -7,7 +7,6 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
-use bsm_core::content::Content;
 use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
@@ -204,10 +203,8 @@ impl App {
             Action::CopyMessage => {
                 let s = &self.settings;
                 let map = self.discovery.map_title(&s.map);
-                let content =
-                    Content { maps: self.discovery.maps.clone(), mods: self.discovery.mods.clone() };
-                let items = content.needed_by_players(s);
-                ctx.copy_text(net::message_for_friends(&s.server_name, &map, &self.invite(), &items));
+                let needed = self.needed_by_players();
+                ctx.copy_text(net::message_for_friends(&s.server_name, &map, &self.invite(), &needed));
                 self.toast("Message copied. Paste it into your chat");
             }
             Action::Favorite => self.add_favorite(),

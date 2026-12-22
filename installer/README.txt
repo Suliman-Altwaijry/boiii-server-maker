@@ -287,6 +287,17 @@ folder with the right size but damaged content. Stop the server and press
 file with the Steam install and the game and replaces the damaged ones.
 Your own settings, logs and player data are left alone.
 
+If a friend cannot get in
+-------------------------
+Ask what BOIII says to them, and look for it on the Friends page under "A
+friend cannot get in?" (or: bsm join). The usual reasons:
+- "No response": the server is not running, or not open to the internet.
+- "Missing DLC map": every map except Shadows of Evil needs an add-on (DLC)
+  of the game or a Workshop download. "Copy a message for friends" lists
+  what your map needs.
+- "Invalid sub-protocol": BOIII is older on one side. It updates itself when
+  it starts, so both of you start again.
+
 Playing on the same PC: the server uses UDP port 27017 by default and the
 game uses another one, so both can run together. Change "UDP port" if 27017
 is taken.

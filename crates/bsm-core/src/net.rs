@@ -1,5 +1,6 @@
 //! Server query, port checks and the addresses friends can use to join.
 
+use crate::content::Needed;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -163,22 +164,33 @@ pub fn connect_to(address: &str, password: &str) -> String {
 }
 
 /// What to send to somebody who has never joined: what they need, and how.
-/// `items` are the Workshop map and mod with their ids.
-pub fn message_for_friends(server: &str, map: &str, command: &str, items: &[(String, String)]) -> String {
+pub fn message_for_friends(server: &str, map: &str, command: &str, needed: &Needed) -> String {
     let mut text = format!(
         "Join my Black Ops III Zombies server \"{server}\" ({map})\r\n\r\n\
          1. You need Black Ops III on Steam and the BOIII client: {}\r\n",
         crate::download::CLIENT_PAGE
     );
     let mut step = 2;
-    if !items.is_empty() {
-        text.push_str("2. Get this in the Steam Workshop (BOIII also offers it when you join):\r\n");
-        for (title, id) in items {
+    if !needed.add_ons.is_empty() {
+        let these = if needed.add_ons.len() == 1 { "this add-on" } else { "these add-ons" };
+        text.push_str(&format!(
+            "{step}. You need {these} (DLC) of the game from Steam, or BOIII does not let you in:\r\n"
+        ));
+        for add_on in &needed.add_ons {
+            text.push_str(&format!("   {} (for {})\r\n", add_on.name, add_on.maps.join(", ")));
+        }
+        step += 1;
+    }
+    if !needed.workshop.is_empty() {
+        text.push_str(&format!(
+            "{step}. Get this in the Steam Workshop (BOIII also offers it when you join):\r\n"
+        ));
+        for (title, id) in &needed.workshop {
             text.push_str(&format!(
                 "   {title}: https://steamcommunity.com/sharedfiles/filedetails/?id={id}\r\n"
             ));
         }
-        step = 3;
+        step += 1;
     }
     text.push_str(&format!(
         "{step}. Start BOIII, press ~ in the main menu, paste this and press Enter:\r\n\r\n{command}\r\n"
@@ -256,13 +268,20 @@ mod tests {
     #[test]
     fn friends_get_all_they_need() {
         let command = connect_to("1.2.3.4:27017", "brains");
-        let plain = message_for_friends("Ali's", "The Giant", &command, &[]);
+        let plain = message_for_friends("Ali's", "The Giant", &command, &Needed::default());
         assert!(plain.contains("\"Ali's\" (The Giant)") && plain.contains("\r\n2. Start BOIII"), "{plain}");
         assert!(plain.ends_with("\r\npassword brains; connect 1.2.3.4:27017\r\n"));
-        let items = [("TOWN".to_string(), "1624257987".to_string())];
-        let more = message_for_friends("Ali's", "TOWN", &command, &items);
+        let mut needed =
+            Needed { workshop: vec![("TOWN".into(), "1624257987".into())], ..Default::default() };
+        let more = message_for_friends("Ali's", "TOWN", &command, &needed);
         assert!(more.contains("TOWN: https://steamcommunity.com/sharedfiles/filedetails/?id=1624257987\r\n"));
-        assert!(more.contains("\r\n3. Start BOIII"));
+        assert!(more.contains("\r\n2. Get this") && more.contains("\r\n3. Start BOIII"), "{more}");
+        let maps = vec!["Moon", "Origins"];
+        needed.add_ons.push(crate::content::AddOn { name: "Zombies Chronicles", maps });
+        let all = message_for_friends("Ali's", "Moon", &command, &needed);
+        assert!(all.contains("\r\n2. You need this add-on"), "{all}");
+        assert!(all.contains("\r\n   Zombies Chronicles (for Moon, Origins)\r\n3. Get this"), "{all}");
+        assert!(all.contains("\r\n4. Start BOIII"), "{all}");
     }
 
     #[test]

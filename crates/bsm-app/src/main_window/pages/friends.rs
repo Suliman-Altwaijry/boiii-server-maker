@@ -4,6 +4,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::joining::{self, Reach};
 use bsm_core::net::{self, AddrKind};
 use bsm_core::netcheck::{self, Level};
 use eframe::egui::{self, RichText};
@@ -27,6 +28,9 @@ const LIST_HINT: &str = "While the server is public, everybody can find it in th
 const FORWARDED_HINT: &str = "For a router without UPnP or NAT-PMP, after you have forwarded the server's \
     UDP port to this PC there. Go public then asks the router nothing.";
 const LIST_TUNNEL_HINT: &str = "Not with a tunnel: the list can only show the address of this PC.";
+
+const CANNOT_JOIN_HINT: &str =
+    "What does BOIII say to them, at the top of the screen or in the console (~ key)?";
 
 const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, where to get the map and \
     the mod, and the command.";
@@ -54,6 +58,7 @@ impl App {
         card(ui, icons::MAIL, "Invite", |ui| self.invite_card(ui, actions));
         card(ui, icons::PUBLIC, "Play over the internet", |ui| self.public_card(ui, actions));
         card(ui, icons::NETWORK, "Can friends reach me?", |ui| self.net_check_card(ui, actions));
+        card(ui, icons::PERSON, "A friend cannot get in?", |ui| self.cannot_join_card(ui));
         card(ui, icons::TUNNEL, "Tunnel address (Playit)", |ui| self.tunnel_card(ui, actions));
     }
 
@@ -111,6 +116,14 @@ impl App {
             }
             muted_beside(ui, MESSAGE_HINT);
         });
+        let add_ons = self.needed_by_players().add_ons;
+        if !add_ons.is_empty() {
+            let names: Vec<String> = add_ons.iter().map(|add_on| add_on.words()).collect();
+            ui.horizontal_top(|ui| {
+                named(icon_label(ui, icons::INFO, "", 15.0, MUTED), "Info");
+                muted_beside(ui, &format!("Every player needs {} from Steam.", names.join(" and ")));
+            });
+        }
 
         ui.add_space(6.0);
         let port = self.server_port();
@@ -128,6 +141,19 @@ impl App {
                 ui.label(RichText::new(command).monospace());
                 muted(ui, address_note(address.kind));
             });
+        }
+    }
+
+    fn cannot_join_card(&self, ui: &mut egui::Ui) {
+        muted(ui, CANNOT_JOIN_HINT);
+        ui.add_space(4.0);
+        let reach = Reach::of(&self.settings, self.running(), self.open_to_internet().is_some());
+        let needed = self.needed_by_players();
+        for obstacle in joining::obstacles(&self.settings, self.server_port(), reach, &needed) {
+            let seen = RichText::new(obstacle.seen).size(14.5).color(INK);
+            egui::CollapsingHeader::new(seen)
+                .id_salt(obstacle.seen)
+                .show(ui, |ui| ui.add(egui::Label::new(RichText::new(&obstacle.help).size(14.5)).wrap()));
         }
     }
 

@@ -22,6 +22,8 @@
 - The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
 - A new window: Google's Material icons, a header with the map, the players, the running time and the memory, a gallery with map pictures and search, first steps for new hosts, and a notice with "Restart now" when changes wait for a restart.
 - "Copy a message for friends": what a new player needs, where to get the map and the mod, and the command to join.
+- **It says when a map needs a DLC.** BOIII lets nobody in who does not have the add-on that the map belongs to (Awakening for Der Eisendrache, for example). The message for friends, the Host page and the Friends page now name it.
+- **"A friend cannot get in?"** on the Friends page, and in `bsm join`: pick what BOIII says to your friend, and read what to do about it. The advice fits your server: whether it is open to the internet, has a password, and which maps it plays.
 - A console line on the Log page for commands to the server, a search in the log, and a ranking of players on the Scores page.
 - Shortcuts: Ctrl+1 to Ctrl+9 for the pages, F5 looks for new maps and mods, Esc closes a question.
 - **Screen readers and the keyboard.** Every button, switch and input of the window has a name that Windows' Narrator and other screen readers can say, and a change of the server's state is announced. The Tab key reaches everything, shows where it is and scrolls along; Page Up and Page Down scroll the page.
