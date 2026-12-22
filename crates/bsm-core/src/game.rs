@@ -106,7 +106,8 @@ pub fn launch(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Lau
     Ok(Launched { pid: child.id(), plan, already_running: false })
 }
 
-/// Where the game keeps its favourite servers: one `address:port` per line.
+/// Where the game keeps its favourite servers: one `address:port` per line, each
+/// with a plain line feed (`server_list.cpp`).
 pub fn favorites_file(game_dir: &std::path::Path) -> PathBuf {
     game_dir.join("boiii_players").join("user").join("favorite_servers.txt")
 }
@@ -125,12 +126,12 @@ pub fn add_favorite_line(file: &std::path::Path, endpoint: &str) -> Result<bool>
     if let Some(parent) = file.parent() {
         io_ctx(std::fs::create_dir_all(parent), "create", parent)?;
     }
-    let new_line = if existing.is_empty() || existing.ends_with(b"\n") { "" } else { "\r\n" };
+    let new_line = if existing.is_empty() || existing.ends_with(b"\n") { "" } else { "\n" };
     let added = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(file)
-        .and_then(|mut f| f.write_all(format!("{new_line}{endpoint}\r\n").as_bytes()));
+        .and_then(|mut f| f.write_all(format!("{new_line}{endpoint}\n").as_bytes()));
     io_ctx(added, "write", file)?;
     Ok(true)
 }
@@ -254,20 +255,20 @@ mod tests {
         let f = fake(true, true, false, s);
         let file = favorites_file(&f.game);
         assert_eq!(add_favorite(&f.env).unwrap(), (true, "127.0.0.1:27030".to_string()));
-        assert_eq!(fs::read_to_string(&file).unwrap(), "127.0.0.1:27030\r\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "127.0.0.1:27030\n");
         assert_eq!(add_favorite(&f.env).unwrap(), (false, "127.0.0.1:27030".to_string()));
 
         // A file the game wrote without a final line break, with a friend's server in it.
         fs::write(&file, "51.2.3.4:27017").unwrap();
         assert!(add_favorite_line(&file, "127.0.0.1:27030").unwrap());
-        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\r\n127.0.0.1:27030\r\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\n127.0.0.1:27030\n");
         assert!(!add_favorite_line(&file, "51.2.3.4:27017").unwrap());
 
         // It cannot be read: the list stays as it is.
         let held = fsutil::open_alone(&file).unwrap();
         assert!(add_favorite_line(&file, "127.0.0.1:1").is_err());
         drop(held);
-        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\r\n127.0.0.1:27030\r\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\n127.0.0.1:27030\n");
 
         let none = fake(false, false, false, Settings::default());
         assert!(matches!(add_favorite(&none.env), Err(Error::NeedGame(_))));
