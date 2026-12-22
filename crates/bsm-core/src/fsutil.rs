@@ -121,18 +121,25 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     let Ok(bytes) = read(path) else {
         return T::default();
     };
-    parse_json(&bytes).unwrap_or_else(|| {
-        let mut kept = path.as_os_str().to_os_string();
-        kept.push(".corrupt");
-        let _ = fs::copy(path, kept);
+    parse_json(&bytes).unwrap_or_else(|_| {
+        keep_damaged(path, &bytes);
         T::default()
     })
 }
 
-pub fn parse_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+/// Keeps what is in a damaged file next to it, once.
+pub fn keep_damaged(path: &Path, bytes: &[u8]) {
+    let mut kept = path.as_os_str().to_os_string();
+    kept.push(".corrupt");
+    if !fs::read(&kept).is_ok_and(|before| before == bytes) {
+        let _ = fs::write(kept, bytes);
+    }
+}
+
+pub fn parse_json<T: DeserializeOwned>(bytes: &[u8]) -> serde_json::Result<T> {
     // Some editors put an invisible mark in front of the text.
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-    serde_json::from_slice(text).ok()
+    serde_json::from_slice(text)
 }
 
 /// True for junctions and symbolic links (the entry itself, not its target).

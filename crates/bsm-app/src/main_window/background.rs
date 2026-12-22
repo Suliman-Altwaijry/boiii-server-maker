@@ -89,6 +89,8 @@ pub enum Message {
     Saves(Vec<saves::Save>),
     /// The settings file is not what it was: this window wrote it, or somebody else.
     SettingsFile,
+    /// What is wrong with it, if it cannot be read.
+    Damage(Option<String>),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
@@ -167,6 +169,7 @@ impl App {
         let mut last_newer = Vec::new();
         let mut last_mended = None;
         let mut last_file = None;
+        let (mut last_damage, mut told_damage) = (None, None);
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -210,6 +213,13 @@ impl App {
                 let _ = tx.send(Message::SettingsFile);
                 last_file = file;
             }
+            // Not at the first look: it may be written just now.
+            let damage = Settings::damage(&env.data_dir);
+            if damage == last_damage && damage != told_damage {
+                let _ = tx.send(Message::Damage(damage.clone()));
+                told_damage = damage.clone();
+            }
+            last_damage = damage;
 
             let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
                 let started = proc::since_1970(process.created);
@@ -388,9 +398,13 @@ impl App {
             self.dialog = Some(Dialog::notice("Check the settings", e.to_string()));
             return;
         }
-        if let Err(e) = settings.save(&paths::data_dir()) {
-            self.dialog = Some(Dialog::notice(APP_TITLE, e.to_string()));
-            return;
+        // One that cannot be read stays until there is something new to save.
+        let data = paths::data_dir();
+        if settings != self.on_disk || !Settings::file(&data).is_file() {
+            if let Err(e) = settings.save(&data) {
+                self.dialog = Some(Dialog::notice(APP_TITLE, e.to_string()));
+                return;
+            }
         }
         self.on_disk = settings.clone();
         self.saved = settings.clone();
@@ -540,6 +554,7 @@ impl App {
                     self.toast("A finished game was added to the scoreboard");
                 }
                 Message::SettingsFile => self.follow_file(),
+                Message::Damage(damage) => self.damage = damage,
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;

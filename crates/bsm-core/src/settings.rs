@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The most maps in a rotation.
@@ -304,19 +305,54 @@ impl Settings {
         data_dir.join("settings.json")
     }
 
-    /// Missing file gives defaults. An unreadable file is kept as
-    /// `settings.json.corrupt` and replaced by defaults so the tool still starts.
+    /// The settings as they were the last time that the file could be read.
+    fn last_good(data_dir: &Path) -> PathBuf {
+        data_dir.join("settings-last-good.json")
+    }
+
+    /// A missing file gives the defaults. A damaged one is kept as
+    /// `settings.json.corrupt`, and the settings from before that are used: a
+    /// server that is started again must not lose its password.
     pub fn load(data_dir: &Path) -> Settings {
-        let mut settings: Settings = fsutil::load_json(&Self::file(data_dir));
+        let (path, last_good) = (Self::file(data_dir), Self::last_good(data_dir));
+        let mut settings: Settings = match fsutil::read(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Settings::default(),
+            Err(_) => fsutil::load_json(&last_good),
+            Ok(text) => match fsutil::parse_json(&text) {
+                Ok(settings) => {
+                    if !fsutil::read(&last_good).is_ok_and(|before| before == text) {
+                        let _ = fsutil::write_whole(&last_good, &String::from_utf8_lossy(&text));
+                    }
+                    settings
+                }
+                Err(_) => {
+                    fsutil::keep_damaged(&path, &text);
+                    fsutil::load_json(&last_good)
+                }
+            },
+        };
         settings.sanitize();
         settings
+    }
+
+    /// What is wrong with the file, if it cannot be read.
+    pub fn damage(data_dir: &Path) -> Option<String> {
+        let why = match fsutil::read(&Self::file(data_dir)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return None,
+            Err(e) => e.to_string(),
+            Ok(text) => fsutil::parse_json::<Settings>(&text).err()?.to_string(),
+        };
+        Some(format!(
+            "settings.json cannot be read ({why}). The settings from before that are used, and the next change \
+             writes the file again. What is in it now is kept in settings.json.corrupt."
+        ))
     }
 
     /// What is in the file now. None if there is none, or if it cannot be read,
     /// for example because somebody is just editing it.
     pub fn read(data_dir: &Path) -> Option<Settings> {
         let text = fsutil::read(&Self::file(data_dir)).ok()?;
-        let mut settings: Settings = fsutil::parse_json(&text)?;
+        let mut settings: Settings = fsutil::parse_json(&text).ok()?;
         settings.sanitize();
         Some(settings)
     }
@@ -492,6 +528,35 @@ mod tests {
         fs::write(Settings::file(dir.path()), "{ not json").unwrap();
         assert_eq!(Settings::load(dir.path()), Settings::default());
         assert!(dir.path().join("settings.json.corrupt").exists());
+    }
+
+    #[test]
+    fn a_damaged_file_does_not_cost_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, file) = (dir.path(), Settings::file(dir.path()));
+        assert!(Settings::damage(data).is_none(), "there is none yet");
+        let good = Settings { password: "zombies".into(), port: 27030, ..Default::default() };
+        good.save(data).unwrap();
+        assert_eq!(Settings::load(data), good);
+        assert!(Settings::damage(data).is_none());
+
+        // Edited by hand, and a comma is gone.
+        let text = fs::read_to_string(&file).unwrap().replacen(',', "", 1);
+        fs::write(&file, &text).unwrap();
+        assert_eq!(Settings::load(data), good);
+        let why = Settings::damage(data).unwrap();
+        assert!(why.contains("line 3") && why.contains("settings.json.corrupt"), "{why}");
+        assert_eq!(fs::read_to_string(data.join("settings.json.corrupt")).unwrap(), text);
+
+        // The next save is good again, and is what counts from then on.
+        let new = Settings { port: 27031, ..good };
+        new.save(data).unwrap();
+        assert_eq!(Settings::load(data), new);
+        fs::write(&file, "").unwrap();
+        assert_eq!(Settings::load(data), new);
+        // Whoever deletes the file wants to begin anew.
+        fs::remove_file(&file).unwrap();
+        assert_eq!(Settings::load(data), Settings::default());
     }
 
     #[test]

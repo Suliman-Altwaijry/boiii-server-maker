@@ -133,6 +133,8 @@ Run these commands from the installed application folder in PowerShell:
 
 Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow`, and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
 
+You can edit `settings.json` there by hand, also while the window is open. If it cannot be read afterwards, the app says in which line, and goes on with the settings from before.
+
 For portable mode, create an empty `portable.txt` beside the executables. The app then uses a `data` folder beside them. Set `BSM_DATA_DIR` to override either location, including for isolated testing.
 
 SteamCMD sign-in takes place in its own window. The app requests the account name; passwords and Steam Guard approval are handled by SteamCMD.

@@ -86,6 +86,8 @@ pub enum Action {
     LetFriendsIn,
     /// The user does not want that now.
     LeaveFirewall,
+    /// Write the settings again over a file that cannot be read.
+    MendSettings,
     NetCheck,
     /// Put what a helper needs to know on the clipboard.
     Report,
@@ -269,6 +271,10 @@ impl App {
             }
             Action::Favorite => self.add_favorite(),
             Action::LeaveFirewall => self.kept_out = false,
+            Action::MendSettings => match self.on_disk.save(&paths::data_dir()) {
+                Ok(()) => self.damage = None,
+                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
+            },
             Action::LetFriendsIn => self.run_job(ctx, "Let friends in", |env, log, tx| {
                 let (title, text) = match public::let_players_in(env, log)? {
                     Answer::Added => {

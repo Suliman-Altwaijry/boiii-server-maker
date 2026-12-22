@@ -455,6 +455,9 @@ fn names_of(choices: &[rules::Choice]) -> String {
 
 fn run() -> Result<i32, Error> {
     let data = paths::data_dir();
+    if let Some(damage) = Settings::damage(&data) {
+        eprintln!("Note: {damage}\n");
+    }
     let mut settings = Settings::load(&data);
     let args = parse(&mut settings).map_err(Error::other)?;
     settings.sanitize();

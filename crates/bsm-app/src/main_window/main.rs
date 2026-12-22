@@ -192,6 +192,8 @@ struct App {
     saved: Settings,
     /// What the settings file had in it when this window last wrote or read it.
     on_disk: Settings,
+    /// What is wrong with the settings file, if it cannot be read.
+    damage: Option<String>,
     /// The settings were changed elsewhere, so the maps and mods may be others.
     look_again: bool,
     /// Why the edited settings cannot be saved yet, shown under the page.
@@ -319,6 +321,7 @@ impl App {
         let mut app = App {
             window,
             on_disk: settings.clone(),
+            damage: None,
             look_again: false,
             saved: settings.clone(),
             settings,

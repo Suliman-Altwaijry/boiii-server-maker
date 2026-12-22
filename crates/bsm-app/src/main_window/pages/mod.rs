@@ -532,6 +532,14 @@ impl App {
     /// Says what a restart of the server would mend: a map that ended, parts
     /// that are left out, or settings that it does not follow yet.
     pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if let Some(damage) = &self.damage {
+            notice(ui, icons::WARNING, damage, WARN, |ui| {
+                let hint = "Writes the settings that this window shows into the file.";
+                if button(ui, icons::SAVE, "Write it now").on_hover_text(hint).clicked() {
+                    actions.push(Action::MendSettings);
+                }
+            });
+        }
         if let Some(culprit) = self.culprit() {
             return self.culprit_notice(ui, culprit, actions);
         }
