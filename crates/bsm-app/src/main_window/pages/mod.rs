@@ -81,9 +81,10 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let icon = egui::Image::from_bytes("bytes://window-icon.png", ICON_PNG);
-                ui.add(icon.fit_to_exact_size(egui::vec2(40.0, 40.0)).rounding(Rounding::same(8.0)));
+                ui.add(icon.fit_to_exact_size(egui::vec2(48.0, 48.0)));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
                     ui.label(RichText::new("Boiii").size(21.0).strong().color(Color32::WHITE));
                     ui.label(RichText::new("Server Maker").size(14.0).color(MUTED));
                 });

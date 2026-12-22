@@ -198,6 +198,8 @@ fn install(opts: &Options) -> Result<bool, String> {
         let _ = key.set_value("EstimatedSize", &(size_kb as u32));
     }
 
+    show_new_icons();
+
     // Windows of the old version are closed and opened again as the new one.
     let data = paths::data_dir();
     let unseen = background::is_on(&data);
@@ -231,6 +233,14 @@ fn install(opts: &Options) -> Result<bool, String> {
         let _ = window.spawn();
     }
     Ok(still_open.is_empty())
+}
+
+/// Explorer remembers the picture of every program and shortcut, and would show
+/// that of the old version until the next sign-in.
+fn show_new_icons() {
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    // SAFETY: this event takes no items, so nothing is read from the pointers.
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
 }
 
 /// Clears the folder that the program was in before it was moved. What the

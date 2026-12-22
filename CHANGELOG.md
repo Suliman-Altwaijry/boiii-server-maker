@@ -51,6 +51,7 @@
 
 **Changed**
 
+- **A new icon**: a zombie climbs over the server. It is drawn twice, once in full and once with less in it for 16 to 32 pixels, so it stays readable in the title bar and in lists. After an update, the shortcuts show it at once.
 - Presets also remember the game rules and the script mods.
 - "Mods" and "Game rules" have pages of their own; "Cheats" is called "Mod menu".
 - The window needs half the memory (about 180 MB instead of 360 on a laptop with two graphics cards), and leaves the faster card to the game.

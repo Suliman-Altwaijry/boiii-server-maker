@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- icon.svg for 16 to 32 pixels: the same picture without its details. -->
+  <defs>
+    <radialGradient id="fire" cx="0.5" cy="0.42" r="0.62">
+      <stop offset="0" stop-color="#FF7A1A"/>
+      <stop offset="0.6" stop-color="#C2410C"/>
+      <stop offset="1" stop-color="#5A1B07"/>
+    </radialGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D6D1AC"/>
+      <stop offset="1" stop-color="#77745A"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="1024" height="1024" rx="210" fill="url(#fire)"/>
+  <!-- head -->
+  <path d="M512 56 C716 56 850 170 856 330 C858 410 836 500 760 560 L748 720 L276 720 L264 560 C188 500 166 410 168 330 C174 170 308 56 512 56 Z" fill="url(#skin)"/>
+  <!-- eyes -->
+  <path d="M200 296 L492 400 C492 512 436 556 356 552 C262 546 196 440 200 296 Z" fill="#0A0503"/>
+  <path d="M824 296 L532 400 C532 512 588 556 668 552 C762 546 828 440 824 296 Z" fill="#0A0503"/>
+  <ellipse cx="356" cy="444" rx="92" ry="68" fill="#FF8A00"/>
+  <ellipse cx="668" cy="444" rx="92" ry="68" fill="#FF8A00"/>
+  <ellipse cx="356" cy="444" rx="52" ry="42" fill="#FFF2A0"/>
+  <ellipse cx="668" cy="444" rx="52" ry="42" fill="#FFF2A0"/>
+  <!-- mouth -->
+  <path d="M340 596 L684 596 L700 720 L324 720 Z" fill="#1A0403"/>
+  <path d="M360 600 H436 V672 L398 690 L360 672 Z M474 600 H550 V672 L512 690 L474 672 Z M588 600 H664 V672 L626 690 L588 672 Z" fill="#F2E8C2"/>
+  <!-- server -->
+  <rect x="64" y="716" width="896" height="256" rx="56" fill="#24262B"/>
+  <rect x="64" y="716" width="896" height="40" rx="20" fill="#8B8F98"/>
+  <rect x="168" y="826" width="430" height="64" rx="20" fill="#6B707A"/>
+  <circle cx="796" cy="858" r="60" fill="#4BE88B"/>
+</svg>

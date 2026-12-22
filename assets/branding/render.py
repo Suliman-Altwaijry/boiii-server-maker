@@ -1,9 +1,10 @@
 """Render the branding sources in this folder into the files the project uses.
 
-    icon.svg     -> icon.png (256 px, used for the window icon)
-                    icon.ico (16-256 px, embedded into the .exe files)
-    banner.html  -> banner.png (2560 x 1280, shown at the top of the README)
-                    social-preview.png (1280 x 640, for GitHub's social preview)
+    icon.svg        -> icon.png (96 px, shown inside the window)
+                       icon.ico (40-256 px, embedded into the .exe files)
+    icon-small.svg  -> icon.ico (16-32 px, where details would be mud)
+    banner.html     -> banner.png (2560 x 1280, shown at the top of the README)
+                       social-preview.png (1280 x 640, for GitHub's social preview)
 
 Needs Google Chrome or Microsoft Edge (used headless to draw the SVG/HTML with
 the Windows fonts) and Pillow (`pip install pillow`). Run it from anywhere:
@@ -24,6 +25,8 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+SMALL = 32  # up to this size icon-small.svg is drawn
+IN_WINDOW = 96  # twice the size it is shown at, which shrinks without noise
 
 BROWSER_CANDIDATES = [
     r"C:\Program Files\Google\Chrome\Application\chrome.exe",
@@ -68,20 +71,25 @@ def screenshot(browser: str, page: Path, out: Path, width: int, height: int, sca
         sys.exit(f"The browser did not write {out}")
 
 
-def render_icon(browser: str, work: Path) -> None:
+def draw_svg(browser: str, work: Path, name: str) -> Image.Image:
     # A wrapper page, so the SVG fills the window exactly at the size we ask for.
-    wrapper = work / "icon.html"
+    wrapper = work / f"{name}.html"
     wrapper.write_text(
         "<!doctype html><style>html,body{margin:0;background:transparent}"
-        f"img{{display:block;width:1024px;height:1024px}}</style><img src='{(HERE / 'icon.svg').as_uri()}'>",
+        f"img{{display:block;width:1024px;height:1024px}}</style><img src='{(HERE / f'{name}.svg').as_uri()}'>",
         encoding="utf-8",
     )
-    full = work / "icon-1024.png"
+    full = work / f"{name}-1024.png"
     screenshot(browser, wrapper, full, 1024, 1024)
+    return Image.open(full).convert("RGBA")
 
-    master = Image.open(full).convert("RGBA")
-    frames = [master.resize((size, size), Image.Resampling.LANCZOS) for size in ICO_SIZES]
-    frames[-1].save(HERE / "icon.png", optimize=True)
+
+def render_icon(browser: str, work: Path) -> None:
+    detailed, small = (draw_svg(browser, work, name) for name in ("icon", "icon-small"))
+    frames = [
+        (small if size <= SMALL else detailed).resize((size, size), Image.Resampling.LANCZOS) for size in ICO_SIZES
+    ]
+    detailed.resize((IN_WINDOW, IN_WINDOW), Image.Resampling.LANCZOS).save(HERE / "icon.png", optimize=True)
     frames[-1].save(HERE / "icon.ico", sizes=[(s, s) for s in ICO_SIZES], append_images=frames[:-1])
 
 

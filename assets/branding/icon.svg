@@ -1,65 +1,181 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
   <!--
-    Boiii Server Maker app icon.
+    Boiii Server Maker app icon: a zombie climbs up from behind the server.
     Source of truth for icon.png / icon.ico; regenerate them with
-    assets/branding/render.py after editing this file.
+    assets/branding/render.py after editing this file. Up to 32 pixels
+    icon-small.svg takes its place, which leaves out the details.
   -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1F2A3C"/>
-      <stop offset="1" stop-color="#0A0D13"/>
+      <stop offset="0" stop-color="#4A1C0A"/>
+      <stop offset="0.6" stop-color="#2A110A"/>
+      <stop offset="1" stop-color="#0D0807"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.55">
-      <stop offset="0" stop-color="#3A86FF" stop-opacity="0.38"/>
-      <stop offset="1" stop-color="#3A86FF" stop-opacity="0"/>
+    <radialGradient id="fire" cx="0.5" cy="0.4" r="0.6">
+      <stop offset="0" stop-color="#FF7A1A" stop-opacity="0.95"/>
+      <stop offset="0.5" stop-color="#E2500F" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#7A1E05" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="unit" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#3B475E"/>
-      <stop offset="1" stop-color="#232B3A"/>
+    <linearGradient id="skin" x1="0.35" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#B4B08F"/>
+      <stop offset="0.45" stop-color="#7D7C62"/>
+      <stop offset="1" stop-color="#3B392D"/>
     </linearGradient>
-    <linearGradient id="unitTop" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#5A9BFF"/>
-      <stop offset="1" stop-color="#2A6AE0"/>
+    <linearGradient id="bone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8E8566"/>
+      <stop offset="0.35" stop-color="#E6DCB4"/>
+      <stop offset="1" stop-color="#A8986A"/>
     </linearGradient>
-    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#4BE08F"/>
-      <stop offset="1" stop-color="#1E9658"/>
+    <radialGradient id="eye" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.3" stop-color="#FFF3B0"/>
+      <stop offset="0.62" stop-color="#FFB81C"/>
+      <stop offset="1" stop-color="#FF6200"/>
+    </radialGradient>
+    <radialGradient id="shine" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFB02E" stop-opacity="0.95"/>
+      <stop offset="0.4" stop-color="#FF7300" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FF5A00" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6A6D73"/>
+      <stop offset="0.12" stop-color="#3D4046"/>
+      <stop offset="1" stop-color="#17181B"/>
     </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
-      <feDropShadow dx="0" dy="18" stdDeviation="18" flood-color="#000" flood-opacity="0.45"/>
+    <linearGradient id="finger" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#57543F"/>
+      <stop offset="0.45" stop-color="#A9A583"/>
+      <stop offset="1" stop-color="#45422F"/>
+    </linearGradient>
+    <filter id="rot" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.018 0.026" numOctaves="4" seed="11"/>
+      <feColorMatrix values="0 0 0 0 0.10  0 0 0 0 0.07  0 0 0 0 0.04  2.6 0 0 0 -1.05"/>
     </filter>
+    <filter id="soft"><feGaussianBlur stdDeviation="9"/></filter>
+    <filter id="softer"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity="0.8"/>
+    </filter>
+    <clipPath id="tile"><rect x="32" y="32" width="960" height="960" rx="216"/></clipPath>
+    <path id="head" d="M512 132 C656 132 768 204 784 318 C790 360 778 398 764 426 L786 486 C784 528 756 556 732 586 L712 660 L690 760 L334 760 L312 660 L292 586 C268 556 240 528 238 486 L260 426 C246 398 234 360 240 318 C256 204 368 132 512 132 Z"/>
+    <clipPath id="face"><use xlink:href="#head"/></clipPath>
+
+    <!-- the left half of the face; the right one is its mirror image -->
+    <g id="half">
+      <!-- temple -->
+      <path d="M232 280 C268 318 292 372 284 430 L230 480 Z" fill="#1E1C15" fill-opacity="0.6" filter="url(#soft)"/>
+      <!-- hollow cheek -->
+      <path d="M262 552 L352 588 L398 612 L386 700 L340 770 L290 700 Z" fill="#0F0D09" fill-opacity="0.88" filter="url(#soft)"/>
+      <!-- cheekbone -->
+      <path d="M246 494 C280 548 350 574 424 566 L460 588 C408 612 330 600 288 572 C264 552 248 524 246 494 Z" fill="#A5A07E" fill-opacity="0.75"/>
+      <!-- socket -->
+      <path d="M262 424 C300 392 404 398 492 482 C494 546 436 584 368 574 C300 562 254 504 262 424 Z" fill="#050302"/>
+      <!-- brow -->
+      <path d="M244 420 C290 340 412 336 512 448 L504 512 C424 430 326 412 262 462 Z" fill="#56533F"/>
+      <path d="M250 412 C296 342 408 338 506 446" fill="none" stroke="#CDC8A2" stroke-width="13" stroke-linecap="round" stroke-opacity="0.8"/>
+      <path d="M262 460 C326 412 424 430 502 508" fill="none" stroke="#0C0A06" stroke-width="12" stroke-linecap="round"/>
+      <!-- nose, or what is left of it -->
+      <path d="M512 516 C500 520 474 576 470 600 C482 612 500 606 512 592 Z" fill="#0B0504"/>
+      <!-- folds beside the mouth -->
+      <path d="M452 604 C420 616 392 640 384 690" fill="none" stroke="#1A1710" stroke-width="13" stroke-linecap="round"/>
+      <!-- wrinkles -->
+      <path d="M488 404 C480 384 480 366 490 342" fill="none" stroke="#38362A" stroke-width="10" stroke-linecap="round"/>
+    </g>
   </defs>
 
   <!-- Tile -->
   <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
-  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#glow)"/>
-  <rect x="33.5" y="33.5" width="957" height="957" rx="214.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="3"/>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#fire)"/>
 
-  <!-- Server stack -->
-  <g filter="url(#shadow)">
-    <!-- top unit: the live server -->
-    <rect x="212" y="236" width="600" height="160" rx="40" fill="url(#unitTop)"/>
-    <rect x="212" y="236" width="600" height="80" rx="40" fill="#FFFFFF" fill-opacity="0.10"/>
-    <circle cx="300" cy="316" r="26" fill="#FFFFFF"/>
-    <rect x="370" y="300" width="250" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.35"/>
-    <rect x="660" y="300" width="64" height="32" rx="16" fill="#FFFFFF" fill-opacity="0.35"/>
+  <g clip-path="url(#tile)">
+    <!-- embers -->
+    <g fill="#FFB347">
+      <circle cx="150" cy="330" r="9"/><circle cx="196" cy="206" r="6"/><circle cx="118" cy="488" r="6"/>
+      <circle cx="858" cy="250" r="8"/><circle cx="904" cy="420" r="6"/><circle cx="822" cy="142" r="5"/>
+      <circle cx="262" cy="120" r="5"/><circle cx="886" cy="560" r="8"/><circle cx="172" cy="590" r="5"/>
+    </g>
 
-    <!-- middle unit -->
-    <rect x="212" y="432" width="600" height="160" rx="40" fill="url(#unit)"/>
-    <circle cx="300" cy="512" r="26" fill="#34C77B"/>
-    <rect x="370" y="496" width="250" height="32" rx="16" fill="#8996AE" fill-opacity="0.45"/>
-    <rect x="660" y="496" width="64" height="32" rx="16" fill="#8996AE" fill-opacity="0.45"/>
+    <!-- Head -->
+    <g transform="translate(0 -44)">
+    <use xlink:href="#head" fill="none" stroke="#FF8A2B" stroke-width="16" filter="url(#soft)"/>
+    <use xlink:href="#head" fill="url(#skin)"/>
+    <g clip-path="url(#face)">
+      <rect x="230" y="100" width="564" height="690" filter="url(#rot)" opacity="0.8"/>
+      <ellipse cx="440" cy="226" rx="160" ry="70" fill="#E0DBB6" fill-opacity="0.42" filter="url(#softer)"/>
+      <use xlink:href="#half"/>
+      <use xlink:href="#half" transform="matrix(-1 0 0 1 1024 0)"/>
+      <!-- light from the left -->
+      <path d="M560 60 L820 60 L820 780 L590 780 C640 600 650 300 560 60 Z" fill="#000" fill-opacity="0.34" filter="url(#softer)"/>
+      <!-- torn scalp down to the bone -->
+      <g transform="matrix(1 0 0 0.84 0 58)">
+      <path d="M588 78 L640 128 L618 170 L668 204 L656 248 L716 262 L742 318 L800 300 L800 78 Z" fill="#3A0B07"/>
+      <path d="M612 84 L664 134 L644 172 L694 208 L686 238 L736 250 L758 292 L800 280 L800 78 Z" fill="#B9A982"/>
+      <path d="M690 118 L712 168 L700 196 L742 228 M712 168 L752 176" fill="none" stroke="#4B2A18" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <!-- three claw marks, for the III -->
+      <g fill="#2A0604" stroke="#8E2012" stroke-width="9" stroke-linejoin="round" transform="matrix(1 0 0 0.76 0 82)">
+        <path d="M322 178 C350 222 356 280 342 334 C318 288 308 230 322 178 Z"/>
+        <path d="M392 142 C422 194 428 262 412 326 C386 270 376 200 392 142 Z"/>
+        <path d="M464 128 C494 180 500 248 484 310 C458 256 448 186 464 128 Z"/>
+      </g>
+      <!-- mouth -->
+      <path d="M400 616 C436 592 588 592 624 616 L652 690 L640 780 L384 780 L372 690 Z" fill="#170302"/>
+      <path d="M430 700 C470 676 554 676 594 700 L600 780 L424 780 Z" fill="#6B150D" filter="url(#soft)"/>
+    </g>
+    <use xlink:href="#head" fill="none" stroke="#120E09" stroke-width="10"/>
 
-    <!-- bottom unit -->
-    <rect x="212" y="628" width="600" height="160" rx="40" fill="url(#unit)"/>
-    <circle cx="300" cy="708" r="26" fill="#34C77B"/>
-    <rect x="370" y="692" width="250" height="32" rx="16" fill="#8996AE" fill-opacity="0.45"/>
+    <!-- Eyes -->
+    <ellipse cx="386" cy="498" rx="118" ry="84" fill="url(#shine)" fill-opacity="0.8" transform="rotate(14 386 498)"/>
+    <ellipse cx="638" cy="498" rx="118" ry="84" fill="url(#shine)" fill-opacity="0.8" transform="rotate(-14 638 498)"/>
+    <ellipse cx="386" cy="500" rx="56" ry="35" fill="url(#eye)" transform="rotate(16 386 500)"/>
+    <ellipse cx="638" cy="500" rx="56" ry="35" fill="url(#eye)" transform="rotate(-16 638 500)"/>
+
+    <!-- Teeth -->
+    <g fill="url(#bone)" stroke="#1C0E08" stroke-width="7" stroke-linejoin="round">
+      <path d="M398 626 L432 614 L436 664 L418 692 L402 664 Z"/>
+      <path d="M434 614 L472 608 L472 676 L454 688 L438 672 Z"/>
+      <path d="M474 608 L511 606 L511 684 L492 694 L476 682 Z"/>
+      <path d="M513 606 L550 608 L547 670 L530 660 L513 686 Z"/>
+      <path d="M552 608 L590 614 L588 686 L570 696 L553 676 Z"/>
+      <path d="M592 614 L626 626 L622 662 L606 688 L592 666 Z"/>
+      <path d="M404 780 L410 724 L426 708 L440 730 L442 780 Z"/>
+      <path d="M446 780 L448 726 L464 714 L480 728 L480 780 Z"/>
+      <path d="M484 780 L484 738 L502 726 L518 740 L518 780 Z"/>
+      <path d="M546 780 L548 724 L562 712 L578 728 L580 780 Z"/>
+      <path d="M584 780 L586 730 L600 708 L614 726 L620 780 Z"/>
+    </g>
+    <path d="M388 626 C428 588 596 588 636 626" fill="none" stroke="#5A160D" stroke-width="20" stroke-linecap="round"/>
+    <path d="M456 690 L456 712 M572 696 L570 726" stroke="#8C1A10" stroke-width="9" stroke-linecap="round"/>
+    </g>
+
+    <!-- Server -->
+    <g filter="url(#shadow)">
+      <rect x="120" y="700" width="784" height="122" rx="20" fill="url(#steel)" stroke="#0A0A0B" stroke-width="6"/>
+      <rect x="120" y="836" width="784" height="122" rx="20" fill="url(#steel)" stroke="#0A0A0B" stroke-width="6"/>
+    </g>
+    <path d="M142 708 L882 708 M142 844 L882 844" stroke="#FF9A4A" stroke-width="5" stroke-opacity="0.65" stroke-linecap="round"/>
+    <g fill="#08080A">
+      <rect x="372" y="744" width="18" height="50" rx="6"/><rect x="402" y="744" width="18" height="50" rx="6"/><rect x="432" y="744" width="18" height="50" rx="6"/>
+      <rect x="462" y="744" width="18" height="50" rx="6"/><rect x="492" y="744" width="18" height="50" rx="6"/><rect x="522" y="744" width="18" height="50" rx="6"/>
+      <rect x="196" y="874" width="150" height="46" rx="8"/><rect x="362" y="874" width="150" height="46" rx="8"/><rect x="528" y="874" width="150" height="46" rx="8"/>
+    </g>
+    <circle cx="606" cy="769" r="34" fill="url(#shine)"/><circle cx="606" cy="769" r="14" fill="#FFB23E"/>
+    <circle cx="742" cy="897" r="34" fill="#36E27A" fill-opacity="0.2"/><circle cx="742" cy="897" r="19" fill="#4BE88B"/>
+    <circle cx="812" cy="897" r="19" fill="#FF7A1A"/>
+
+    <!-- Hands -->
+    <g filter="url(#shadow)">
+      <g id="hand" stroke="#14110B" stroke-width="8" stroke-linejoin="round">
+        <path d="M150 672 C152 650 192 648 196 672 L194 712 L200 742 L188 790 C182 806 164 806 160 790 L150 742 L154 712 Z" fill="url(#finger)"/>
+        <path d="M206 660 C208 636 250 634 254 660 L252 706 L258 740 L246 800 C240 816 220 816 216 800 L206 740 L210 706 Z" fill="url(#finger)"/>
+        <path d="M264 660 C266 636 308 634 312 660 L310 706 L316 740 L304 796 C298 812 278 812 274 796 L264 740 L268 706 Z" fill="url(#finger)"/>
+        <g fill="#CFC59A" stroke-width="6">
+          <path d="M162 772 L186 772 L178 812 Z"/><path d="M219 780 L243 780 L233 824 Z"/><path d="M277 776 L301 776 L291 820 Z"/>
+        </g>
+        <path d="M156 716 L192 716 M212 710 L250 710 M270 710 L308 710 M156 744 L194 744 M212 742 L252 742 M270 742 L310 742" stroke="#2B281C" stroke-width="7" stroke-linecap="round"/>
+      </g>
+      <use xlink:href="#hand" transform="matrix(-1 0 0 1 1024 0)"/>
+    </g>
   </g>
-
-  <!-- "Start" badge -->
-  <g filter="url(#shadow)">
-    <circle cx="742" cy="742" r="150" fill="#0E131B"/>
-    <circle cx="742" cy="742" r="124" fill="url(#badge)"/>
-    <path d="M712 672 L812 742 L712 812 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="22" stroke-linejoin="round"/>
-  </g>
+  <rect x="34" y="34" width="956" height="956" rx="214" fill="none" stroke="#FF8A2B" stroke-opacity="0.6" stroke-width="6"/>
 </svg>

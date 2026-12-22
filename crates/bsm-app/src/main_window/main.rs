@@ -55,7 +55,7 @@ use widgets::icon_label;
 use widgets::keyboard;
 use windows_sys::Win32::Foundation::HWND;
 
-/// The window icon; the same artwork is embedded in the .exe by `build.rs`.
+/// The icon at the top left; the window's own one is in the .exe (`build.rs`).
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -300,6 +300,7 @@ impl App {
             Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as HWND,
             _ => std::ptr::null_mut(),
         };
+        shell::set_icons(window);
         let mut app = App {
             window,
             saved: settings.clone(),
@@ -603,12 +604,6 @@ impl eframe::App for App {
     }
 }
 
-fn window_icon() -> Option<Arc<egui::IconData>> {
-    let image = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
-    let (width, height) = image.dimensions();
-    Some(Arc::new(egui::IconData { rgba: image.into_raw(), width, height }))
-}
-
 /// Starts the classic window when this one cannot be shown.
 fn fall_back_to_classic() {
     let classic = paths::exe_dir().join("BoiiiServerMakerClassic.exe");
@@ -659,14 +654,12 @@ fn main() {
     crash::write_down(paths::data_dir());
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
-        let mut viewport = egui::ViewportBuilder::default()
+        let viewport = egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} {VERSION}"))
             .with_inner_size([1120.0, 800.0])
             .with_min_inner_size([940.0, 620.0])
-            .with_drag_and_drop(true);
-        if let Some(icon) = window_icon() {
-            viewport = viewport.with_icon(icon);
-        }
+            .with_drag_and_drop(true)
+            .with_icon(egui::IconData::default()); // none of egui's: see `shell::set_icons`
         let options = eframe::NativeOptions { renderer, wgpu_options, viewport, ..Default::default() };
         // A mistake while it is open brings it back too: the server may need it.
         let before = errors.last().cloned();
