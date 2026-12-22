@@ -180,8 +180,10 @@ impl App {
             return;
         }
         self.tab = tab;
-        if tab == Tab::Setup {
-            self.refresh(ctx);
+        match tab {
+            Tab::Setup => self.refresh(ctx),
+            Tab::Friends => self.look_at_firewall(ctx),
+            _ => {}
         }
     }
 
@@ -449,7 +451,25 @@ impl App {
         });
     }
 
-    /// Names the Workshop map or mod that is out of date.
+    /// Friends would only see "No response", and nothing here would say why.
+    fn kept_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.";
+        notice(ui, icons::SHIELD, text, WARN, |ui| {
+            self.let_friends_in_button(ui, actions);
+            if button(ui, icons::CLOSE, "Not now").clicked() {
+                actions.push(Action::LeaveFirewall);
+            }
+        });
+    }
+
+    pub(crate) fn let_friends_in_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let hint = "Adds a rule to the Windows Firewall that lets players reach the server program \
+                    (boiii.exe), and nothing else. Windows asks for your permission first.";
+        if button_if(ui, self.busy.is_none(), icons::PERSON, "Let friends in").on_hover_text(hint).clicked() {
+            actions.push(Action::LetFriendsIn);
+        }
+    }
+
     /// The provider has given out another address.
     fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let (Some(old), Some(open)) = (&self.old_invite, self.open_to_internet()) else { return };
@@ -473,6 +493,7 @@ impl App {
         });
     }
 
+    /// Names the Workshop map or mod that is out of date.
     fn newer_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // One is enough at a time; those that only need a restart come first.
         let here = self.newer.iter().find(|newer| newer.here);
@@ -508,6 +529,9 @@ impl App {
         }
         if self.running() {
             self.mended_notice(ui, actions);
+            if self.kept_out {
+                self.kept_out_notice(ui, actions);
+            }
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }

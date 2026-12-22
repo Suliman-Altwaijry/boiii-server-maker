@@ -77,7 +77,8 @@ fn no_response(port: u16, reach: Reach) -> String {
     match reach {
         Reach::Nowhere => "The server is not running. Start it, and they try again.".into(),
         Reach::Home => "Only your home network and a VPN reach this server now. For friends anywhere else, use \
-                        \"Go public\" and send them the new invite."
+                        \"Go public\" and send them the new invite. If it is somebody in your home, the Windows Firewall \
+                        of this PC may keep them out: \"Check network\" on the Friends page tells you."
             .into(),
         Reach::Internet => "Send them the invite again: your internet address changes now and then. Somebody in \
                             your own home uses the address of this PC in your network instead, because many \

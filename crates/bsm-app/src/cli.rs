@@ -2,6 +2,7 @@
 
 use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::firewall::Answer;
 use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
@@ -21,6 +22,9 @@ Boiii Server Maker - command line
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
+  bsm firewall               Let players through the Windows Firewall, for a server at
+                             home too (bsm public does it as well). Windows asks for
+                             your permission
   bsm watch                  Look after the running server until it is stopped (Ctrl+C
                              ends this, not the server): start it again after a crash,
                              keep the router port open, change workshop maps, keep
@@ -576,6 +580,20 @@ fn run() -> Result<i32, Error> {
                 Err(e) => missing_files(e),
             }
         }
+        "firewall" => {
+            let env = Env::discover(settings);
+            if let Err(e) = server::server_files_at_hand(&env) {
+                return missing_files(e);
+            }
+            match public::let_players_in(&env, &log)? {
+                Answer::Added => println!("The Windows Firewall lets players reach the server."),
+                Answer::Declined => {
+                    println!("Nothing was changed: Windows did not get your permission.");
+                    return Ok(2);
+                }
+            }
+            Ok(0)
+        }
         "public" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
@@ -796,6 +814,9 @@ fn run() -> Result<i32, Error> {
                 if let Some(limit) = net::preferred(&addresses).and_then(|a| net::limit_of_invite(a.kind)) {
                     println!("Note: {} (bsm public)\n", limit);
                 }
+            }
+            if running && public::is_kept_from_players(&env) {
+                println!("Note: the Windows Firewall keeps everybody else out, also friends in your home. (bsm firewall)\n");
             }
             let needed = env.content().needed_by_players(&env.settings);
             println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));

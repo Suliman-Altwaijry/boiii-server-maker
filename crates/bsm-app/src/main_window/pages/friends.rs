@@ -221,5 +221,9 @@ impl App {
                 ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
             });
         }
+        // While the server runs, a notice at the top has the button.
+        if self.kept_out && !self.running() {
+            self.let_friends_in_button(ui, actions);
+        }
     }
 }

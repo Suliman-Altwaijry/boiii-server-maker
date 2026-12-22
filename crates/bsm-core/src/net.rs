@@ -305,9 +305,9 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
     s.push_str(&format!(
         "\r\nWINDOWS FIREWALL\r\nThe first time the server starts, Windows may ask whether boiii.exe may \
          communicate on the network. Choose Allow (private networks, and public if you use a VPN adapter). \
-         If you never saw the question and friends time out, add an inbound rule yourself: \
-         Windows Security > Firewall > Advanced settings > Inbound Rules > New Rule > Port > UDP {port} > Allow. \
-         \"Go public\" adds a rule for you.\r\n"
+         If you never saw the question and friends time out, press \"Let friends in\" in the window app or run \
+         bsm firewall, which add a rule, as \"Go public\" does. By hand: \
+         Windows Security > Firewall > Advanced settings > Inbound Rules > New Rule > Port > UDP {port} > Allow.\r\n"
     ));
     s.push_str(&format!(
         "\r\nOVER THE INTERNET WITHOUT A VPN\r\n\"Go public\" does this in one step: it asks your router to open the \

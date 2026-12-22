@@ -142,6 +142,13 @@ pub enum Firewall {
     Unknown(String),
 }
 
+impl Firewall {
+    /// Players on other PCs cannot reach the server, not even at home.
+    pub fn keeps_players_out(&self) -> bool {
+        matches!(self, Firewall::NoRule | Firewall::Blocked)
+    }
+}
+
 /// Reads the firewall rules that name the server program. Read-only.
 ///
 /// Only rules that matter to players are counted: inbound, for UDP, and for
@@ -282,9 +289,9 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
         Firewall::Off => out.push((Level::Info, "Windows Firewall is switched off, so it does not keep players out.".into())),
         Firewall::NoRule => out.push((
             Level::Warn,
-            format!("Windows Firewall has no allow rule for the server program on this network. Press Go public to add it, or choose Allow when Windows asks, or add an inbound rule for UDP port {} yourself.", r.server_port),
+            format!("Windows Firewall has no allow rule for the server program on this network, so nobody else can join, not even at home. Press \"Let friends in\" (or: bsm firewall) to add it, or add an inbound rule for UDP port {} yourself.", r.server_port),
         )),
-        Firewall::Blocked => out.push((Level::Warn, "Windows Firewall has a rule that BLOCKS the server program. Press Go public to replace it, or change it in Windows Security > Firewall > Advanced settings > Inbound Rules.".into())),
+        Firewall::Blocked => out.push((Level::Warn, "Windows Firewall has a rule that BLOCKS the server program, so nobody else can join, not even at home. Press \"Let friends in\" (or: bsm firewall) to replace it, or change it in Windows Security > Firewall > Advanced settings > Inbound Rules.".into())),
         Firewall::Unknown(why) => out.push((Level::Info, format!("The firewall could not be read ({why})."))),
     }
 
@@ -421,6 +428,16 @@ mod tests {
         assert_eq!(parse_firewall("allow=3 block=1"), Firewall::Blocked);
         assert_eq!(parse_firewall("allow=0 block=0 off=0"), Firewall::NoRule);
         assert_eq!(parse_firewall("allow=0 block=0 off=1"), Firewall::Off);
+        // What cannot be read is no reason to send somebody to the firewall.
+        for (said, out) in [
+            ("allow=0 block=0", true),
+            ("allow=3 block=1", true),
+            ("allow=2 block=0", false),
+            ("off=1", false),
+            ("", false),
+        ] {
+            assert_eq!(parse_firewall(said).keeps_players_out(), out, "{said}");
+        }
         assert!(matches!(parse_firewall("something went wrong"), Firewall::Unknown(_)));
     }
 

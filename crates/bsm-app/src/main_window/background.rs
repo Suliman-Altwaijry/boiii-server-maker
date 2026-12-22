@@ -55,6 +55,8 @@ pub enum Message {
     /// The internet address in the invite that the user copied, if the server
     /// is not there any more.
     OldInvite(Option<String>),
+    /// Whether the Windows Firewall keeps everybody else out.
+    KeptOut(bool),
     /// The newer version of this program, if there is one.
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
@@ -255,6 +257,36 @@ impl App {
         });
     }
 
+    /// Looks whether the Windows Firewall keeps friends out of the running
+    /// server, for somebody who is about to invite them. While it does, it looks
+    /// again: Windows asks about the server too, and may get its answer late.
+    pub(crate) fn look_at_firewall(&self, ctx: &egui::Context) {
+        let tunnel = self.settings.tunnel_address().is_some();
+        if !self.running() || tunnel || self.firewall_looked_at.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (tx, ctx, looked_at) = (self.tx.clone(), ctx.clone(), self.firewall_looked_at.clone());
+        std::thread::spawn(move || {
+            let mut told = None;
+            for _ in 0..10 {
+                let data = paths::data_dir();
+                let env = Env::new(Settings::load(&data), data, Vec::new());
+                let runs = server::status(&env).state != server::State::Stopped;
+                let kept_out = runs && public::is_kept_from_players(&env);
+                // Told once: "Not now" stays until the next look.
+                if told.replace(kept_out) != Some(kept_out) {
+                    let _ = tx.send(Message::KeptOut(kept_out));
+                    ctx.request_repaint();
+                }
+                if !kept_out {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            looked_at.store(false, Ordering::Relaxed);
+        });
+    }
+
     /// Looks once a day whether there is a newer version of this program.
     pub(crate) fn start_update_look(&self, ctx: egui::Context) {
         let tx = self.tx.clone();
@@ -427,6 +459,7 @@ impl App {
                 }
                 Message::Public(open) => self.public = open,
                 Message::OldInvite(address) => self.old_invite = address,
+                Message::KeptOut(kept_out) => self.kept_out = kept_out,
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,

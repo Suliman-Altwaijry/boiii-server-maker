@@ -185,8 +185,7 @@ pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
 impl Plan {
     /// The firewall keeps players out until a rule is added.
     fn needs_rule(&self) -> bool {
-        let closed = matches!(self.firewall, Firewall::NoRule | Firewall::Blocked);
-        closed && self.change_firewall && self.tunnel.is_none()
+        self.firewall.keeps_players_out() && self.change_firewall && self.tunnel.is_none()
     }
 
     /// Strangers can join, open the mod menu and use every cheat in it.
@@ -380,6 +379,35 @@ impl Facts {
     }
 }
 
+/// Whether the Windows Firewall keeps everybody else away from the server, also
+/// one that is for the home network only. Changes nothing. Takes a few seconds.
+pub fn is_kept_from_players(env: &Env) -> bool {
+    // A tunnel's program runs on this PC, where the firewall is not in the way.
+    env.settings.tunnel_address().is_none() && netcheck::firewall_for(&env.client_exe()).keeps_players_out()
+}
+
+/// Lets players through the Windows Firewall, without going public. Windows
+/// asks the user for permission, unless they get through already.
+pub fn let_players_in(env: &Env, log: &dyn Fn(&str)) -> Result<Answer> {
+    log("Reading the Windows firewall rules for the server...");
+    match netcheck::firewall_for(&env.client_exe()) {
+        Firewall::Allowed(_) | Firewall::Off => Ok(Answer::Added),
+        Firewall::Unknown(why) => {
+            Err(Error::Other(format!("The Windows Firewall could not be read ({why}).")))
+        }
+        closed @ (Firewall::NoRule | Firewall::Blocked) => add_rule(env, &closed, log),
+    }
+}
+
+fn add_rule(env: &Env, now: &Firewall, log: &dyn Fn(&str)) -> Result<Answer> {
+    log("Asking Windows to let players through the firewall (Windows wants your permission)...");
+    let answer = firewall::allow(&env.client_exe(), *now == Firewall::Blocked)?;
+    if answer == Answer::Added {
+        log("Windows Firewall now lets players reach the server.");
+    }
+    Ok(answer)
+}
+
 /// Lets players through the Windows Firewall when the plan says so. Never
 /// fails: a server without the rule still works at home.
 fn open_firewall(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Option<(Level, String)> {
@@ -395,12 +423,8 @@ fn open_firewall(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Option<(Level, S
         Firewall::Allowed(_) | Firewall::Off => return None,
         Firewall::NoRule | Firewall::Blocked => {}
     }
-    log("Asking Windows to let players through the firewall (Windows wants your permission)...");
-    match firewall::allow(&env.client_exe(), plan.firewall == Firewall::Blocked) {
-        Ok(Answer::Added) => {
-            log("Windows Firewall now lets players reach the server.");
-            None
-        }
+    match add_rule(env, &plan.firewall, log) {
+        Ok(Answer::Added) => None,
         Ok(Answer::Declined) => Some((
             Level::Warn,
             format!("Windows Firewall was not changed, because permission was not given. {hint}"),

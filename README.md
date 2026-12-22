@@ -40,7 +40,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Automation** | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
 
-Only **Go public** changes firewall or router settings, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
+Only **Go public** changes the router, only **Go public** and **Let friends in** change the firewall, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
 
 ## Requirements
 
@@ -116,6 +116,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe setup --map zm_zod --port 27017           # prepare the server
 .\bsm.exe start --wait 180                          # start it, for home
 .\bsm.exe public                                    # start it, open to the internet
+.\bsm.exe firewall                                  # let friends at home through the Windows Firewall
 .\bsm.exe join                                      # the invite, and help if a friend cannot get in
 .\bsm.exe watch --background                        # start it again after a crash, without a window
 .\bsm.exe players                                   # who is in the game

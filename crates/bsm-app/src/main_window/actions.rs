@@ -7,6 +7,7 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
@@ -28,6 +29,10 @@ const FILES_HERE: &str = "Everything that was missing is on this PC now. Go on?\
 
 const NO_STEAM: &str = "\"Install through Steam\" needs the Steam program, and it was not found on this PC. \
     Install it from store.steampowered.com, or use \"Download with steamcmd\" below: that works without it.";
+
+const FRIENDS_CAN_GET_IN: &str = "The Windows Firewall lets players reach the server now.";
+
+const NOT_LET_IN: &str = "Windows did not get your permission, so its firewall still keeps your friends out.";
 
 /// Steam's app id of "Call of Duty: Black Ops III - Unranked Dedicated Server".
 const SERVER_APP_ID: u32 = 545990;
@@ -77,6 +82,10 @@ pub enum Action {
     /// The invite with all that a new player needs.
     CopyMessage,
     Favorite,
+    /// Let players through the Windows Firewall.
+    LetFriendsIn,
+    /// The user does not want that now.
+    LeaveFirewall,
     NetCheck,
     /// Put what a helper needs to know on the clipboard.
     Report,
@@ -245,7 +254,7 @@ impl App {
                     Some(limit) => self.toast(format!("Invite copied. {limit}")),
                     None => self.toast("Invite copied. Friends paste it into the game console (~ key)."),
                 }
-                self.invite_was_copied();
+                self.invite_was_copied(ctx);
             }
             Action::CopyMessage => {
                 let s = &self.settings;
@@ -256,14 +265,29 @@ impl App {
                     Some(limit) => self.toast(format!("Message copied. {limit}")),
                     None => self.toast("Message copied. Paste it into your chat."),
                 }
-                self.invite_was_copied();
+                self.invite_was_copied(ctx);
             }
             Action::Favorite => self.add_favorite(),
+            Action::LeaveFirewall => self.kept_out = false,
+            Action::LetFriendsIn => self.run_job(ctx, "Let friends in", |env, log, tx| {
+                let (title, text) = match public::let_players_in(env, log)? {
+                    Answer::Added => {
+                        let _ = tx.send(Message::KeptOut(false));
+                        ("Friends can get in", FRIENDS_CAN_GET_IN)
+                    }
+                    Answer::Declined => ("Nothing was changed", NOT_LET_IN),
+                };
+                log(text);
+                let _ = tx.send(Message::Info(title.into(), text.into()));
+                Ok(())
+            }),
             Action::NetCheck => {
                 self.net_check_running = true;
                 self.run_job(ctx, "Network check", |env, log, tx| {
                     let report = netcheck::check(env, log);
                     log(&netcheck::format(&report));
+                    let kept_out = report.tunnel.is_none() && report.firewall.keeps_players_out();
+                    let _ = tx.send(Message::KeptOut(kept_out));
                     let _ = tx.send(Message::NetFindings(netcheck::findings(&report)));
                     Ok(())
                 });

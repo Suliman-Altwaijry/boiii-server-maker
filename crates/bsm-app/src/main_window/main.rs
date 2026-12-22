@@ -221,6 +221,10 @@ struct App {
     mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
+    /// The Windows Firewall keeps everybody else out, as far as that was looked at.
+    kept_out: bool,
+    /// A look at the firewall is going on.
+    firewall_looked_at: Arc<AtomicBool>,
     /// A newer version of this program.
     update: Option<String>,
     /// What had the keyboard's focus before a dialog came up.
@@ -321,6 +325,8 @@ impl App {
             newer: Vec::new(),
             mended: None,
             old_invite: None,
+            kept_out: false,
+            firewall_looked_at: Arc::default(),
             update: update::known(&data),
             left_out: Vec::new(),
             focus: None,
@@ -411,13 +417,14 @@ impl App {
     }
 
     /// The invite is on the clipboard, on its way to the friends.
-    fn invite_was_copied(&mut self) {
+    fn invite_was_copied(&mut self, ctx: &egui::Context) {
         if self.settings.tunnel_address().is_none() {
             if let Some(open) = self.open_to_internet() {
                 sent_invite::note(&paths::data_dir(), &open.address);
             }
         }
         self.old_invite = None;
+        self.look_at_firewall(ctx);
     }
 
     /// Some jobs should not end halfway, such as opening the router's port, and
