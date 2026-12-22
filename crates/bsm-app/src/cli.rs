@@ -6,7 +6,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, server_log,
-    steamcmd, Error,
+    steamcmd, update, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,7 @@ Boiii Server Maker - command line
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
                              --follow also the next ones, until Ctrl+C
+  bsm update                 Look for a newer version of this program
   bsm report                 Show what a bug report needs, without passwords, account
                              names and internet addresses
   bsm fetch-server --steam-user NAME
@@ -236,6 +237,9 @@ fn log(line: &str) {
 }
 
 fn print_status(env: &Env) -> State {
+    if let Some(version) = update::known(&env.data_dir) {
+        println!("Note: version {version} of this program is out: {}", update::page());
+    }
     println!("Data folder:   {}", env.data_dir.display());
     println!("Server folder: {}", env.server_dir.display());
     println!("{}", server::format_checks(&server::checks(env)));
@@ -617,6 +621,13 @@ fn run() -> Result<i32, Error> {
             let env = Env::discover(settings);
             if !server::next_map(&env, &log)? {
                 println!("There is no rotation that this tool switches (none set, or official maps only: the game changes those itself).");
+            }
+            Ok(0)
+        }
+        "update" => {
+            match update::look(&data)? {
+                Some(version) => println!("Version {version} is out. {}\n{}", update::HOW, update::page()),
+                None => println!("Version {} is the newest.", bsm_core::VERSION),
             }
             Ok(0)
         }

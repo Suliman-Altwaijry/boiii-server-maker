@@ -45,6 +45,7 @@ pub mod server_log;
 pub mod settings;
 pub mod steam;
 pub mod steamcmd;
+pub mod update;
 pub mod vdf;
 
 pub use error::{Error, Result};

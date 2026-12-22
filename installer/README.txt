@@ -291,6 +291,15 @@ folder with the right size but damaged content. Stop the server and press
 file with the Steam install and the game and replaces the damaged ones.
 Your own settings, logs and player data are left alone.
 
+New versions of this program
+----------------------------
+Once a day the window asks GitHub for the number of the newest version. If
+yours is older, a button below the menu opens the page with it. Nothing is
+installed by itself: run the new installer over the old version. Your settings
+stay, and a server that is running goes on. For the portable version, stop the
+server, close the window and unpack the new zip over the old files.
+Setup > New versions of this app has the switch, and "Look now".
+
 If your antivirus program blocks boiii.exe
 ------------------------------------------
 BOIII changes the game while it runs, and some scanners take that for
@@ -329,6 +338,7 @@ bsm.exe does the same from a terminal:
     bsm public
     bsm watch
     bsm log --follow
+    bsm update
     bsm report
     bsm players
     bsm kick 2

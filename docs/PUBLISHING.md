@@ -39,6 +39,8 @@
    The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip and their SHA-256 checksums. It stops if the tag and `Cargo.toml` disagree.
 4. Open the draft on GitHub, describe the changes and known limitations, and press **Publish release**.
 
+Once the release is public, the app tells everybody with an older version about it, within a day. It asks for the newest release of the `repository` in `Cargo.toml`: change that line if the project moves. Drafts and pre-releases are not announced.
+
 To publish by hand instead, create the release yourself and attach the files from `dist` rather than committing them.
 
 Verify the origin and redistribution terms of bundled third-party assets, including the community lobby script, before public distribution. Do not include game files or downloaded BOIII client binaries.

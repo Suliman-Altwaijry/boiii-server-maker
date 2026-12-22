@@ -5,6 +5,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::server::{Check, CheckState};
+use bsm_core::update;
 use eframe::egui::{self, RichText};
 
 const REPAIR_HINT: &str = "Compares every game file with its source and replaces damaged ones. \
@@ -36,6 +37,25 @@ impl App {
         card(ui, icons::DONE, "Checklist", |ui| self.checklist_card(ui, actions));
         card(ui, icons::DOWNLOAD, "Server files", |ui| self.server_files_card(ui, actions));
         card(ui, icons::FOLDER, "Folders", |ui| self.folders_card(ui, actions));
+        card(ui, icons::REFRESH, "New versions of this app", |ui| self.update_card(ui, actions));
+    }
+
+    fn update_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if let Some(version) = &self.update {
+            muted_beside(ui, &format!("Version {version} is out. {}", update::HOW));
+        }
+        let hint = "Asks GitHub for the newest version number. GitHub sees this PC's internet address, as \
+                    every website does, and the name of this app. Nothing is installed.";
+        switch_row(ui, &mut self.settings.look_for_updates, "Look once a day", hint);
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if self.update.is_some() && button(ui, icons::DOWNLOAD, "Get it").clicked() {
+                actions.push(Action::OpenUrl(update::page()));
+            }
+            if button_if(ui, self.busy.is_none(), icons::SEARCH, "Look now").clicked() {
+                actions.push(Action::LookForUpdate);
+            }
+        });
     }
 
     fn checklist_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

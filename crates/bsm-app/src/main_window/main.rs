@@ -39,7 +39,7 @@ use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, content, crash, net, paths, APP_TITLE, VERSION};
+use bsm_core::{autostart, content, crash, net, paths, update, APP_TITLE, VERSION};
 use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
 use std::collections::HashMap;
@@ -167,6 +167,8 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// A newer version of this program.
+    update: Option<String>,
     /// What had the keyboard's focus before a dialog came up.
     focus: Option<egui::Id>,
     /// The message being typed for the players.
@@ -251,6 +253,7 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            update: update::known(&data),
             left_out: Vec::new(),
             focus: None,
             message: String::new(),
@@ -289,6 +292,7 @@ impl App {
         };
         app.start_status_poller(cc.egui_ctx.clone());
         app.start_server_log(cc.egui_ctx.clone());
+        app.start_update_look(cc.egui_ctx.clone());
         app.refresh(&cc.egui_ctx);
         app
     }

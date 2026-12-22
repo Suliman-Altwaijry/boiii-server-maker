@@ -3,6 +3,7 @@ name = "bsm-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Setup, launch and status logic for a Black Ops III BOIII dedicated server"
 
 [dependencies]

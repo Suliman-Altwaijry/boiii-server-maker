@@ -16,7 +16,7 @@ use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
-use bsm_core::{antivirus, crash, net, paths, proc, saves, scores, script_mods, Error, APP_TITLE};
+use bsm_core::{antivirus, crash, net, paths, proc, saves, scores, script_mods, update, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -48,6 +48,8 @@ pub enum Message {
     StartedWith(Option<Box<Settings>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
+    /// The newer version of this program, if there is one.
+    Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
     Newer(Vec<Newer>),
     /// Mistakes in the scripts of the running server.
@@ -245,6 +247,26 @@ impl App {
         });
     }
 
+    /// Looks once a day whether there is a newer version of this program.
+    pub(crate) fn start_update_look(&self, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || loop {
+            let data = paths::data_dir();
+            let found = crash::contained(|| {
+                let wanted = Settings::load(&data).look_for_updates && update::is_due(&data);
+                wanted.then(|| update::look(&data).ok()).flatten()
+            });
+            // Without an answer (no internet, perhaps) it is asked again later.
+            if let Ok(Some(version)) = found {
+                if tx.send(Message::Update(version)).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(Duration::from_secs(60 * 60));
+        });
+    }
+
     /// Reads what the server writes, while the Log page shows it.
     pub(crate) fn start_server_log(&self, ctx: egui::Context) {
         let (tx, visible) = (self.tx.clone(), self.server_log_visible.clone());
@@ -374,6 +396,7 @@ impl App {
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
+                Message::Update(version) => self.update = version,
                 Message::ScriptErrors(errors) => {
                     if errors.len() > self.script_errors.len() {
                         self.toast("A script has a mistake. The Mods page says which one");

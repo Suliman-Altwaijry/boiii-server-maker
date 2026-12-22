@@ -13,7 +13,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
     autostart, discord, game, net, netcheck, paths, public, report, saves, script_mods, steam, steamcmd,
-    Error,
+    update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -79,6 +79,8 @@ pub enum Action {
     AutoDirs,
     Open(PathBuf),
     OpenUrl(String),
+    /// Asks now whether there is a newer version of this program.
+    LookForUpdate,
     /// The page of a Workshop item, by its id.
     OpenWorkshop(String),
     GoTo(Tab),
@@ -254,6 +256,16 @@ impl App {
             }
             Action::Open(path) => open_in_explorer(&path),
             Action::OpenUrl(url) => open_url(&url),
+            Action::LookForUpdate => self.run_job(ctx, "Looking for a newer version", |env, log, tx| {
+                let found = update::look(&env.data_dir)?;
+                if found.is_none() {
+                    let newest = format!("Version {} is the newest.", bsm_core::VERSION);
+                    log(&newest);
+                    let _ = tx.send(Message::Info("No newer version".into(), newest));
+                }
+                let _ = tx.send(Message::Update(found));
+                Ok(())
+            }),
             // Ids come from files of other people: only digits get through.
             Action::OpenWorkshop(id) => {
                 if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {

@@ -2,12 +2,13 @@
 //! header), plus one module per tab.
 
 use crate::actions::Action;
+use crate::shell::open_url;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
-use bsm_core::VERSION;
+use bsm_core::{update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -102,6 +103,12 @@ impl App {
 
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                 ui.label(RichText::new(format!("Version {VERSION}")).color(MUTED).size(12.5));
+                if let Some(version) = &self.update {
+                    let out = button(ui, icons::DOWNLOAD, &format!("{version} is out"));
+                    if out.on_hover_text(format!("Opens its page. {}", update::HOW)).clicked() {
+                        open_url(&update::page());
+                    }
+                }
             });
         });
     }
