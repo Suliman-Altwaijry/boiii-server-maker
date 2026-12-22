@@ -16,6 +16,7 @@
 
 mod actions;
 mod background;
+mod icons;
 mod overlay;
 mod pages;
 mod shell;
@@ -31,10 +32,13 @@ use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
 use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
+use bsm_core::script_errors::ScriptError;
+use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::{self, Check, State, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, crash, net, paths, APP_TITLE, VERSION};
-use eframe::egui::{self, RichText};
+use bsm_core::{autostart, content, crash, net, paths, APP_TITLE, VERSION};
+use eframe::egui;
+use pages::Picker;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +46,7 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
+use widgets::icon_label;
 
 /// The window icon; the same artwork is embedded in the .exe by `build.rs`.
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
@@ -49,10 +54,13 @@ const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Host,
+    Rules,
+    Mods,
     Cheats,
     Friends,
-    Setup,
+    Automation,
     Scores,
+    Setup,
     Log,
 }
 
@@ -62,6 +70,9 @@ struct Discovery {
     checks: Vec<Check>,
     maps: Vec<Item>,
     mods: Vec<Item>,
+    script_mods: Vec<ScriptMod>,
+    /// Scripts somebody put into the server folder by hand.
+    by_hand: Vec<String>,
     server_dir: PathBuf,
     game_dir: Option<PathBuf>,
     /// Server files, client and Zombies files are in place.
@@ -70,13 +81,22 @@ struct Discovery {
 
 impl Discovery {
     /// The display title of a map ("Shadows of Evil" for `zm_zod`), or the
-    /// internal name when that map is not installed.
+    /// internal name of a Workshop map that is not installed.
     fn map_title(&self, name: &str) -> String {
         match self.maps.iter().find(|m| m.name == name) {
             Some(map) => map.title.clone(),
-            None => name.to_string(),
+            None => content::official_title(name).unwrap_or(name).to_string(),
         }
     }
+}
+
+/// What the running server process uses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Vitals {
+    /// In bytes.
+    memory: u64,
+    /// Seconds since 1970.
+    started: u64,
 }
 
 /// Jobs that change something, by their title.
@@ -132,6 +152,11 @@ struct App {
     players: Vec<Player>,
     players_error: Option<String>,
     banned: Vec<Banned>,
+    vitals: Option<Vitals>,
+    /// What the running server read when it was started.
+    started_with: Option<Settings>,
+    /// Mistakes in game scripts, with the script mod they belong to.
+    script_errors: Vec<(ScriptError, Option<String>)>,
     /// The message being typed for the players.
     message: String,
     /// Windows opens this window at sign-in.
@@ -157,10 +182,17 @@ struct App {
     net_check_running: bool,
     /// Map name -> picture file (`None` while there is none, or none yet).
     pictures: HashMap<String, Option<PathBuf>>,
+    /// The map gallery, while it is open, and what is searched in it.
+    picker: Option<Picker>,
+    map_search: String,
     preset_name: String,
-    preset_pick: String,
-    rotation_pick: String,
     scores: Vec<Game>,
+    scores_by_player: bool,
+    log_search: String,
+    /// The command being typed for the server, and the ones before.
+    console_line: String,
+    console_history: Vec<String>,
+    console_at: usize,
     saves: Vec<Save>,
     /// Actions named on the command line (`--do start`), carried out once the window is ready.
     queued: Vec<String>,
@@ -175,7 +207,10 @@ impl App {
         let (tx, rx) = channel();
         // BSM_START_TAB opens a given page first (used for screenshots and support).
         let tab = match std::env::var("BSM_START_TAB").unwrap_or_default().to_lowercase().as_str() {
+            "rules" => Tab::Rules,
+            "mods" => Tab::Mods,
             "cheats" => Tab::Cheats,
+            "automation" => Tab::Automation,
             "friends" => Tab::Friends,
             "setup" => Tab::Setup,
             "scores" => Tab::Scores,
@@ -194,6 +229,9 @@ impl App {
             players: Vec::new(),
             players_error: None,
             banned: rcon::banned(&data),
+            vitals: None,
+            started_with: None,
+            script_errors: Vec::new(),
             message: String::new(),
             starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
             players_visible: Arc::default(),
@@ -209,11 +247,16 @@ impl App {
             net_findings: None,
             net_check_running: false,
             pictures: HashMap::new(),
+            picker: None,
+            map_search: String::new(),
             preset_name: String::new(),
-            preset_pick: String::new(),
             settings_error: None,
             scores: scores::best(scores::load(&data)),
-            rotation_pick: String::new(),
+            scores_by_player: false,
+            log_search: String::new(),
+            console_line: String::new(),
+            console_history: Vec::new(),
+            console_at: 0,
             saves: Vec::new(),
             queued: {
                 let args: Vec<String> = std::env::args().collect();
@@ -292,6 +335,15 @@ impl App {
         self.toast = Some((text.into(), Instant::now()));
     }
 
+    /// Files dropped on the window become script mods.
+    fn take_dropped_files(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        let files: Vec<PathBuf> = dropped.into_iter().filter_map(|file| file.path).collect();
+        if !files.is_empty() && self.dialog.is_none() {
+            actions.push(Action::AddScriptMods(files));
+        }
+    }
+
     /// Saves the settings shortly after they change, when they are valid.
     fn autosave(&mut self) {
         if self.settings == self.saved || self.busy.is_some() {
@@ -338,28 +390,36 @@ impl eframe::App for App {
         self.ask_before_closing(ctx);
         self.players_visible.store(self.tab == Tab::Host, Ordering::Relaxed);
         let mut actions = Vec::new();
+        self.take_dropped_files(ctx, &mut actions);
+        self.shortcuts(ctx);
 
         self.sidebar(ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::same(16.0)))
             .show(ctx, |ui| {
-                ui.add_enabled_ui(self.dialog.is_none(), |ui| {
-                    self.header(ui, &mut actions);
-                    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                        match self.tab {
-                            Tab::Host => self.host_page(ui, ctx, &mut actions),
-                            Tab::Cheats => self.cheats_page(ui, &mut actions),
-                            Tab::Friends => self.friends_page(ui, &mut actions),
-                            Tab::Setup => self.setup_page(ui, &mut actions),
-                            Tab::Scores => self.scores_page(ui),
-                            Tab::Log => self.log_page(ui, &mut actions),
-                        }
-                        if let Some(e) = &self.settings_error {
-                            ui.label(RichText::new(e).color(WARN));
-                        }
+                ui.add_enabled_ui(self.dialog.is_none() && self.picker.is_none(), |ui| {
+                    self.header(ui, ctx, &mut actions);
+                    ui.add_space(12.0);
+                    self.restart_notice(ui, &mut actions);
+                    if let Some(e) = &self.settings_error {
+                        icon_label(ui, icons::WARNING, &format!("Not saved yet: {e}"), 14.5, WARN);
+                    }
+                    // Each page keeps its own place.
+                    let area = egui::ScrollArea::vertical().id_salt(self.tab as usize);
+                    area.auto_shrink([false, false]).show(ui, |ui| match self.tab {
+                        Tab::Host => self.host_page(ui, ctx, &mut actions),
+                        Tab::Rules => self.rules_page(ui),
+                        Tab::Mods => self.mods_page(ui, &mut actions),
+                        Tab::Cheats => self.cheats_page(ui, &mut actions),
+                        Tab::Friends => self.friends_page(ui, &mut actions),
+                        Tab::Automation => self.automation_page(ui, &mut actions),
+                        Tab::Scores => self.scores_page(ui),
+                        Tab::Setup => self.setup_page(ui, &mut actions),
+                        Tab::Log => self.log_page(ui, &mut actions),
                     });
                 });
             });
+        self.map_gallery(ctx);
         self.draw_overlays(ctx);
 
         for action in actions {
@@ -404,8 +464,9 @@ fn main() {
     for renderer in [eframe::Renderer::Wgpu, eframe::Renderer::Glow] {
         let mut viewport = egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} {VERSION}"))
-            .with_inner_size([1060.0, 760.0])
-            .with_min_inner_size([940.0, 620.0]);
+            .with_inner_size([1120.0, 800.0])
+            .with_min_inner_size([940.0, 620.0])
+            .with_drag_and_drop(true);
         if let Some(icon) = window_icon() {
             viewport = viewport.with_icon(icon);
         }

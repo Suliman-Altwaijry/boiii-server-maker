@@ -3,8 +3,8 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{example, field_label, muted};
-use crate::App;
+use crate::widgets::*;
+use crate::{icons, App};
 use bsm_core::rcon::{self, Player};
 use eframe::egui::{self, RichText};
 
@@ -12,6 +12,10 @@ const BAN_HINT: &str = "Removes this player now and each time they come back, wh
     Someone determined can return as a new player; a password keeps strangers out for good.";
 
 const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the command to send.";
+
+/// Quick messages for the box below the players.
+const MESSAGES: [&str; 3] =
+    ["Server restarts in 5 minutes", "Last round, then we change the map", "Good game!"];
 
 fn shown_name(name: &str) -> &str {
     if name.is_empty() {
@@ -21,11 +25,21 @@ fn shown_name(name: &str) -> &str {
     }
 }
 
-fn connection(player: &Player) -> String {
+/// How good the connection is, in words and as a colour.
+fn connection(player: &Player) -> (String, egui::Color32) {
     match player.ping {
-        _ if player.is_bot() => "bot".into(),
-        Some(ping) => format!("{ping} ms"),
-        None => "connecting".into(),
+        _ if player.is_bot() => ("bot".into(), MUTED),
+        Some(ping) => (
+            format!("{ping} ms"),
+            if ping < 80 {
+                GOOD
+            } else if ping < 180 {
+                WARN
+            } else {
+                BAD
+            },
+        ),
+        None => ("connecting".into(), MUTED),
     }
 }
 
@@ -33,22 +47,23 @@ impl App {
     pub(crate) fn players_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
         if let Some(why) = &self.players_error {
-            ui.label(RichText::new(why).color(WARN));
+            icon_label(ui, icons::WARNING, why, 14.0, WARN);
         } else if self.players.is_empty() {
             muted(ui, NOBODY);
         }
         if !self.players.is_empty() {
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {
                 for player in &self.players {
-                    ui.label(RichText::new(shown_name(&player.name)).size(15.0));
-                    muted(ui, &connection(player));
+                    icon_label(ui, icons::PERSON, shown_name(&player.name), 15.0, INK);
+                    let (text, color) = connection(player);
+                    chip(ui, icons::NETWORK, &text, color);
                     ui.horizontal(|ui| {
-                        let kick = ui.add_enabled(idle, egui::Button::new("Kick").small());
-                        if kick.on_hover_text("Removes this player. They can join again.").clicked() {
+                        let kick = icon_button(ui, idle, icons::KICK, "Remove. They can join again.");
+                        if kick.clicked() {
                             actions.push(Action::Kick(player.clone()));
                         }
-                        let ban = ui.add_enabled(idle && !player.is_bot(), egui::Button::new("Ban").small());
-                        if ban.on_hover_text(BAN_HINT).clicked() {
+                        let ban = icon_button(ui, idle && !player.is_bot(), icons::BAN, BAN_HINT);
+                        if ban.clicked() {
                             actions.push(Action::Ban(player.clone()));
                         }
                     });
@@ -70,9 +85,17 @@ impl App {
             let input = ui.add(input);
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let ready = idle && !rcon::clean_message(&self.message).is_empty();
-            let send = ui.add_enabled(ready, egui::Button::new("Send")).clicked();
+            let send = button_if(ui, ready, icons::SEND, "Send").clicked();
             if ready && (send || enter) {
                 actions.push(Action::Say(std::mem::take(&mut self.message)));
+            }
+        });
+        ui.horizontal(|ui| {
+            for message in MESSAGES {
+                let quick = egui::Button::new(RichText::new(message).size(13.0).color(MUTED)).small();
+                if ui.add_enabled(idle, quick).clicked() {
+                    self.message = message.into();
+                }
             }
         });
     }

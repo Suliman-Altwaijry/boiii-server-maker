@@ -3,71 +3,96 @@
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{big_button, big_button_with_hint, status_dot};
-use crate::{App, Tab};
+use crate::widgets::{big_button, chip, notice, paint_icon, short, with_icon};
+use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::server::State;
 use bsm_core::VERSION;
-use eframe::egui::{self, Color32, RichText, Rounding};
+use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+mod automation;
 mod cheats;
 mod friends;
 mod host;
 mod log;
+mod maps;
+mod mods;
 mod players;
+mod rules;
 mod scores;
 mod setup;
+
+pub use maps::Picker;
 
 const GO_PUBLIC_HINT: &str =
     "Starts the server and opens it to the internet, so people outside your home can \
     join. Asks before it changes anything.";
 
-const TABS: [(Tab, &str); 6] = [
-    (Tab::Host, "Host"),
-    (Tab::Cheats, "Cheats"),
-    (Tab::Friends, "Friends"),
-    (Tab::Setup, "Setup"),
-    (Tab::Scores, "Scores"),
-    (Tab::Log, "Log"),
+/// The pages in the order of the sidebar. The gap keeps the ones about the
+/// game apart from the ones about the server.
+const TABS: [(Tab, char, &str, &str); 9] = [
+    (Tab::Host, icons::HOST, "Host", "Map, players, server name, rotation, saved games"),
+    (Tab::Rules, icons::TUNE, "Game rules", "Weapon sets, mystery box, comforts for the players"),
+    (Tab::Mods, icons::MOD, "Mods", "Script mods for everybody, and one Workshop mod"),
+    (Tab::Cheats, icons::CHEATS, "Mod menu", "The menu in the game, and cheats for every player"),
+    (Tab::Friends, icons::FRIENDS, "Friends", "Invite people, and check whether they can get in"),
+    (Tab::Automation, icons::AUTOMATION, "Automation", "Restarts, messages, Discord"),
+    (Tab::Scores, icons::SCORES, "Scores", "Best games and best players"),
+    (Tab::Setup, icons::SETUP, "Setup", "Files, folders, repair"),
+    (Tab::Log, icons::LOG, "Log", "What happened, and the server console"),
 ];
+const GAP_BEFORE: [Tab; 2] = [Tab::Friends, Tab::Setup];
 
-/// What the header says about the server: a coloured dot, one word and a line of detail.
+const HEADER_HEIGHT: f32 = 142.0;
+
+/// What the header says about the server: one word, its colour and icon.
 struct StatusLine {
     color: Color32,
+    icon: char,
     headline: &'static str,
-    detail: String,
+}
+
+/// `2 h 5 min`, for how long the server has been running.
+fn duration_text(seconds: u64) -> String {
+    let minutes = seconds / 60;
+    match (minutes / (24 * 60), minutes / 60 % 24, minutes % 60) {
+        (0, 0, m) => format!("{m} min"),
+        (0, h, m) => format!("{h} h {m} min"),
+        (d, h, _) => format!("{d} d {h} h"),
+    }
+}
+
+fn memory_text(bytes: u64) -> String {
+    match bytes / (1024 * 1024) {
+        mb @ ..=999 => format!("{mb} MB"),
+        mb => format!("{:.1} GB", mb as f64 / 1024.0),
+    }
 }
 
 impl App {
     pub(crate) fn sidebar(&mut self, ctx: &egui::Context) {
         let frame = egui::Frame::none().fill(SIDE).inner_margin(egui::Margin::same(14.0));
-        egui::SidePanel::left("nav").exact_width(190.0).resizable(false).frame(frame).show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Boiii").size(26.0).strong().color(ACCENT));
-            ui.label(RichText::new("Server Maker").size(17.0).color(INK));
-            ui.add_space(18.0);
+        egui::SidePanel::left("nav").exact_width(200.0).resizable(false).frame(frame).show(ctx, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let icon = egui::Image::from_bytes("bytes://window-icon.png", ICON_PNG);
+                ui.add(icon.fit_to_exact_size(egui::vec2(40.0, 40.0)).rounding(Rounding::same(8.0)));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(RichText::new("Boiii").size(21.0).strong().color(Color32::WHITE));
+                    ui.label(RichText::new("Server Maker").size(14.0).color(MUTED));
+                });
+            });
+            ui.add_space(14.0);
 
-            let needs_setup = self.discovered && !self.discovery.ready;
-            for (tab, label) in TABS {
-                let selected = self.tab == tab;
-                let mut text = RichText::new(label).size(16.0);
-                if selected {
-                    text = text.strong().color(Color32::WHITE);
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for (number, (tab, icon, label, hint)) in TABS.into_iter().enumerate() {
+                if GAP_BEFORE.contains(&tab) {
+                    ui.add_space(12.0);
                 }
-                let button = egui::Button::new(text)
-                    .fill(if selected { HIGHLIGHT } else { Color32::TRANSPARENT })
-                    .min_size(egui::vec2(162.0, 38.0));
-                let response = ui.add(button);
-
-                // A dot on Setup while something still has to be done there.
-                if tab == Tab::Setup && needs_setup {
-                    let dot = response.rect.right_center() - egui::vec2(16.0, 0.0);
-                    ui.painter().circle_filled(dot, 5.0, WARN);
-                }
-                if response.clicked() && !selected {
-                    self.tab = tab;
-                    if tab == Tab::Setup {
-                        self.refresh(ctx);
-                    }
+                let hint = format!("{hint} (Ctrl+{})", number + 1);
+                if self.nav_entry(ui, tab, icon, label).on_hover_text(hint).clicked() {
+                    self.go_to(ctx, tab);
                 }
             }
 
@@ -77,111 +102,241 @@ impl App {
         });
     }
 
-    fn status_line(&self) -> StatusLine {
-        let Some(status) = &self.status else {
-            return StatusLine { color: MUTED, headline: "Checking", detail: String::new() };
+    fn nav_entry(&self, ui: &mut egui::Ui, tab: Tab, icon: char, label: &str) -> egui::Response {
+        let selected = self.tab == tab;
+        let size = egui::vec2(ui.available_width(), 36.0);
+        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
+        });
+        let fill = match (selected, response.hovered() || response.has_focus()) {
+            (true, _) => HIGHLIGHT,
+            (_, true) => CARD,
+            _ => Color32::TRANSPARENT,
         };
+        let painter = ui.painter();
+        painter.rect_filled(rect, Rounding::same(8.0), fill);
+        let middle = rect.center().y;
+        if selected {
+            let bar =
+                egui::Rect::from_center_size(egui::pos2(rect.left() + 2.0, middle), egui::vec2(3.0, 18.0));
+            painter.rect_filled(bar, Rounding::same(2.0), ACCENT);
+        }
+        let color = if selected { Color32::WHITE } else { INK };
+        paint_icon(
+            ui,
+            egui::pos2(rect.left() + 22.0, middle),
+            icon,
+            20.0,
+            if selected { ACCENT } else { MUTED },
+        );
+        let at = egui::pos2(rect.left() + 42.0, middle);
+        painter.text(at, egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(15.5), color);
+
+        // A mark on the pages where something waits.
+        let mark = match tab {
+            Tab::Setup if self.discovered && !self.discovery.ready => Some((String::new(), WARN)),
+            Tab::Mods if !self.script_errors.is_empty() => Some((String::new(), BAD)),
+            Tab::Host if !self.players.is_empty() => Some((self.players.len().to_string(), GOOD)),
+            _ => None,
+        };
+        if let Some((text, color)) = mark {
+            let at = rect.right_center() - egui::vec2(16.0, 0.0);
+            if text.is_empty() {
+                painter.circle_filled(at, 4.5, color);
+            } else {
+                painter.circle_filled(at, 9.5, color.gamma_multiply(0.25));
+                painter.text(at, egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(12.5), color);
+            }
+        }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+
+    pub(crate) fn go_to(&mut self, ctx: &egui::Context, tab: Tab) {
+        if self.tab == tab {
+            return;
+        }
+        self.tab = tab;
+        if tab == Tab::Setup {
+            self.refresh(ctx);
+        }
+    }
+
+    /// Ctrl+1 to Ctrl+9 for the pages, F5 to look at the PC again.
+    pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::Key::*;
+        if self.dialog.is_some() || self.picker.is_some() {
+            return;
+        }
+        let keys = [Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9];
+        for (key, (tab, ..)) in keys.into_iter().zip(TABS) {
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
+                self.go_to(ctx, tab);
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, F5)) {
+            self.refresh(ctx);
+        }
+    }
+
+    fn status_line(&self) -> StatusLine {
+        let line = |color, icon, headline| StatusLine { color, icon, headline };
+        match self.status.as_ref().map(|s| s.state) {
+            None => line(MUTED, icons::CLOCK, "Checking"),
+            Some(State::Running) if self.open_to_internet().is_some() => line(GOOD, icons::PUBLIC, "Public"),
+            Some(State::Running) => line(GOOD, icons::DONE, "Running"),
+            Some(State::Starting) => line(WARN, icons::CLOCK, "Starting"),
+            Some(State::Stopped) => line(MUTED, icons::STOP, "Stopped"),
+        }
+    }
+
+    /// The card at the top: the map's picture, the server's name and state,
+    /// and the main buttons.
+    pub(crate) fn header(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let status = self.status_line();
+        let playing = self.status.as_ref().filter(|_| self.running()).and_then(|s| s.info.get("mapname"));
+        let map = playing.cloned().unwrap_or_else(|| self.settings.map.clone());
+
+        let size = egui::vec2(ui.available_width(), HEADER_HEIGHT);
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let rounding = Rounding::same(12.0);
+        ui.painter().rect_filled(rect, rounding, CARD);
+        // The picture lies at the right end and fades into the card.
+        let mut place = rect;
+        place.min.x = rect.max.x - (rect.width() * 0.55).min(430.0);
+        let corners = Rounding { nw: 0.0, sw: 0.0, ..rounding };
+        if self.paint_map(ui, ctx, place, &map, corners) {
+            fade(ui, place);
+        }
+        ui.painter().rect_stroke(rect, rounding, Stroke::new(1.0_f32, LINE.gamma_multiply(0.45)));
+
+        let inner = rect.shrink2(egui::vec2(18.0, 13.0));
+        // Not `allocate`: the card has its place already.
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+        let ui = &mut ui;
+        ui.spacing_mut().item_spacing.y = 8.0;
+        // The server's name, as players see it in the server list.
+        let name = self.settings.server_name.trim();
+        let name = if name.is_empty() { "Unnamed server" } else { name };
+        ui.add(egui::Label::new(RichText::new(name).size(24.0).strong().color(Color32::WHITE)).truncate());
+        ui.horizontal(|ui| {
+            ui.set_height(26.0);
+            ui.spacing_mut().item_spacing.x = 7.0;
+            chip(ui, status.icon, status.headline, status.color);
+            self.header_facts(ui, &map);
+        });
+        ui.horizontal(|ui| self.header_buttons(ui, actions));
+    }
+
+    /// What is going on, or the most important numbers.
+    fn header_facts(&self, ui: &mut egui::Ui, map: &str) {
+        if let Some(job) = &self.busy {
+            // The newest line of the log says how far it is.
+            let text = match self.log.last().map(|l| l.trim().trim_start_matches("... ")) {
+                Some(line) if !line.is_empty() && !line.starts_with("---") => format!("{job}: {line}"),
+                _ => format!("{job}..."),
+            };
+            ui.add(egui::Spinner::new().size(18.0));
+            ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
+            return;
+        }
+        let Some(status) = &self.status else { return };
         match status.state {
             State::Running => {
                 let info = |key: &str| status.info.get(key).cloned().unwrap_or_else(|| "?".into());
-                let map = self.discovery.map_title(&info("mapname"));
-                let players = format!("{}/{} players", info("clients"), info("sv_maxclients"));
-                let public = self.open_to_internet().is_some();
-                StatusLine {
-                    color: GOOD,
-                    headline: if public { "Public" } else { "Running" },
-                    detail: format!("{map}   -   {players}   -   UDP port {}", status.port),
+                chip(ui, icons::MAP, &short(&self.discovery.map_title(map)), INK);
+                let players = format!("{} of {}", info("clients"), info("sv_maxclients"));
+                chip(ui, icons::PERSON, &players, INK).on_hover_text("Players in the game");
+                if let Some(vitals) = &self.vitals {
+                    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                    let up = duration_text(now.saturating_sub(vitals.started));
+                    chip(ui, icons::CLOCK, &up, INK).on_hover_text("Running since the last start");
+                    let memory = memory_text(vitals.memory);
+                    chip(ui, icons::MEMORY, &memory, INK).on_hover_text("Memory the server uses");
                 }
             }
-            State::Starting => StatusLine {
-                color: WARN,
-                headline: "Starting",
-                detail: format!("Loading the map on UDP port {}. This takes up to a minute.", status.port),
-            },
-            State::Stopped => StatusLine {
-                color: MUTED,
-                headline: "Stopped",
-                detail: "Choose a map, then press Start server or Go public.".into(),
-            },
+            State::Starting => {
+                let text = "Loading the map. This takes up to a minute.";
+                ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
+            }
+            State::Stopped => {
+                chip(ui, icons::MAP, &short(&self.discovery.map_title(map)), INK);
+                if self.settings.rotation.len() > 1 {
+                    let text = format!("{} maps", self.settings.rotation.len());
+                    chip(ui, icons::ROTATION, &text, INK).on_hover_text("Map rotation");
+                }
+                let room = format!("up to {}", self.settings.max_players);
+                chip(ui, icons::PERSON, &room, INK).on_hover_text("Room for players");
+                if !self.settings.password.is_empty() {
+                    chip(ui, icons::KEY, "password", INK).on_hover_text("Players need the password");
+                }
+            }
         }
     }
 
-    /// The card at the top: server name, state, and the main buttons.
-    pub(crate) fn header(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let status = self.status_line();
-        let frame = egui::Frame::none()
-            .fill(CARD)
-            .rounding(Rounding::same(12.0))
-            .inner_margin(egui::Margin::same(18.0));
-        frame.show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            // The name gets what the buttons leave; the state has a line of its
-            // own, so nothing covers it in a narrow window.
-            ui.horizontal(|ui| {
-                status_dot(ui, egui::vec2(16.0, 40.0), 7.0, status.color);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.header_buttons(ui, actions);
-                    ui.add_space(8.0);
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        // The server's name, as players see it in the server list.
-                        let name = self.settings.server_name.trim();
-                        let name = if name.is_empty() { "Unnamed server" } else { name };
-                        let name = RichText::new(name).size(24.0).strong().color(Color32::WHITE);
-                        ui.add(egui::Label::new(name).truncate());
-                    });
-                });
-            });
-            let detail = match &self.busy {
-                // The newest line of the log says how far it is.
-                Some(job) => match self.log.last().map(|l| l.trim().trim_start_matches("... ")) {
-                    Some(line) if !line.is_empty() && !line.starts_with("---") => format!("{job}: {line}"),
-                    _ => format!("{job}..."),
-                },
-                None => status.detail,
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(24.0);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let headline = status.headline.to_uppercase();
-                ui.label(RichText::new(headline).size(13.0).strong().color(status.color));
-                ui.add(egui::Label::new(RichText::new(detail).color(MUTED).size(14.0)).truncate());
-            });
-        });
-        ui.add_space(12.0);
-    }
-
-    /// Laid out right to left, so the first button added sits at the far right.
     fn header_buttons(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
-        if big_button(ui, "Copy invite", FIELD, true) {
-            actions.push(Action::CopyInvite);
-        }
-
-        let star = egui::Button::new(RichText::new("\u{2605}").size(19.0).color(GOLD))
-            .fill(FIELD)
-            .min_size(egui::vec2(40.0, 38.0));
-        let star = ui.add(star).on_hover_text("Add this server to the Favorites list in the game on this PC");
-        if star.clicked() {
-            actions.push(Action::Favorite);
-        }
-
-        if big_button(ui, "Play", FIELD, idle) {
-            actions.push(Action::Play);
-        }
-        if self.running() {
-            if big_button(ui, "Stop server", BAD, idle) {
-                actions.push(Action::Stop);
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let mut push = |clicked: bool, action: Action| {
+            if clicked {
+                actions.push(action);
             }
-        } else if big_button(ui, "Start server", GOOD_BUTTON, idle) {
-            actions.push(Action::Start);
+        };
+        if self.running() {
+            push(big_button(ui, icons::STOP, "Stop server", BAD_BUTTON, idle).clicked(), Action::Stop);
+        } else {
+            push(big_button(ui, icons::PLAY, "Start server", GOOD_BUTTON, idle).clicked(), Action::Start);
         }
-        if self.open_to_internet().is_none()
-            && big_button_with_hint(ui, "Go public", ACCENT, idle, GO_PUBLIC_HINT)
-        {
-            actions.push(Action::GoPublic);
+        if self.open_to_internet().is_none() {
+            let go = big_button(ui, icons::PUBLIC, "Go public", ACCENT_BUTTON, idle);
+            push(go.on_hover_text(GO_PUBLIC_HINT).clicked(), Action::GoPublic);
         }
-        if !idle {
-            ui.add(egui::Spinner::new().size(22.0));
-        }
+        let play = big_button(ui, icons::GAME, "Play", FIELD, idle);
+        push(
+            play.on_hover_text("Starts the game on this PC, ready to join your server").clicked(),
+            Action::Play,
+        );
+        let copy = big_button(ui, icons::COPY, "Copy invite", FIELD, true);
+        push(copy.on_hover_text("The command friends paste into the game").clicked(), Action::CopyInvite);
+        let star = egui::Button::new(with_icon(icons::STAR, "", 15.5, GOLD)).fill(FIELD);
+        let star = ui.add(star.min_size(egui::vec2(38.0, 38.0)));
+        let hint = "Add this server to the Favorites list in the game on this PC";
+        push(star.on_hover_text(hint).clicked(), Action::Favorite);
     }
+
+    /// Says when a running server does not follow the settings yet.
+    pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
+        if !self.running() || !self.started_with.as_ref().is_some_and(changed) {
+            return;
+        }
+        let text = match self.players.len() {
+            0 => "Your changes wait for a restart of the server.".to_string(),
+            1 => "Your changes wait for a restart. It drops the player who is in the game.".into(),
+            n => format!("Your changes wait for a restart. It drops the {n} players who are in the game."),
+        };
+        notice(ui, icons::RESTART, &text, WARN, |ui| {
+            let button = egui::Button::new(with_icon(icons::RESTART, "Restart now", 14.5, INK));
+            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+                actions.push(Action::Restart);
+            }
+        });
+    }
+}
+
+/// Covers a picture with the card's colour, thinner from left to right.
+fn fade(ui: &egui::Ui, rect: egui::Rect) {
+    let mut mesh = egui::Mesh::default();
+    // Three stops: hidden, half, and a veil that keeps chips readable.
+    for (x, alpha) in [(0.0, 1.0), (0.55, 0.62), (1.0, 0.28)] {
+        let x = rect.left() + rect.width() * x;
+        let color = CARD.gamma_multiply(alpha);
+        mesh.colored_vertex(egui::pos2(x, rect.top()), color);
+        mesh.colored_vertex(egui::pos2(x, rect.bottom()), color);
+    }
+    for i in [0, 2] {
+        mesh.add_triangle(i, i + 1, i + 2);
+        mesh.add_triangle(i + 1, i + 2, i + 3);
+    }
+    ui.painter().add(mesh);
 }

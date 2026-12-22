@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The most maps in a rotation.
+pub const MAX_ROTATION: usize = 30;
+
 /// User choices. Folders are only stored when the user picked one by hand;
 /// otherwise they are discovered again on every run, so the settings file
 /// stays valid when Steam or the tool is moved.
@@ -305,7 +308,7 @@ impl Settings {
             .iter()
             .map(|m| m.trim().to_lowercase())
             .filter(|m| !m.is_empty())
-            .take(30)
+            .take(MAX_ROTATION)
             .collect();
         // With a rotation, the first map is the one the server starts on.
         if let Some(first) = self.rotation.first() {

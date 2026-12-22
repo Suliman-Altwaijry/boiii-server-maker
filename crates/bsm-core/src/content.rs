@@ -24,6 +24,11 @@ pub const OFFICIAL_MAPS: [(&str, &str); 14] = [
     ("zm_asylum", "Verruckt"),
 ];
 
+/// The title of a map that belongs to the game.
+pub fn official_title(name: &str) -> Option<&'static str> {
+    OFFICIAL_MAPS.iter().find(|(map, _)| *map == name).map(|(_, title)| *title)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     OfficialMap,

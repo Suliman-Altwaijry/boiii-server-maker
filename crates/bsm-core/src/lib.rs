@@ -30,6 +30,7 @@ pub mod router;
 pub mod rules;
 pub mod saves;
 pub mod scores;
+pub mod script_errors;
 pub mod script_mods;
 pub mod server;
 pub mod settings;

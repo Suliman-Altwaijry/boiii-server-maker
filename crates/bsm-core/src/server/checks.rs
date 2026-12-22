@@ -254,7 +254,7 @@ pub fn checks(env: &Env) -> Vec<Check> {
         extras.push(format!("script mods: {}", s.script_mods.join(", ")));
     }
     out.push(Check {
-        name: "Mod menu",
+        name: "Extras",
         state: Info,
         detail: if extras.is_empty() { "off (normal game)".into() } else { extras.join(", ") },
     });

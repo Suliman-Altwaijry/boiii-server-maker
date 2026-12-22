@@ -4,13 +4,14 @@
 //! settings and reports through [`Message`]s, which [`App::handle_messages`]
 //! applies at the start of the next frame.
 
-use crate::{App, Dialog, Discovery, Tab};
+use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::netcheck::Level;
 use bsm_core::public::{self, Opening};
+use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Status};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, net, paths, saves, scores, Error, APP_TITLE};
+use bsm_core::{crash, net, paths, proc, saves, scores, script_mods, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -31,6 +32,12 @@ pub enum Message {
     Public(Option<Opening>),
     /// Who is in the game, or why that cannot be told.
     Players(Players),
+    /// Memory and age of the server process.
+    Vitals(Option<Vitals>),
+    /// What the running server was started with.
+    StartedWith(Option<Box<Settings>>),
+    /// Mistakes in the scripts of the running server.
+    ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
     Addresses(Vec<net::Addr>),
     /// A job failed; shown as a dialog and logged.
@@ -68,6 +75,8 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         checks,
         maps: content.maps,
         mods: content.mods,
+        script_mods: script_mods::list(&env.data_dir),
+        by_hand: script_mods::placed_by_hand(&env.server_dir),
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
         ready,
@@ -88,6 +97,9 @@ impl App {
         let mut care = Caretaker::default();
         let mut last_players: Option<Players> = None;
         let mut game_log = scores::Follower::default();
+        let mut last_vitals: Option<Vitals> = None;
+        let mut last_start: Option<Settings> = None;
+        let mut last_errors = 0;
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -114,6 +126,27 @@ impl App {
             if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
                 let _ = tx.send(Message::Players(players.clone()));
                 last_players = Some(players);
+            }
+
+            let vitals = server::load_run(&env).filter(|run| Some(run.pid) == status.pid).and_then(|run| {
+                let started = proc::since_1970(run.created);
+                proc::memory(run.pid).map(|memory| Vitals { memory, started })
+            });
+            if vitals != last_vitals {
+                let _ = tx.send(Message::Vitals(vitals));
+                last_vitals = vitals;
+            }
+            let start = vitals.and_then(|_| server::started_with(&env));
+            if start != last_start {
+                let _ = tx.send(Message::StartedWith(start.clone().map(Box::new)));
+                last_start = start;
+            }
+            let errors = care.script_errors();
+            if errors.len() != last_errors {
+                let owner = |e: &ScriptError| script_mods::owner(&env.server_dir, &e.file);
+                let errors = errors.iter().map(|e| (e.clone(), owner(e))).collect();
+                let _ = tx.send(Message::ScriptErrors(errors));
+                last_errors = care.script_errors().len();
             }
 
             // Saved games are written by the game; show new ones as they appear.
@@ -221,6 +254,14 @@ impl App {
                     self.status = Some(status);
                 }
                 Message::Public(open) => self.public = open,
+                Message::Vitals(vitals) => self.vitals = vitals,
+                Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
+                Message::ScriptErrors(errors) => {
+                    if errors.len() > self.script_errors.len() {
+                        self.toast("A script has a mistake. The Mods page says which one");
+                    }
+                    self.script_errors = errors;
+                }
                 Message::Addresses(addresses) => self.addresses = addresses,
                 Message::Players(Ok(players)) => (self.players, self.players_error) = (players, None),
                 Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),

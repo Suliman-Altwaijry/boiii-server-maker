@@ -8,8 +8,9 @@ use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
+use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Env, RunInfo, State, Status};
-use crate::{content, crash, fsutil, net, proc};
+use crate::{content, crash, fsutil, net, proc, script_mods};
 use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -73,6 +74,7 @@ pub struct Caretaker {
     names: Vec<String>,
     /// The map being played and its title.
     title: (String, String),
+    scripts: Watch,
 }
 
 impl Caretaker {
@@ -117,6 +119,7 @@ impl Caretaker {
         }
         self.keep_port_open(env, status, open, log);
         server::keep_log_small(env);
+        self.look_for_script_errors(env, log);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);
@@ -142,6 +145,25 @@ impl Caretaker {
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
+    }
+
+    /// Mistakes in the scripts of the running server.
+    pub fn script_errors(&self) -> &[ScriptError] {
+        &self.scripts.found
+    }
+
+    fn look_for_script_errors(&mut self, env: &Env, log: &dyn Fn(&str)) {
+        let Some(run) = server::load_run(env) else { return };
+        for error in self.scripts.look(&run.log) {
+            let from = match script_mods::owner(&env.server_dir, &error.file) {
+                Some(name) => format!("the script mod \"{name}\""),
+                None if error.file.contains("/servermaker_") => {
+                    "a script of this program (please report it)".into()
+                }
+                None => "a script in the server folder".into(),
+            };
+            log(&format!("ERROR in {from}: {}", error.describe()));
+        }
     }
 
     /// Restarts, stops and messages by the clock. Returns true if what was

@@ -309,6 +309,12 @@ pub fn placed_by_hand(server_dir: &Path) -> Vec<String> {
     found
 }
 
+/// The script mod that a file in the server folder came from.
+pub fn owner(server_dir: &Path, rel: &str) -> Option<String> {
+    let ours: BTreeMap<String, String> = fsutil::load_json(&server_dir.join(PLACED_REL));
+    ours.into_iter().find(|(file, _)| file.eq_ignore_ascii_case(rel)).map(|(_, name)| name)
+}
+
 /// Puts the script mods that are on into the server folder and takes out the
 /// ones that are not on any more.
 pub fn install(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
@@ -461,6 +467,8 @@ mod tests {
         assert!(zm.join("Better box!.gsc").is_file() && zm.join("hud").join("a.gsc").is_file());
         assert_eq!(fs::read_to_string(zm.join("box2.gsc")).unwrap(), "mine");
         assert_eq!(placed_by_hand(&server), ["custom_scripts/zm/box2.gsc"]);
+        assert_eq!(owner(&server, "custom_scripts/zm/hud/A.gsc").as_deref(), Some("hud pack"));
+        assert_eq!(owner(&server, "custom_scripts/zm/box2.gsc"), None);
         assert!(lines.borrow().iter().any(|l| l.contains("\"gone\"")), "{:?}", lines.borrow());
 
         // Switched off: only what we put there goes away, empty folders too.

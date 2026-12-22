@@ -345,7 +345,7 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
         "{}",
         format_checks(&all)
     );
-    assert!(all.iter().any(|c| c.name == "Mod menu"
+    assert!(all.iter().any(|c| c.name == "Extras"
         && c.detail.contains("menu for ali,bob")
         && c.detail.contains("god mode")));
 

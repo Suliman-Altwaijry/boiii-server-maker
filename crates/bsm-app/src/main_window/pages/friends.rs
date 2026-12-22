@@ -1,17 +1,19 @@
 //! Friends tab: invite commands, tunnel address and the network check.
 
 use crate::actions::Action;
-use crate::shell::open_url;
 use crate::theme::*;
-use crate::widgets::{big_button, card, example, field_label, muted, status_dot, switch_row};
-use crate::App;
+use crate::widgets::*;
+use crate::{icons, App};
 use bsm_core::net::{self, AddrKind};
 use bsm_core::netcheck::{self, Level};
-use eframe::egui::{self, RichText, Rounding};
+use eframe::egui::{self, RichText};
 
 const PUBLIC_HINT: &str =
     "Starts the server, lets players through the Windows Firewall and asks your router to \
     open the port. You are asked before anything changes, and Stop server closes the port again.";
+
+const KEEP_OPEN_HINT: &str = "Keep this window open: it keeps the PC awake, the port open, and restarts \
+    the server after a crash.";
 
 const TUNNEL_HINT: &str = "For friends over the internet when your provider shares one public address \
     (4G/5G) and you do not use a VPN: a free UDP tunnel such as playit.gg, pointing to 127.0.0.1 and \
@@ -19,6 +21,9 @@ const TUNNEL_HINT: &str = "For friends over the internet when your provider shar
 
 const NET_CHECK_HINT: &str =
     "Looks at the firewall, your public address and the BOIII server list. Changes nothing.";
+
+const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, where to get the map and \
+    the mod, and the command.";
 
 /// Who can use a connect command for this kind of address.
 fn address_note(kind: AddrKind) -> &'static str {
@@ -30,20 +35,20 @@ fn address_note(kind: AddrKind) -> &'static str {
     }
 }
 
-fn level_color(level: Level) -> egui::Color32 {
+fn level_badge(level: Level) -> (char, egui::Color32) {
     match level {
-        Level::Good => GOOD,
-        Level::Warn => WARN,
-        Level::Info => MUTED,
+        Level::Good => (icons::DONE, GOOD),
+        Level::Warn => (icons::WARNING, WARN),
+        Level::Info => (icons::INFO, MUTED),
     }
 }
 
 impl App {
     pub(crate) fn friends_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        card(ui, "Play over the internet", |ui| self.public_card(ui, actions));
-        card(ui, "Invite", |ui| self.invite_card(ui, actions));
-        card(ui, "Tunnel address (Playit)", |ui| self.tunnel_card(ui));
-        card(ui, "Can friends reach me?", |ui| self.net_check_card(ui, actions));
+        card(ui, icons::MAIL, "Invite", |ui| self.invite_card(ui, actions));
+        card(ui, icons::PUBLIC, "Play over the internet", |ui| self.public_card(ui, actions));
+        card(ui, icons::NETWORK, "Can friends reach me?", |ui| self.net_check_card(ui, actions));
+        card(ui, icons::TUNNEL, "Tunnel address (Playit)", |ui| self.tunnel_card(ui, actions));
     }
 
     fn public_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -51,35 +56,37 @@ impl App {
         let Some(open) = self.open_to_internet() else {
             muted(ui, PUBLIC_HINT);
             ui.add_space(4.0);
-            if big_button(ui, "Go public", ACCENT, idle) {
+            if big_button(ui, icons::PUBLIC, "Go public", ACCENT_BUTTON, idle).clicked() {
                 actions.push(Action::GoPublic);
             }
             return;
         };
-        ui.horizontal(|ui| {
-            status_dot(ui, egui::vec2(14.0, 20.0), 5.0, GOOD);
-            ui.label(RichText::new(format!("Open to the internet at {}", open.address)).size(15.0));
-        });
-        muted(ui, "Keep this window open: it keeps the PC awake, the port open, and restarts the server after a crash.");
+        icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        muted(ui, KEEP_OPEN_HINT);
         ui.add_space(4.0);
-        if ui.add_enabled(idle, egui::Button::new("Close to the internet")).clicked() {
+        if button_if(ui, idle, icons::PUBLIC_OFF, "Close to the internet").clicked() {
             actions.push(Action::GoPrivate);
         }
     }
 
     fn invite_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         muted(ui, "Friends open the game console with the ~ key and paste this:");
+        inset(ui, |ui| {
+            let copy = |ui: &mut egui::Ui| {
+                if button(ui, icons::COPY, "Copy").clicked() {
+                    actions.push(Action::CopyInvite);
+                }
+            };
+            split(ui, copy, |ui| {
+                let command = RichText::new(self.invite()).monospace().size(15.0);
+                ui.add(egui::Label::new(command).truncate());
+            });
+        });
         ui.horizontal(|ui| {
-            egui::Frame::none()
-                .fill(FIELD)
-                .rounding(Rounding::same(8.0))
-                .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(self.invite()).monospace().size(15.0));
-                });
-            if ui.button("Copy").clicked() {
-                actions.push(Action::CopyInvite);
+            if button(ui, icons::CHAT, "Copy a message for friends").clicked() {
+                actions.push(Action::CopyMessage);
             }
+            muted_beside(ui, MESSAGE_HINT);
         });
 
         ui.add_space(6.0);
@@ -90,7 +97,7 @@ impl App {
         for address in &self.addresses {
             ui.horizontal(|ui| {
                 let command = net::connect_command(&address.ip.to_string(), port, &self.settings.password);
-                if ui.small_button("Copy").clicked() {
+                if icon_button(ui, true, icons::COPY, "Copy this command").clicked() {
                     actions.push(Action::Copy(command.clone(), "Command"));
                 }
                 ui.label(RichText::new(command).monospace());
@@ -99,7 +106,7 @@ impl App {
         }
     }
 
-    fn tunnel_card(&mut self, ui: &mut egui::Ui) {
+    fn tunnel_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         muted(ui, TUNNEL_HINT);
         ui.horizontal(|ui| {
             let address = egui::TextEdit::singleline(&mut self.settings.playit_address)
@@ -110,8 +117,8 @@ impl App {
             if !self.settings.playit_address.trim().is_empty() && !valid {
                 ui.label(RichText::new("Needs the form host:port").color(WARN));
             }
-            if ui.button("Open playit.gg").clicked() {
-                open_url("https://playit.gg");
+            if button(ui, icons::OPEN, "Open playit.gg").clicked() {
+                actions.push(Action::OpenUrl("https://playit.gg".into()));
             }
         });
 
@@ -129,14 +136,14 @@ impl App {
 
     fn net_check_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ui.horizontal(|ui| {
-            if ui.add_enabled(self.busy.is_none(), egui::Button::new("Check network")).clicked() {
+            if button_if(ui, self.busy.is_none(), icons::SEARCH, "Check network").clicked() {
                 actions.push(Action::NetCheck);
             }
             if self.net_check_running {
                 ui.add(egui::Spinner::new());
                 muted(ui, "This takes a few seconds.");
             } else {
-                muted(ui, NET_CHECK_HINT);
+                muted_beside(ui, NET_CHECK_HINT);
             }
         });
 
@@ -144,7 +151,8 @@ impl App {
         ui.add_space(4.0);
         for (level, text) in findings {
             ui.horizontal_top(|ui| {
-                status_dot(ui, egui::vec2(14.0, 20.0), 5.0, level_color(*level));
+                let (icon, color) = level_badge(*level);
+                icon_label(ui, icon, "", 15.0, color);
                 ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
             });
         }

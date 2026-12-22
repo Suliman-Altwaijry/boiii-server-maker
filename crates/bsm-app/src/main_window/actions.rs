@@ -7,9 +7,13 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::content::Content;
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
-use bsm_core::{autostart, game, net, netcheck, paths, public, report, saves, steam, steamcmd, Error};
+use bsm_core::{
+    autostart, discord, game, net, netcheck, paths, public, report, saves, script_mods, steam, steamcmd,
+    Error,
+};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
@@ -42,6 +46,10 @@ pub enum Action {
     Unban(String),
     /// A message to everybody in the game.
     Say(String),
+    /// A command for the server's console.
+    Console(String),
+    /// Think of a server password.
+    NewPassword,
     Play,
     Setup,
     Repair,
@@ -49,6 +57,8 @@ pub enum Action {
 
     // Friends
     CopyInvite,
+    /// The invite with all that a new player needs.
+    CopyMessage,
     Favorite,
     NetCheck,
     /// Put what a helper needs to know on the clipboard.
@@ -63,6 +73,19 @@ pub enum Action {
     PickGameDir,
     AutoDirs,
     Open(PathBuf),
+    OpenUrl(String),
+    /// The page of a Workshop item, by its id.
+    OpenWorkshop(String),
+    GoTo(Tab),
+
+    // Script mods
+    PickScriptFiles,
+    PickScriptFolder,
+    AddScriptMods(Vec<PathBuf>),
+    RemoveScriptMod(String),
+
+    // Automation
+    CheckDiscord,
 
     // Presets and saved games
     SavePreset,
@@ -128,6 +151,11 @@ impl App {
                 log(&format!("Sent: {}", rcon::clean_message(&text)));
                 Ok(())
             }),
+            Action::Console(line) => self.console_command(ctx, line),
+            Action::NewPassword => match rcon::easy_password() {
+                Ok(password) => self.settings.password = password,
+                Err(e) => self.toast(e.to_string()),
+            },
             Action::Setup => self.run_job(ctx, "Setup", |env, log, tx| setup_job(env, log, tx, false)),
             Action::Repair => self.run_job(ctx, "Repair files", |env, log, tx| setup_job(env, log, tx, true)),
             Action::Refresh => self.refresh(ctx),
@@ -141,6 +169,15 @@ impl App {
                 ctx.copy_text(invite.clone());
                 self.log.push(format!("Copied: {invite}"));
                 self.toast("Invite copied. Friends paste it into the game console (~ key).");
+            }
+            Action::CopyMessage => {
+                let s = &self.settings;
+                let map = self.discovery.map_title(&s.map);
+                let content =
+                    Content { maps: self.discovery.maps.clone(), mods: self.discovery.mods.clone() };
+                let items = content.needed_by_players(s);
+                ctx.copy_text(net::message_for_friends(&s.server_name, &map, &self.invite(), &items));
+                self.toast("Message copied. Paste it into your chat");
             }
             Action::Favorite => self.add_favorite(),
             Action::NetCheck => {
@@ -188,11 +225,52 @@ impl App {
                 self.refresh(ctx);
             }
             Action::Open(path) => open_in_explorer(&path),
+            Action::OpenUrl(url) => open_url(&url),
+            // Ids come from files of other people: only digits get through.
+            Action::OpenWorkshop(id) => {
+                if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+                    open_url(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}"));
+                }
+            }
+            Action::GoTo(tab) => self.go_to(ctx, tab),
+
+            Action::PickScriptFiles => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Script mods")
+                    .add_filter("Script mods", &["gsc", "zip"])
+                    .pick_files();
+                self.add_script_mods(picked.unwrap_or_default());
+            }
+            Action::PickScriptFolder => {
+                let picked = rfd::FileDialog::new().set_title("Folder of a script mod").pick_folder();
+                self.add_script_mods(picked.into_iter().collect());
+            }
+            Action::AddScriptMods(files) => {
+                self.tab = Tab::Mods;
+                self.add_script_mods(files);
+            }
+            Action::RemoveScriptMod(name) => {
+                match script_mods::remove(&paths::data_dir(), &name) {
+                    Ok(()) => self.toast(format!("{name} was removed")),
+                    Err(e) => self.dialog = Some(Dialog::notice("Script mods", e.to_string())),
+                }
+                self.settings.script_mods.retain(|n| *n != name);
+                self.discovery.script_mods = script_mods::list(&paths::data_dir());
+            }
+            Action::CheckDiscord => self.run_job(ctx, "Check the Discord webhook", |env, log, tx| {
+                let name = discord::check(&env.settings.discord_webhook)?;
+                log(&format!("Discord knows the webhook. Its name there is \"{name}\"."));
+                let text = format!(
+                    "Discord knows this webhook. It is called \"{name}\" there.\n\nThe message appears in \
+                     the channel a few seconds after the server is up."
+                );
+                let _ = tx.send(Message::Info("The webhook works".into(), text));
+                Ok(())
+            }),
 
             Action::SavePreset => {
                 let name = self.preset_name.trim().to_string();
                 if self.settings.save_preset(&name) {
-                    self.preset_pick = name.clone();
                     self.preset_name.clear();
                     self.toast(format!("Preset \"{name}\" saved"));
                 } else {
@@ -202,17 +280,59 @@ impl App {
             Action::LoadPreset(name) => {
                 if let Some(preset) = self.settings.presets.get(&name).cloned() {
                     self.settings.apply_preset(&preset);
-                    self.toast(format!("Preset \"{name}\" loaded. It applies at the next server start."));
+                    self.toast(format!("Preset \"{name}\" loaded"));
                 }
             }
             Action::DeletePreset(name) => {
                 self.settings.presets.remove(&name);
-                self.preset_pick.clear();
                 self.toast(format!("Preset \"{name}\" deleted"));
             }
             Action::ContinueSave(slot) => self.continue_from_save(slot),
             Action::DeleteSave(slot) => self.delete_save(&slot),
         }
+    }
+
+    /// Takes scripts into the library and switches them on.
+    fn add_script_mods(&mut self, files: Vec<PathBuf>) {
+        let data = paths::data_dir();
+        let (mut added, mut problems) = (Vec::new(), Vec::new());
+        for file in files {
+            match script_mods::import(&data, &file) {
+                Ok(name) => added.push(name),
+                Err(e) => problems.push(format!("{}: {e}", file.display())),
+            }
+        }
+        for name in &added {
+            if !self.settings.script_mods.contains(name) {
+                self.settings.script_mods.push(name.clone());
+            }
+        }
+        self.settings.script_mods.sort();
+        self.discovery.script_mods = script_mods::list(&data);
+        if !added.is_empty() {
+            self.log.push(format!("Script mods added: {}", added.join(", ")));
+            self.toast(format!("Added and switched on: {}", added.join(", ")));
+        }
+        if !problems.is_empty() {
+            self.dialog = Some(Dialog::notice("Not added", problems.join("\n\n")));
+        }
+    }
+
+    /// Runs a command on the server. The answer goes into the log.
+    fn console_command(&mut self, ctx: &egui::Context, line: String) {
+        self.log.push(format!("> {line}"));
+        let (tx, ctx, settings) = (self.tx.clone(), ctx.clone(), self.saved.clone());
+        std::thread::spawn(move || {
+            let env = Env::new(settings, paths::data_dir(), Vec::new());
+            let answer = server::console(&env).and_then(|console| console.send(&line));
+            let answer = match answer {
+                Ok(text) if text.trim().is_empty() => "(no answer, which is normal for many commands)".into(),
+                Ok(text) => text.trim_end().to_string(),
+                Err(e) => format!("ERROR: {e}"),
+            };
+            let _ = tx.send(Message::Log(answer));
+            ctx.request_repaint();
+        });
     }
 
     fn add_favorite(&mut self) {

@@ -22,8 +22,30 @@ const HEADER: [u8; 4] = [0xFF; 4];
 /// The longest message sent to the players.
 pub const MAX_MESSAGE: usize = 120;
 
+/// Short words without letters that are easy to mix up.
+const WORDS: [&str; 64] = [
+    "amber", "apple", "arrow", "bacon", "banjo", "beach", "bison", "brave", "bread", "cabin", "camel",
+    "candy", "cedar", "chess", "cloud", "cobra", "comet", "coral", "crane", "delta", "diner", "eagle",
+    "ember", "fable", "fancy", "ferry", "flame", "forest", "ghost", "grape", "happy", "honey", "horse",
+    "jelly", "koala", "lemon", "maple", "melon", "metal", "mango", "ninja", "north", "ocean", "olive",
+    "otter", "panda", "pearl", "piano", "pizza", "puma", "raven", "river", "robot", "salsa", "scout",
+    "shark", "spice", "storm", "sunny", "tiger", "tulip", "wagon", "whale", "zebra",
+];
+
+/// A server password that people can say to each other: `tiger-cloud-482`.
+pub fn easy_password() -> Result<String> {
+    let bytes = random()?;
+    let word = |b: u8| WORDS[usize::from(b) % WORDS.len()];
+    let number = u16::from_le_bytes([bytes[2], bytes[3]]) % 900 + 100;
+    Ok(format!("{}-{}-{number}", word(bytes[0]), word(bytes[1])))
+}
+
 /// 128 random bits as text.
 pub fn new_password() -> Result<String> {
+    Ok(random()?.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn random() -> Result<[u8; 16]> {
     let mut bytes = [0u8; 16];
     let status = unsafe {
         BCryptGenRandom(
@@ -36,7 +58,7 @@ pub fn new_password() -> Result<String> {
     if status != 0 {
         return Err(Error::other(format!("Windows gave no random numbers (code 0x{status:08X}).")));
     }
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(bytes)
 }
 
 /// The last `rcon_password` a config text sets, if it is not empty: people
@@ -244,6 +266,15 @@ num score ping xuid             name             address                  qport
   3     0 ZMBI  1100001000000ff Gone             198.51.100.9:27017         4321
  11    -5  999  1100001000000aa 9 0 0 aa 1.2.3.4:5 6 192.0.2.1:3074          77
 ";
+
+    #[test]
+    fn easy_passwords_can_be_used() {
+        let password = easy_password().unwrap();
+        assert!((13..=17).contains(&password.len()) && password.matches('-').count() == 2, "{password}");
+        assert_ne!(password, easy_password().unwrap());
+        let settings = crate::settings::Settings { password, ..Default::default() };
+        crate::server::validate_settings(&settings).unwrap();
+    }
 
     #[test]
     fn reads_the_player_list() {

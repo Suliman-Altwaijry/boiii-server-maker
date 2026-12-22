@@ -6,6 +6,8 @@ use std::path::PathBuf;
 // Surfaces, from the darkest (sidebar) to the lightest (input fields).
 pub const BG: Color32 = Color32::from_rgb(18, 22, 30);
 pub const SIDE: Color32 = Color32::from_rgb(13, 16, 23);
+/// Lists and boxes inside a card.
+pub const WELL: Color32 = Color32::from_rgb(20, 25, 34);
 pub const CARD: Color32 = Color32::from_rgb(27, 33, 44);
 pub const FIELD: Color32 = Color32::from_rgb(38, 46, 61);
 pub const LINE: Color32 = Color32::from_rgb(58, 68, 88);
@@ -17,11 +19,14 @@ pub const MUTED: Color32 = Color32::from_rgb(150, 160, 176);
 // Meaning.
 pub const ACCENT: Color32 = Color32::from_rgb(58, 134, 255);
 pub const GOOD: Color32 = Color32::from_rgb(52, 199, 123);
-pub const GOOD_BUTTON: Color32 = Color32::from_rgb(30, 150, 88);
 pub const WARN: Color32 = Color32::from_rgb(240, 180, 60);
 pub const BAD: Color32 = Color32::from_rgb(235, 87, 87);
-/// Background of the "restart to apply" banner.
-pub const WARN_BANNER: Color32 = Color32::from_rgb(52, 44, 22);
+// Darker ones for buttons, so that white text on them can be read.
+pub const ACCENT_BUTTON: Color32 = Color32::from_rgb(38, 106, 218);
+pub const GOOD_BUTTON: Color32 = Color32::from_rgb(24, 128, 74);
+pub const BAD_BUTTON: Color32 = Color32::from_rgb(196, 58, 58);
+/// What the mouse is on, in lists made of tiles.
+pub const HOVER: Color32 = Color32::from_rgb(47, 57, 76);
 /// Selected sidebar entry, and the toast.
 pub const HIGHLIGHT: Color32 = Color32::from_rgb(34, 54, 92);
 
@@ -30,7 +35,14 @@ pub const GOLD: Color32 = Color32::from_rgb(240, 196, 60);
 pub const SILVER: Color32 = Color32::from_rgb(190, 198, 210);
 pub const BRONZE: Color32 = Color32::from_rgb(205, 133, 80);
 
-/// Reads one of Windows' own fonts; nothing is bundled with the program.
+/// The icons (see [`crate::icons`]); the only font that comes with the program.
+pub const ICON_FONT: &[u8] = include_bytes!("../../../../assets/icons/MaterialIconsRound-Regular.otf");
+
+pub fn icon_family() -> egui::FontFamily {
+    egui::FontFamily::Name("icons".into())
+}
+
+/// Reads one of Windows' own fonts.
 fn system_font(name: &str) -> Option<Vec<u8>> {
     let dir = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("Fonts"))?;
     std::fs::read(dir.join(name)).ok()
@@ -38,7 +50,7 @@ fn system_font(name: &str) -> Option<Vec<u8>> {
 
 /// Sets the dark look of the whole window: fonts, colours, spacing.
 pub fn apply_style(ctx: &egui::Context) {
-    // Windows' own fonts, read from the PC; nothing is bundled.
+    // Letters come from Windows' own fonts, read from the PC.
     let mut fonts = egui::FontDefinitions::default();
     if let Some(bytes) = system_font("segoeui.ttf") {
         fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(bytes));
@@ -48,6 +60,11 @@ pub fn apply_style(ctx: &egui::Context) {
         fonts.font_data.insert("consolas".into(), egui::FontData::from_owned(bytes));
         fonts.families.entry(egui::FontFamily::Monospace).or_default().insert(0, "consolas".into());
     }
+    fonts.font_data.insert("icons".into(), egui::FontData::from_static(ICON_FONT));
+    // Letters as a fallback, so that a missing icon is no reason to stop.
+    let mut icons = vec!["icons".to_string()];
+    icons.extend(fonts.families.get(&egui::FontFamily::Proportional).into_iter().flatten().cloned());
+    fonts.families.insert(icon_family(), icons);
     ctx.set_fonts(fonts);
 
     let mut v = egui::Visuals::dark();
