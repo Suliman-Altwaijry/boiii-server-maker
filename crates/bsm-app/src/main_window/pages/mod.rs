@@ -5,7 +5,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::{big_button, chip, notice, paint_icon, short, with_icon};
 use crate::{icons, App, Tab, ICON_PNG};
-use bsm_core::server::State;
+use bsm_core::server::{Culprit, State};
 use bsm_core::VERSION;
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -181,6 +181,9 @@ impl App {
 
     fn status_line(&self) -> StatusLine {
         let line = |color, icon, headline| StatusLine { color, icon, headline };
+        if self.culprit().is_some() {
+            return line(BAD, icons::ERROR, "No map");
+        }
         match self.status.as_ref().map(|s| s.state) {
             None => line(MUTED, icons::CLOCK, "Checking"),
             Some(State::Running) if self.open_to_internet().is_some() => line(GOOD, icons::PUBLIC, "Public"),
@@ -241,6 +244,11 @@ impl App {
             return;
         }
         let Some(status) = &self.status else { return };
+        if status.stopped_by.is_some() {
+            let text = "A mistake in a script ended the map. Nobody can join.";
+            ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
+            return;
+        }
         match status.state {
             State::Running => {
                 let info = |key: &str| status.info.get(key).cloned().unwrap_or_else(|| "?".into());
@@ -304,8 +312,34 @@ impl App {
         push(star.on_hover_text(hint).clicked(), Action::Favorite);
     }
 
-    /// Says when a running server does not follow the settings yet.
+    /// The mistake in a script that ended the map, if that is why there is none.
+    fn culprit(&self) -> Option<&Culprit> {
+        self.status.as_ref()?.stopped_by.as_ref()
+    }
+
+    /// Names the script that ended the map, with the way out of it.
+    fn culprit_notice(&self, ui: &mut egui::Ui, culprit: &Culprit, actions: &mut Vec<Action>) {
+        let text = format!("The mistake is in {}. {}", culprit.whose(), culprit.error.describe());
+        // Not switched off by hand already.
+        let guilty = culprit.script_mod.as_ref().filter(|name| self.settings.script_mods.contains(name));
+        let label = if guilty.is_some() { "Switch it off and restart" } else { "Restart" };
+        notice(ui, icons::ERROR, &text, BAD, |ui| {
+            let button = egui::Button::new(with_icon(icons::RESTART, label, 14.5, INK));
+            if ui.add_enabled(self.busy.is_none(), button).clicked() {
+                actions.push(match guilty {
+                    Some(name) => Action::RestartWithout(name.clone()),
+                    None => Action::Restart,
+                });
+            }
+        });
+    }
+
+    /// Says what a restart of the server would mend: a map that ended, or
+    /// settings that it does not follow yet.
     pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if let Some(culprit) = self.culprit() {
+            return self.culprit_notice(ui, culprit, actions);
+        }
         let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
         if !self.running() || !self.started_with.as_ref().is_some_and(changed) {
             return;

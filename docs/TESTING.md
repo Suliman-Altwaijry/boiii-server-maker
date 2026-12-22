@@ -45,7 +45,7 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 
 **More players, game rules, script mods, automation and the new window, tested 22 December 2026 without the game**
 
-- 156 unit tests, among them: what is written into the server folder for each choice and that it goes away again, script mods from files, folders and archives (also harmful ones), mods that change the same thing, mistakes in the server log, the daily restart, stop when empty, timed messages, and the Discord message.
+- 161 unit tests, among them: what is written into the server folder for each choice and that it goes away again, script mods from files, folders and archives (also harmful ones), mods that change the same thing or need a file that is not there, the kinds of mistakes BOIII reports (written after its source code, not copied from a real server), the daily restart, stop when empty, timed messages, and the Discord message.
 - The scripts (menu, rules, more players with its two for single maps) go through the lexer and parser from BOIII's source code without an error. Every function of the game they call is in the decompiled game scripts, except two for weapon spread that ran in a real server before.
 - The scripts then ran in a simulator that plays them together with the decompiled scripts of the game (time, players, weapons and buttons are imitated, the graphics and the engine are not): 4, 5 and 8 players with leaving and joining again, the adapted parts of Kino der Toten, Ascension and Shangri-La, every weapon set and rule, every chat command, every entry of the mod menu, saving and loading also with damaged files, and 30 games in which 8 players press buttons at random with the rules switched on. The faults it found are corrected; at the end none of the scripts made an error.
 - The scripts for single maps replace functions of the original maps by name; name and number of parameters were compared with the decompiled game scripts. With the stand-in server they appear with 8 players and are gone with 4.
@@ -53,11 +53,13 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - `bsm rules` and `bsm scripts` in a folder of their own, with right and wrong input.
 - The Discord message against a local stand-in: written once, then only changed; written again after it was deleted; waiting when told to.
 - The window with a stand-in server, in screen captures of all nine pages at the smallest size and larger: choosing a map in the gallery, starting, changing a rule, "Restart now", the console line, the ranking, and a script mistake shown at its mod.
+- A stand-in server whose map is ended by a script mod: `bsm start` and `bsm status` name the mod, the line and the reason, a new start replaces the server without a map, and "Switch it off and restart" in the window brings the server back. With `bsm watch` it is started again three times, moving on in the rotation, and then left alone with the reason in the log.
+- Reading a settings file while it is replaced over and over, on a busy PC: the way used before got "not found" for up to 0.3 seconds, about once in 15,000 times, always during the replacing. With the programs taking turns it did not happen again.
 
 **More players, game rules, script mods and automation, not tested**
 
 - Everything that shows in the game: five or more players on one server, the maps that are adapted for them (Kino der Toten, Shangri-La, Ascension, Der Eisendrache, Shadows of Evil, Zetsubou No Shima, Gorod Krovi, Revelations), weapon sets, roulette, gun game, the mystery box, chat commands, removing players who are away, and the new entries of the mod menu. The menu's older entries ran in a real server before; this version has only run in the simulator.
-- A real script mod by somebody else in a real server.
+- A real script mod by somebody else in a real server, and a real server whose map was ended by a script.
 - The message in a real Discord channel.
 - The window with a basic display driver, in a virtual machine or over Remote Desktop. DirectX 12 should draw it there; on the test PC it ran on a real graphics card.
 - Dropping files on the window with the mouse. The import behind it was tried with `bsm scripts add`.

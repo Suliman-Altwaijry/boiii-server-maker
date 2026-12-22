@@ -35,6 +35,8 @@ pub enum Action {
     GoPrivate,
     Stop,
     Restart,
+    /// The same with this script mod switched off: it ends the map.
+    RestartWithout(String),
     /// Windows was started: start the server the way it was.
     Resume,
     /// Open this window at sign-in, or no longer.
@@ -114,6 +116,11 @@ impl App {
                 // A public server stays public, also on another port.
                 public::keep_open(env, log).map_err(Error::other)
             }),
+            Action::RestartWithout(name) => {
+                self.settings.script_mods.retain(|n| *n != name);
+                self.toast(format!("{name} is switched off"));
+                self.perform(ctx, Action::Restart);
+            }
             Action::Resume => {
                 self.run_job(ctx, "Start with Windows", |env, log, _| autostart::resume(env, log))
             }

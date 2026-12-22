@@ -930,6 +930,72 @@ fn status_is_stopped_and_stop_is_harmless_when_nothing_runs() {
 }
 
 #[test]
+fn a_server_without_a_map_is_not_running() {
+    let info = |pairs: &[(&str, &str)]| {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<BTreeMap<_, _>>()
+    };
+    let up = |pairs: &[(&str, &str)]| lifecycle::map_is_up(&info(pairs));
+    assert!(up(&[("mapname", "zm_zod"), ("sv_running", "1"), ("clients", "0")]));
+    // An older BOIII that does not say it.
+    assert!(up(&[("mapname", "zm_zod")]));
+    assert!(!up(&[]) && !up(&[("mapname", "")]) && !up(&[("mapname", "core_frontend")]));
+    assert!(!up(&[("mapname", "zm_zod"), ("sv_running", "0"), ("clients", "0")]));
+    // Somebody plays, whatever it says.
+    assert!(up(&[("mapname", "zm_zod"), ("sv_running", "0"), ("clients", "2")]));
+}
+
+#[test]
+fn says_which_script_ended_the_map() {
+    let f = fake(true, true, true);
+    let mut settings = Settings { script_mods: vec!["Big heads".into()], ..Settings::default() };
+    let folder = f.data.join("import/Big heads");
+    fs::create_dir_all(folder.join("custom_scripts/zm_zod")).unwrap();
+    fs::write(folder.join("custom_scripts/zm_zod/heads.gsc"), "x").unwrap();
+    crate::script_mods::import(&f.data, &folder).unwrap();
+    settings.max_players = 4;
+    let env = env_of(&f, settings);
+    install_scripts(&env, &|_| {}).unwrap();
+
+    // What a crash leaves behind: the note of the start, and the output.
+    let log = f.data.join("server-1.log");
+    let run = RunInfo {
+        pid: u32::MAX - 5,
+        created: 1,
+        exe: env.client_exe(),
+        port: 1,
+        map: "zm_zod".into(),
+        log: log.clone(),
+        console_password: String::new(),
+    };
+    lifecycle::save_run(&env, &run).unwrap();
+    assert_eq!(status(&env).stopped_by, None);
+    let output = |file: &str| {
+        format!("****GSC LINK ERROR****\nFile: {file}\nLine: 7\nError: Unresolved external\n********\n")
+    };
+    // BOIII leaves the folder of the map out of the name.
+    fs::write(&log, output("custom_scripts/heads.gsc")).unwrap();
+    let st = status(&env);
+    assert_eq!(st.state, State::Stopped);
+    assert_eq!(st.stopped_by.as_ref().and_then(|c| c.script_mod.as_deref()), Some("Big heads"));
+    assert_eq!(
+        st.summary(),
+        "Server: NO MAP, nobody can join. A mistake in the script mod \"Big heads\" ended it: \
+         heads.gsc, line 7: Unresolved external"
+    );
+    for (file, whose) in [
+        ("custom_scripts/zm/servermaker_rules.gsc", "a script of this program (please report it)"),
+        ("custom_scripts/zm/mine.gsc", "a script in the server folder"),
+        ("scripts/zm/_zm.gsc", "a script of the game or of the map"),
+    ] {
+        fs::write(&log, output(file)).unwrap();
+        assert_eq!(status(&env).stopped_by.unwrap().whose(), whose);
+    }
+    // Stopped on purpose: over and forgotten.
+    stop(&env, &|_| {}).unwrap();
+    assert_eq!(status(&env).stopped_by, None);
+}
+
+#[test]
 fn stale_run_file_is_not_mistaken_for_a_running_server() {
     let f = fake(true, true, true);
     let env = env_of(&f, Settings::default());

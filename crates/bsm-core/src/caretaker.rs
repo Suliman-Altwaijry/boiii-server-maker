@@ -9,8 +9,8 @@ use crate::discord::{Discord, Notice};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::script_errors::{ScriptError, Watch};
-use crate::server::{self, Env, RunInfo, State, Status};
-use crate::{content, crash, fsutil, net, proc, script_mods};
+use crate::server::{self, Culprit, Env, RunInfo, State, Status};
+use crate::{content, crash, fsutil, net, proc};
 use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -161,14 +161,9 @@ impl Caretaker {
     fn look_for_script_errors(&mut self, env: &Env, log: &dyn Fn(&str)) {
         let Some(run) = server::load_run(env) else { return };
         for error in self.scripts.look(&run.log) {
-            let from = match script_mods::owner(&env.server_dir, &error.file) {
-                Some(name) => format!("the script mod \"{name}\""),
-                None if error.file.contains("/servermaker_") => {
-                    "a script of this program (please report it)".into()
-                }
-                None => "a script in the server folder".into(),
-            };
-            log(&format!("ERROR in {from}: {}", error.describe()));
+            let culprit = Culprit::new(env, error);
+            let end = if culprit.error.stops { ", which ended the map" } else { "" };
+            log(&format!("ERROR in {}{end}: {}", culprit.whose(), culprit.error.describe()));
         }
     }
 
@@ -218,10 +213,18 @@ impl Caretaker {
     /// something, so that what was seen of the server is out of date.
     fn repair(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) -> bool {
         let run = server::load_run(env);
-        match (self.watchdog.look(run.as_ref(), status.state, Instant::now()), &run) {
+        // It answers, but there is no map any more: as good as stopped.
+        let ended = status.stopped_by.is_some();
+        let state = if ended { State::Stopped } else { status.state };
+        if ended && status.state != State::Stopped {
+            self.watchdog.runs_on(run.as_ref());
+        }
+        match (self.watchdog.look(run.as_ref(), state, Instant::now()), &run) {
             (Care::Nothing, _) | (Care::Restart { .. }, None) => false,
             (Care::Restart { again, frozen }, Some(run)) => {
-                log(if frozen {
+                log(if ended {
+                    "--- A mistake in a script ended the map: starting the server again ---"
+                } else if frozen {
                     "--- The server has not answered for minutes: starting it again ---"
                 } else {
                     "--- The server stopped unexpectedly: starting it again ---"
@@ -234,7 +237,13 @@ impl Caretaker {
             }
             (Care::GiveUp, _) => {
                 self.unfinished = false;
-                log("ERROR: the server keeps crashing, so it is not started again.");
+                log(&match &status.stopped_by {
+                    Some(culprit) => format!(
+                        "ERROR: a mistake in {} ends the map every time, so the server is not started again.",
+                        culprit.whose()
+                    ),
+                    None => "ERROR: the server keeps crashing, so it is not started again.".into(),
+                });
                 if open.is_some() {
                     log("It is closed to the internet.");
                     public::close(env, log);
@@ -372,6 +381,8 @@ struct Watchdog {
     silent: Duration,
     last_look: Option<Instant>,
     restarts: Vec<Instant>,
+    /// The server at which it gave up.
+    given_up: Option<(u32, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -406,6 +417,15 @@ impl Watchdog {
     /// not start.
     fn restart_failed(&mut self, now: Instant) {
         *self = Watchdog { restarting: true, restarts: vec![now], ..Watchdog::default() };
+    }
+
+    /// The server is there without a map. That needs care, also when nobody
+    /// saw how it came to that, but not once more after giving up.
+    fn runs_on(&mut self, run: Option<&RunInfo>) {
+        let id = run.map(|r| (r.pid, r.created));
+        if id != self.given_up {
+            self.seen = id;
+        }
     }
 
     /// `run` is what the last start noted down; stopping the server on
@@ -448,7 +468,7 @@ impl Watchdog {
         }
         (self.looks_down, self.silent) = (0, Duration::ZERO);
         if tried >= Self::LOOKS.len() {
-            *self = Watchdog::default();
+            *self = Watchdog { given_up: id, ..Watchdog::default() };
             return Care::GiveUp;
         }
         self.restarts.push(now);
@@ -530,6 +550,14 @@ mod tests {
         dog.look(Some(&run(5)), State::Running, start);
         assert_eq!(wait(&mut dog, 5, start), Some((2, Care::GiveUp)));
         assert_eq!(wait(&mut dog, 5, start), None, "that was the last word");
+
+        // Alive without a map, and that before anybody looked. The last word
+        // stays the last one.
+        dog.runs_on(Some(&run(5)));
+        assert_eq!(wait(&mut dog, 5, start), None);
+        dog.runs_on(Some(&run(9)));
+        assert_eq!(wait(&mut dog, 9, start), Some((2, Care::Restart { again: false, frozen: false })));
+        dog = Watchdog::default();
 
         // Stopped by the user while a restart was due.
         dog.look(Some(&run(6)), State::Running, start);

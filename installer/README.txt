@@ -129,9 +129,12 @@ Script mods   .gsc files that run on the server. Switch on as many as you
               has to download anything. Add them with "Add files", "Add
               folder", or drop files, folders or .zip archives on the window.
               If two of them change the same thing, the page says so: only
-              one of the two then works. If one has a mistake, the page shows
-              the file and the line. A script can do everything the server
-              can, so only add scripts from people you trust.
+              one of the two then works. It also says when a script needs a
+              file that is not there. If one has a mistake, the page shows
+              the file and the line. A bad mistake ends the map, and nobody
+              can join: the window then says "No map", names the mod, and
+              offers "Switch it off and restart". A script can do everything
+              the server can, so only add scripts from people you trust.
 Workshop mod  One at a time; the game cannot load two, and they cannot be
               merged. Players need it too: BOIII offers them the download
               when they join and switches it on. The same goes for Workshop

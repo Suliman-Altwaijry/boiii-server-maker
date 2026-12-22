@@ -67,10 +67,10 @@ impl App {
             });
         }
         for m in &mods {
-            self.script_mod_row(ui, m, actions);
+            self.script_mod_row(ui, m, &mods, actions);
             ui.add_space(1.0);
         }
-        for conflict in script_mods::conflicts(&mods, &self.settings.script_mods) {
+        for conflict in script_mods::conflicts(&mods, &self.settings) {
             icon_label(ui, icons::WARNING, &conflict, 14.0, WARN);
         }
         // Mistakes that belong to none of the rows above.
@@ -85,7 +85,13 @@ impl App {
         icon_label(ui, icons::SHIELD, TRUST_HINT, 13.0, MUTED);
     }
 
-    fn script_mod_row(&mut self, ui: &mut egui::Ui, m: &ScriptMod, actions: &mut Vec<Action>) {
+    fn script_mod_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        m: &ScriptMod,
+        all: &[ScriptMod],
+        actions: &mut Vec<Action>,
+    ) {
         inset(ui, |ui| {
             ui.horizontal(|ui| {
                 let before = self.settings.script_mods.contains(&m.name);
@@ -120,6 +126,11 @@ impl App {
                     }
                 });
             });
+            if self.settings.script_mods.contains(&m.name) {
+                for file in script_mods::missing(m, all, &self.settings, &self.discovery.server_dir) {
+                    icon_label(ui, icons::WARNING, &file, 13.5, WARN);
+                }
+            }
             for (error, _) in self.script_errors.iter().filter(|(_, o)| o.as_deref() == Some(&m.name)) {
                 icon_label(ui, icons::ERROR, &error.describe(), 13.5, BAD);
             }

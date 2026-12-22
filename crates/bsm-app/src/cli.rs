@@ -419,13 +419,19 @@ fn run() -> Result<i32, Error> {
                 let on = if settings.script_mods.contains(&m.name) { "on" } else { "off" };
                 println!("{on:<4} {}   ({} file(s))", m.name, m.files.len());
             }
+            let server_dir = Env::discover(settings.clone()).server_dir;
+            for m in mods.iter().filter(|m| settings.script_mods.contains(&m.name)) {
+                for file in script_mods::missing(m, &mods, &settings, &server_dir) {
+                    println!("Note: {}: {file}", m.name);
+                }
+            }
             if mods.is_empty() {
                 println!("No script mods yet. Add one with: bsm scripts add FILE.gsc");
             }
-            for conflict in script_mods::conflicts(&mods, &settings.script_mods) {
+            for conflict in script_mods::conflicts(&mods, &settings) {
                 println!("Note: {conflict}");
             }
-            for file in script_mods::placed_by_hand(&Env::discover(settings).server_dir) {
+            for file in script_mods::placed_by_hand(&server_dir) {
                 println!("Note: {file} was put into the server folder by hand and always runs.");
             }
             Ok(0)

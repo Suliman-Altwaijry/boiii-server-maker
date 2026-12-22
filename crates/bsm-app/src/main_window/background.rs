@@ -245,8 +245,10 @@ impl App {
                     self.discovery = discovery;
                 }
                 Message::Status(status) => {
-                    if self.last_state != Some(status.state) {
-                        if self.last_state.is_some() {
+                    let known = self.status.as_ref().and_then(|s| s.stopped_by.as_ref());
+                    let ended = status.stopped_by.is_some() && status.stopped_by.as_ref() != known;
+                    if self.last_state != Some(status.state) || ended {
+                        if self.last_state.is_some() || ended {
                             self.log.push(status.summary());
                         }
                         self.last_state = Some(status.state);

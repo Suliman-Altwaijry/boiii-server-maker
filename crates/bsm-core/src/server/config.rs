@@ -143,6 +143,26 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str) -> Res
     ))
 }
 
+/// A script that this program brings, and whether an option needs it.
+pub(crate) struct OwnScript {
+    pub name: &'static str,
+    pub rel: &'static str,
+    pub text: &'static str,
+    pub wanted: bool,
+}
+
+pub(crate) fn own_scripts(s: &Settings) -> [OwnScript; 5] {
+    let script = |name, rel, text, wanted| OwnScript { name, rel, text, wanted };
+    let more_players = s.max_players > 4;
+    [
+        script("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, s.any_script_option()),
+        script("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, s.rules.any()),
+        script("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, more_players),
+        script("The same for single maps", PLAYERS_MAPS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT, more_players),
+        script("The same for Shangri-La", PLAYERS_TEMPLE_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT, more_players),
+    ]
+}
+
 /// Writes or removes this tool's scripts in the server folder.
 ///
 /// * The lobby script is written only when the folder has none.
@@ -158,16 +178,7 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         io_ctx(fs::write(&lobby, LOBBY_SCRIPT), "write", &lobby)?;
         log("Lobby script added (lets the server load the chosen map directly).");
     }
-    let s = &env.settings;
-    let more_players = s.max_players > 4;
-    let own = [
-        ("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, s.any_script_option()),
-        ("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, s.rules.any()),
-        ("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, more_players),
-        ("The same for single maps", PLAYERS_MAPS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT, more_players),
-        ("The same for Shangri-La", PLAYERS_TEMPLE_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT, more_players),
-    ];
-    for (name, rel, text, wanted) in own {
+    for OwnScript { name, rel, text, wanted } in own_scripts(&env.settings) {
         let path = env.server_dir.join(rel);
         if wanted {
             if fs::read_to_string(&path).unwrap_or_default() != text {

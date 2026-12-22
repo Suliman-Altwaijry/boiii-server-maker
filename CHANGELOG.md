@@ -6,7 +6,8 @@
 
 - **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for". The original maps are adapted where they count on four: the teleporter of Kino der Toten, Pack-a-Punch on Shangri-La, the lander of Ascension, and the fights and teleporters of the newer maps.
 - **Game rules** page, on the server only: weapon sets (assault rifles, snipers, lucky dip, roulette, gun game and others, all with the weapons of the map), what comes out of the mystery box and what it costs, no perk limit, the start round, a zombie counter, joining a running game at once, points for late players, chat commands (`!help`), a new game when everybody has left, removing players who are away, and a welcome text. Also `bsm rules`.
-- **Script mods**: take in `.gsc` files, folders or `.zip` archives, switch on as many as you like, and they run together. Players download nothing. The page names mods that change the same thing, and shows a mistake in a script with its line. Also `bsm scripts`.
+- **Script mods**: take in `.gsc` files, folders or `.zip` archives, switch on as many as you like, and they run together. Players download nothing. The page names mods that change the same thing (also when this program's own scripts do), says when a file is missing that a script needs, and shows a mistake in a script with its line. Also `bsm scripts`.
+- **A script that ends the map is named.** BOIII goes on running without a map when a script has a serious mistake, and nobody can join. The window now says "No map", names the script mod, the line and the reason, and offers "Switch it off and restart". Before, it said "Loading the map" or even "Running". `bsm status`, `bsm start`, the classic window and "Go public" say it too. A public server is started again at once, and left alone after the third time.
 - **Mod menu**: weapon sets, camos, GobbleGums, places to go to, mystery box, a round picker, only headshots, game speed, no perk limit, a line that explains each entry, "Again" for what you did last, and letting single players into the menu.
 - **Automation** page: restart every day while nobody plays (tried again if the server does not come back), stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
 - **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
@@ -29,7 +30,8 @@
 **Safer**
 
 - The server's remote console gets a random password at every start. Before, it had none.
-- Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside.
+- Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside. A file that a virus scanner holds, or that is being replaced at that moment, no longer counts as empty: the next save could have put the defaults in its place.
+- "Add to favourites" leaves the game's list alone when it cannot be read. Before, the list could be replaced by this one server.
 - A setup that was cut off (window closed, crash, power cut) is finished by the next one. Before, a half-copied game file could pass as complete, and "Setup complete" was shown with a damaged map.
 - An update replaces all files or none, also while the program is open: its window is closed and opened again as the new version, and a running server keeps running. Before, an update could stop halfway and leave old and new files side by side.
 - Uninstalling stops the server and closes its port on the router. Before, the server ran on unseen.

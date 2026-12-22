@@ -399,7 +399,12 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     saved.agreed = true;
     store(&env, &saved)?;
 
-    let running = server::status(&env).state != State::Stopped;
+    let before = server::status(&env);
+    if before.stopped_by.is_some() && before.state != State::Stopped {
+        // Nobody can be on it: a mistake in a script has ended the map.
+        server::stop(&env, log)?;
+    }
+    let running = before.state != State::Stopped && before.stopped_by.is_none();
     let can_set_up = env.has_server_files() || env.steam_server_dir.is_some();
     if !running && !can_set_up {
         // Ends here, with an error that says how to get the files.
@@ -436,6 +441,19 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
 
     log("Waiting for the map to load...");
     let status = server::wait_until_running(&env, LOADING_TIME);
+    if let Some(culprit) = &status.stopped_by {
+        close(&env, log);
+        return Err(Error::Other(format!(
+            "The map did not load, so nobody can join. A mistake in {} ended it: {}{}",
+            culprit.whose(),
+            culprit.error.describe(),
+            if culprit.script_mod.is_some() {
+                "\n\nSwitch this script mod off on the Mods page, then try again."
+            } else {
+                ""
+            }
+        )));
+    }
     if status.state == State::Stopped {
         return Err(Error::other(
             "The server stopped while it was loading the map. The Log page and the logs folder may say why.",

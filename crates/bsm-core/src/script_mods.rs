@@ -8,8 +8,9 @@
 //! switched off. Files somebody put there by hand are never touched.
 
 use crate::error::{io_ctx, Error, Result};
-use crate::fsutil;
-use crate::server::Env;
+use crate::server::{self, Env};
+use crate::settings::Settings;
+use crate::{fsutil, paths};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -30,6 +31,8 @@ pub struct ScriptMod {
     pub files: Vec<String>,
     /// Functions and scripts of the game that it takes the place of.
     pub changes: Vec<String>,
+    /// Other files that its scripts ask for: which script, and which file.
+    pub needs: Vec<(String, String)>,
 }
 
 pub fn library(data_dir: &Path) -> PathBuf {
@@ -65,20 +68,25 @@ fn read(folder: &Path) -> Option<ScriptMod> {
     }
     let mut files = Vec::new();
     let mut changes = Vec::new();
+    let mut needs = Vec::new();
     for path in files_below(folder) {
         let Some(rel) = place_of(path.strip_prefix(folder).ok()?) else { continue };
         if rel.starts_with("scripts/") {
             changes.push(rel.clone());
         }
         if let Ok(bytes) = fs::read(&path) {
-            changes.extend(replaced_functions(&String::from_utf8_lossy(&bytes)));
+            let source = without_comments(&String::from_utf8_lossy(&bytes));
+            changes.extend(replaced_functions(&source));
+            needs.extend(needed_files(&source).into_iter().map(|file| (rel.clone(), file)));
         }
         files.push(rel);
     }
     files.sort();
     changes.sort();
     changes.dedup();
-    (!files.is_empty()).then(|| ScriptMod { name, folder: folder.to_path_buf(), files, changes })
+    needs.sort();
+    needs.dedup();
+    (!files.is_empty()).then(|| ScriptMod { name, folder: folder.to_path_buf(), files, changes, needs })
 }
 
 fn files_below(folder: &Path) -> Vec<PathBuf> {
@@ -142,30 +150,133 @@ fn place_of(path: &Path) -> Option<String> {
     Some(format!("custom_scripts/{}", rest.join("/")))
 }
 
-/// The game functions a script replaces with BOIII's `replacefunc`.
+/// The source with its lines, but without what the game does not read.
+fn without_comments(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut rest = source.chars().peekable();
+    let mut quoted = false;
+    while let Some(c) = rest.next() {
+        match (c, rest.peek()) {
+            ('"', _) => quoted = !quoted,
+            // A quote that is no end, in a text.
+            ('\\', Some('"')) if quoted => {
+                out.push(c);
+                out.extend(rest.next());
+                continue;
+            }
+            // A text ends with its line at the latest.
+            ('\n', _) => quoted = false,
+            ('/', Some('/')) if !quoted => {
+                while rest.next_if(|c| *c != '\n').is_some() {}
+                continue;
+            }
+            ('/', Some('*')) if !quoted => {
+                rest.next();
+                let mut before = ' ';
+                for c in rest.by_ref() {
+                    if c == '\n' {
+                        out.push(c);
+                    }
+                    if (before, c) == ('*', '/') {
+                        break;
+                    }
+                    before = c;
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The game functions a script takes the place of, with BOIII's `replacefunc`
+/// or `detour`.
 fn replaced_functions(source: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for line in source.lines() {
-        let line = line.split("//").next().unwrap_or("").to_lowercase();
-        let mut rest = line.as_str();
-        while let Some(at) = rest.find("replacefunc(") {
-            rest = &rest[at + "replacefunc(".len()..];
-            let target = rest.split(',').next().unwrap_or("").trim().trim_start_matches(['&', '@']).trim();
-            let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '/' | '\\');
-            if target.contains("::") && !target.starts_with("::") && target.chars().all(known) {
-                found.push(target.to_string());
-            }
+    for line in source.to_lowercase().lines() {
+        if let Some(detour) = line.trim().strip_prefix("detour ") {
+            found.extend(function_name(detour.split('(').next().unwrap_or("")));
+        }
+        for call in line.split("replacefunc(").skip(1) {
+            found.extend(function_name(call.split(',').next().unwrap_or("")));
         }
     }
     found
 }
 
-/// What two of the script mods that are on do to the same thing. They run
-/// together all the same, but only one of the two changes can work.
-pub fn conflicts(mods: &[ScriptMod], on: &[String]) -> Vec<String> {
+/// One name for a function, however a script writes it: `zm_utility::foo` for
+/// `&zm_utility::foo` and `scripts\zm\_zm_utility::foo`.
+fn function_name(written: &str) -> Option<String> {
+    let known = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '\\');
+    let (place, function) = written.trim().trim_start_matches(['&', '@']).trim().rsplit_once("::")?;
+    if place.is_empty() || function.is_empty() || !place.chars().chain(function.chars()).all(known) {
+        return None;
+    }
+    // Scripts of the game are called like their namespace, plus some letters.
+    let space = place.rsplit(['/', '\\']).next().unwrap_or(place).trim_start_matches('_');
+    Some(format!("{}::{function}", space.strip_suffix("_shared").unwrap_or(space)))
+}
+
+/// Files that BOIII looks for when it reads a script. Not the scripts of the
+/// game: which of them there are depends on the map.
+fn needed_files(source: &str) -> Vec<String> {
+    let path = |rest: &str| rest.trim().trim_end_matches([';', ' ', '\t']).replace('\\', "/");
+    let mut found = Vec::new();
+    for line in source.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("#insert") {
+            found.push(path(rest));
+        } else if let Some(rest) = line.strip_prefix("#using") {
+            let script = path(rest);
+            if script.to_lowercase().starts_with("custom_scripts/") {
+                found.push(format!("{script}.gsc"));
+            }
+        }
+    }
+    found.retain(|file| !file.is_empty());
+    found
+}
+
+/// What a script mod asks for and nobody brings: not itself, no other one
+/// that is on, and not BOIII's own folders.
+pub fn missing(m: &ScriptMod, mods: &[ScriptMod], settings: &Settings, server_dir: &Path) -> Vec<String> {
+    let there = |rel: &str| {
+        let on = |other: &&ScriptMod| other.name == m.name || settings.script_mods.contains(&other.name);
+        let brought = mods.iter().filter(on).any(|m| m.files.iter().any(|f| f.eq_ignore_ascii_case(rel)));
+        let data = paths::local_app_data().join("boiii").join("data");
+        brought || server_dir.join("boiii").join(rel).is_file() || data.join(rel).is_file()
+    };
+    let mut found = Vec::new();
+    for (script, file) in &m.needs {
+        // From the script's own folder upwards.
+        let mut places = vec![file.clone(), format!("scripts/{file}")];
+        places.extend(script.match_indices('/').map(|(at, _)| format!("{}/{file}", &script[..at])));
+        if !places.iter().any(|place| there(place)) {
+            let script = script.rsplit('/').next().unwrap_or(script);
+            found.push(format!(
+                "{script} needs the file {file}, which is not there. It belongs into this mod's folder, \
+                 at the same place."
+            ));
+        }
+    }
+    found
+}
+
+/// What two of the script mods that are on do to the same thing, or one of
+/// them and a script of this program. They run together all the same, but
+/// only one of the two changes can work.
+pub fn conflicts(mods: &[ScriptMod], settings: &Settings) -> Vec<String> {
     let mut owner: BTreeMap<String, &str> = BTreeMap::new();
     let mut found = Vec::new();
-    for m in mods.iter().filter(|m| on.contains(&m.name)) {
+    for own in server::own_scripts(settings).into_iter().filter(|own| own.wanted) {
+        let players = own.rel.contains("servermaker_players");
+        let name = if players { "Room for more than 4 players (Host page)" } else { own.name };
+        for function in replaced_functions(&without_comments(own.text)) {
+            owner.insert(function, name);
+        }
+    }
+    for m in mods.iter().filter(|m| settings.script_mods.contains(&m.name)) {
         let mut things: Vec<String> = m.files.iter().chain(&m.changes).map(|t| t.to_lowercase()).collect();
         things.sort();
         things.dedup();
@@ -312,7 +423,22 @@ pub fn placed_by_hand(server_dir: &Path) -> Vec<String> {
 /// The script mod that a file in the server folder came from.
 pub fn owner(server_dir: &Path, rel: &str) -> Option<String> {
     let ours: BTreeMap<String, String> = fsutil::load_json(&server_dir.join(PLACED_REL));
-    ours.into_iter().find(|(file, _)| file.eq_ignore_ascii_case(rel)).map(|(_, name)| name)
+    let exact = ours.iter().find(|(file, _)| file.eq_ignore_ascii_case(rel));
+    let found = exact.or_else(|| ours.iter().find(|(file, _)| without_map(file).eq_ignore_ascii_case(rel)));
+    found.map(|(_, name)| name.clone())
+}
+
+/// BOIII leaves the folder of a single map out of a script's name:
+/// `custom_scripts/zm_zod/a.gsc` runs as `custom_scripts/a.gsc`.
+fn without_map(file: &str) -> String {
+    let parts: Vec<&str> = file.split('/').collect();
+    let is_map = |at: usize| parts.len() > at + 1 && parts[at].to_lowercase().starts_with("zm_");
+    let skip = match parts.get(1) {
+        Some(_) if is_map(1) => 2,
+        Some(zm) if zm.eq_ignore_ascii_case("zm") && is_map(2) => 3,
+        _ => return file.into(),
+    };
+    format!("{}/{}", parts[0], parts[skip..].join("/"))
 }
 
 /// Puts the script mods that are on into the server folder and takes out the
@@ -353,6 +479,9 @@ pub fn install(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
             placed.insert(rel, m.name.clone());
         }
         log(&format!("Script mod in place: {}", m.name));
+        for file in missing(m, &library, &env.settings, &env.server_dir) {
+            log(&format!("WARNING: {}: {file}", m.name));
+        }
     }
     for rel in before.keys().filter(|rel| !placed.contains_key(*rel)) {
         // The list lies in a folder anybody can write to.
@@ -383,7 +512,6 @@ fn remove_empty_folders(mut folder: Option<&Path>, below: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::Settings;
     use std::cell::RefCell;
     use std::io::Write;
 
@@ -445,8 +573,9 @@ mod tests {
         assert_eq!(mods[0].changes, ["zm_magicbox::box"]);
         assert!(mods[2].changes.is_empty(), "a comment changes nothing");
         let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert!(conflicts(&mods, &names(&["Better box", "hud pack"])).is_empty());
-        let both = conflicts(&mods, &names(&["Better box", "box2"]));
+        let on = |list: &[&str]| Settings { script_mods: names(list), ..Settings::default() };
+        assert!(conflicts(&mods, &on(&["Better box", "hud pack"])).is_empty());
+        let both = conflicts(&mods, &on(&["Better box", "box2"]));
         assert_eq!(both, ["Better box and box2 both change zm_magicbox::box. Only one of them works."]);
 
         // All of them at once; a file put there by hand is left alone.
@@ -487,6 +616,64 @@ mod tests {
         remove(&data, "Better box").unwrap();
         assert_eq!(list(&data).len(), 2);
         assert!(remove(&data, r"..\data").is_err());
+    }
+
+    #[test]
+    fn finds_what_a_script_changes_and_needs() {
+        let source = r#"
+            #using scripts\zm\_zm_score;
+            #using custom_scripts\zm\pack\_utils ;
+            #insert scripts\shared\shared.gsh;
+            // detour scripts\zm\_zm::one()
+            /* replacefunc(&zm::two, &x);
+               #insert gone.gsh; */ replacefunc( & zm_score::Three , &x);
+            say("http://a.b /* no comment", "\"//"); replacefunc(@scripts/shared/flag_shared::four, &x);
+              detour scripts\zm\_zm_utility::five(a, b)
+            detour_not(x::y); replacefunc(level.six, &x); replacefunc(&::seven, &x);
+        "#;
+        let source = without_comments(source);
+        assert_eq!(source.lines().count(), 11, "errors name lines");
+        assert_eq!(replaced_functions(&source), ["zm_score::three", "flag::four", "zm_utility::five"]);
+        assert_eq!(needed_files(&source), ["custom_scripts/zm/pack/_utils.gsc", "scripts/shared/shared.gsh"]);
+        assert!(without_comments("a /* never closed").starts_with("a "));
+    }
+
+    #[test]
+    fn says_what_is_missing_and_what_clashes_with_this_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, server) = (tmp.path().join("data"), tmp.path().join("server"));
+        let zm = |name: &str| tmp.path().join(name).join("custom_scripts").join("zm");
+        write(
+            &zm("pack").join("a.gsc"),
+            "#insert scripts\\zm\\x.gsh;\n#insert pack.gsh;\n#using custom_scripts\\zm\\util;\n\
+             detour scripts\\zm\\_zm::player_too_many_players_check()\n{\n}\n",
+        );
+        write(&zm("pack").join("pack.gsh"), "#define A 1\n");
+        write(&zm("tools").join("util.gsc"), "\n");
+        import(&data, &tmp.path().join("pack")).unwrap();
+        import(&data, &tmp.path().join("tools")).unwrap();
+        let mods = list(&data);
+        let mut settings = Settings { script_mods: vec!["pack".into()], ..Settings::default() };
+        let asked = |settings: &Settings| missing(&mods[0], &mods, settings, &server);
+
+        // Its own file is found beside it. The other mod is there, but off.
+        assert_eq!(asked(&settings).len(), 2);
+        settings.script_mods.push("tools".into());
+        let left = asked(&settings);
+        assert_eq!(left.len(), 1);
+        assert!(left[0].starts_with("a.gsc needs the file scripts/zm/x.gsh"), "{left:?}");
+        write(&server.join(r"boiii\scripts\zm\x.gsh"), "");
+        assert!(asked(&settings).is_empty());
+
+        settings.max_players = 4;
+        assert!(conflicts(&mods, &settings).is_empty());
+        settings.max_players = 8;
+        let both = conflicts(&mods, &settings);
+        assert_eq!(both.len(), 1);
+        assert!(
+            both[0].contains("4 players (Host page) and pack both change zm::player_too_many"),
+            "{both:?}"
+        );
     }
 
     #[test]

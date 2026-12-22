@@ -32,10 +32,43 @@ pub struct Status {
     pub managed: bool,
     pub info: BTreeMap<String, String>,
     pub log: Option<PathBuf>,
+    /// The mistake in a script that ended the map. Nobody can join until the
+    /// server starts again.
+    pub stopped_by: Option<Culprit>,
+}
+
+/// A mistake in a script, and the script mod it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Culprit {
+    pub error: ScriptError,
+    pub script_mod: Option<String>,
+}
+
+impl Culprit {
+    pub fn new(env: &Env, error: ScriptError) -> Culprit {
+        let script_mod = script_mods::owner(&env.server_dir, &error.file);
+        Culprit { error, script_mod }
+    }
+
+    /// `the script mod "Big heads"`
+    pub fn whose(&self) -> String {
+        match &self.script_mod {
+            Some(name) => format!("the script mod \"{name}\""),
+            None if self.error.file.contains("/servermaker_") => {
+                "a script of this program (please report it)".into()
+            }
+            None if self.error.file.contains("custom_scripts/") => "a script in the server folder".into(),
+            None => "a script of the game or of the map".into(),
+        }
+    }
 }
 
 impl Status {
     pub fn summary(&self) -> String {
+        if let Some(culprit) = &self.stopped_by {
+            let (whose, what) = (culprit.whose(), culprit.error.describe());
+            return format!("Server: NO MAP, nobody can join. A mistake in {whose} ended it: {what}");
+        }
         match self.state {
             State::Stopped => "Server: stopped".to_string(),
             State::Starting => format!(
@@ -65,7 +98,7 @@ pub fn launch_arguments(port: u16, fs_game: &str) -> String {
 
 /// What the last start noted down. [`stop`] removes it; a crash does not.
 pub fn load_run(env: &Env) -> Option<RunInfo> {
-    serde_json::from_str(&fs::read_to_string(env.run_file()).ok()?).ok()
+    serde_json::from_slice(&fsutil::read(&env.run_file()).ok()?).ok()
 }
 
 pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
@@ -106,24 +139,28 @@ pub fn status(env: &Env) -> Status {
     };
     let port = run.as_ref().map(|r| r.port).unwrap_or(env.settings.port);
     let log = run.as_ref().map(|r| r.log.clone());
-    let Some(pid) = pid else {
-        return Status {
-            state: State::Stopped,
-            pid: None,
-            port: env.settings.port,
-            managed: false,
-            info: BTreeMap::new(),
-            log,
-        };
-    };
-    match net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(700)) {
-        // The server answers a little before the map is loaded; it is only
-        // joinable once it reports a map name.
-        Some(info) if info.get("mapname").map(|m| !m.is_empty()).unwrap_or(false) => {
-            Status { state: State::Running, pid: Some(pid), port, managed, info, log }
-        }
-        _ => Status { state: State::Starting, pid: Some(pid), port, managed, info: BTreeMap::new(), log },
+    let answer = pid.and_then(|_| net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(700)));
+    if let Some(info) = answer.filter(map_is_up) {
+        return Status { state: State::Running, pid, port, managed, info, log, stopped_by: None };
     }
+    let mistake = log.as_deref().and_then(script_errors::what_stopped_the_map);
+    let stopped_by = mistake.map(|error| Culprit::new(env, error));
+    let (state, port) = match pid {
+        Some(_) => (State::Starting, port),
+        None => (State::Stopped, env.settings.port),
+    };
+    Status { state, pid, port, managed, info: BTreeMap::new(), log, stopped_by }
+}
+
+/// Whether players can join. The server answers a little before the first map
+/// is loaded, and goes on answering after an error has ended a map.
+pub(super) fn map_is_up(info: &BTreeMap<String, String>) -> bool {
+    let is = |key: &str, value: &str| info.get(key).is_some_and(|v| v == value);
+    // The place behind the menus counts as a map.
+    let map = info.get("mapname").is_some_and(|map| !map.is_empty() && map != "core_frontend");
+    let empty = info.get("clients").is_none_or(|n| n == "0");
+    // Only a server that says so has none: older ones may not know the word.
+    map && !(is("sv_running", "0") && empty)
 }
 
 pub(super) fn spawn_server(env: &Env, fs_game: &str, log_path: &Path) -> Result<std::process::Child> {
@@ -248,14 +285,11 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)
     if load_run(env).as_ref() != Some(run) || status(env).state == State::Running {
         return Ok(false);
     }
-    if let Some(frozen) = managed_process(run) {
-        if !proc::terminate(frozen.pid) {
-            return Err(Error::Other(format!(
-                "The frozen server (process {}) could not be ended.",
-                frozen.pid
-            )));
+    if let Some(old) = managed_process(run) {
+        if !proc::terminate(old.pid) {
+            return Err(Error::Other(format!("The old server (process {}) could not be ended.", old.pid)));
         }
-        log(&format!("Ended the frozen server process {}.", frozen.pid));
+        log(&format!("Ended the old server process {}.", old.pid));
     }
     if again {
         if let Some(maps) = rotation_length(env)? {
@@ -274,7 +308,10 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)
 
 pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let current = status(env);
-    if current.state != State::Stopped {
+    if current.stopped_by.is_some() && current.state != State::Stopped {
+        // Nobody can be on it: a mistake in a script has ended the map.
+        stop_now(env, log)?;
+    } else if current.state != State::Stopped {
         return Err(Error::Other(format!(
             "The server is already running (process {}). Stop it first.",
             current.pid.unwrap_or(0)
@@ -381,12 +418,13 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     Ok(run)
 }
 
-/// Polls until the server answers queries, the process dies or time runs out.
+/// Polls until the map is up, the process dies, a mistake in a script ends the
+/// map, or time runs out.
 pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
     let deadline = Instant::now() + timeout;
     loop {
         let st = status(env);
-        if st.state != State::Starting || Instant::now() >= deadline {
+        if st.state != State::Starting || st.stopped_by.is_some() || Instant::now() >= deadline {
             return st;
         }
         std::thread::sleep(Duration::from_secs(1));
