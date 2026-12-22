@@ -19,7 +19,7 @@ downloads from the BOIII project's release page.
 How to use it
 -------------
 1. Start "Boiii Server Maker" (Start Menu) or BoiiiServerMaker.exe.
-2. On the Host page choose a map (and a mod if you want one).
+2. On the Host page press "Choose another map" and click a picture.
 3. Press "Start server". The first time this also sets everything up; the
    header then shows Starting and, after up to a minute, Running.
    If it says the server files are missing, the Setup page opens: press
@@ -82,40 +82,98 @@ Firewall > Advanced settings > Inbound Rules > "Boiii Server Maker".
 
 The pages
 ---------
-Host      Who is in the game (while the server runs), map, mod, server
-          name, password, players, port, the map rotation and presets. A
-          preset remembers the map, the mod, the rotation and the cheat
-          switches. The server name is shown at the top.
-Cheats    The in-game mod menu and the switches that apply to every player.
-Friends   "Go public" and whether the server is open to the internet, the
-          invite, the other addresses of this PC, a tunnel address (Playit)
-          for invites, and "Check network", which looks at the firewall,
-          your public address and the BOIII server list. "Check network"
-          changes nothing.
-Setup     The checklist, Run setup, Repair files, getting the server files,
-          and the folders.
-Scores    Best games: the round reached and each player's kills, headshots,
-          points and downs, recorded when a game ends.
-Log       What the program did. "Copy problem report" puts what a helper needs
-          to know on the clipboard, without passwords, account names and
-          internet addresses.
+Host        Who is in the game (while the server runs), the map, server name,
+            password, room for players, port, the map rotation, saved games
+            and presets. A preset remembers the map, the rotation, the mods,
+            the game rules and the cheats.
+Game rules  Weapon sets, the mystery box, the start round, chat commands and
+            more. Everything here works without a mod for the players.
+Mods        Script mods for the server, and one Workshop mod.
+Mod menu    The menu in the game, and cheats that apply to every player.
+Friends     The invite, a message for friends who have never joined, "Go
+            public", "Check network" (which changes nothing), the addresses
+            of this PC, and a tunnel address (Playit) for invites.
+Automation  Daily restart, stop when empty, messages in the game, Discord.
+Scores      The best games and the best players, recorded when a game ends.
+Setup       The checklist, Run setup, Repair files, getting the server files,
+            and the folders.
+Log         What the program did, and a line for commands to the server.
+            "Copy problem report" puts what a helper needs to know on the
+            clipboard, without passwords, account names and internet
+            addresses.
+
+Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods.
+When a change needs a restart of the server, the window says so and has a
+button for it.
 
 If the window does not open or looks broken (very old graphics driver),
-start BoiiiServerMakerClassic.exe in the program folder: the same functions
-with plain Windows controls.
+start BoiiiServerMakerClassic.exe in the program folder: the main functions
+with plain Windows controls. Game rules and script mods you have chosen stay
+on there; "bsm rules" and "bsm scripts" change them.
 
 Shortcut: "BoiiiServerMaker.exe --do start" opens the window and starts the
 server straight away. "--do public" goes public.
 
 Maps and mods
 -------------
-"Map" lists every Zombies map this PC can host: the official maps you own
-and the Steam Workshop maps you are subscribed to (marked "workshop").
-"Mod" lists your Workshop mods; "No mod" is the normal game. To get more,
-subscribe in the Steam Workshop, let Steam finish downloading, and press
-"Check again". Workshop content is linked into the server folder, never
-copied. Friends need the same Workshop map or mod; BOIII offers to download
-it when they join.
+The gallery shows every Zombies map this PC can host: the official maps you
+own and the Steam Workshop maps you are subscribed to (marked "Workshop").
+To get more, subscribe in the Steam Workshop, let Steam finish downloading,
+and press F5. Workshop content is linked into the server folder, never
+copied.
+
+There are two kinds of mods (Mods page):
+
+Script mods   .gsc files that run on the server. Switch on as many as you
+              like; they run together. They work for every player, and nobody
+              has to download anything. Add them with "Add files", "Add
+              folder", or drop files, folders or .zip archives on the window.
+              If two of them change the same thing, the page says so: only
+              one of the two then works. If one has a mistake, the page shows
+              the file and the line. A script can do everything the server
+              can, so only add scripts from people you trust.
+Workshop mod  One at a time; the game cannot load two, and they cannot be
+              merged. Players need it too: BOIII offers them the download
+              when they join and switches it on. The same goes for Workshop
+              maps.
+
+More than 4 players
+-------------------
+The game is made for four. Choose 5 to 8 under "Room for" (Host page), and a
+script on the server makes room; players need no mod. Players 5 to 8 look
+like one of the map's four characters, and see their points in a line of
+their own.
+
+Game rules
+----------
+Weapon set    What everybody starts with: two weapons of one kind, two by
+              chance ("Lucky dip"), another one every round ("Roulette"), or
+              the next one after every 15 kills ("Gun game"). The weapons
+              are those of the map. New weapon models are files that every
+              player needs, so they only come with a Workshop mod.
+Mystery box   Every gun, only the weapon set, or only wonder weapons; for 10
+              points; never moving; with Pack-a-Punched weapons.
+Game          Start in a later round, a counter of the zombies left, no limit
+              for perks, joining a running game at once, and points for
+              players who come late.
+Players       A welcome text; chat commands (!help, !round, !stats, !players,
+              !give NAME POINTS, !stuck); a new game when everybody has left;
+              removing players who do nothing for some minutes.
+
+Automation
+----------
+These work while the window is open (it can be minimized) or "bsm watch"
+runs.
+
+Restart every day   At the hour you choose, as soon as nobody is playing.
+Stop when empty     After the minutes you choose. Closes the router's port.
+Messages            One per line; they take turns while somebody plays.
+Discord             One message in a channel that always shows whether the
+                    server is online, the map and the players. In Discord:
+                    Edit Channel > Integrations > Webhooks > New Webhook >
+                    Copy Webhook URL, and paste it on the page. How to join
+                    is only shown if you switch it on: everybody in the
+                    channel then sees the address and the password.
 
 Saving a game
 -------------
@@ -145,7 +203,8 @@ From a terminal, "bsm next" does the same change by hand.
 
 Mod menu
 --------
-Switch on "Mod menu" on the Cheats page and start (or restart) the server.
+Switch on "Mod menu" on the Mod menu page and start (or restart) the
+server.
 In the game:
 
     open / close   hold AIM and press MELEE
@@ -156,27 +215,32 @@ In the game:
 
 It also works with the D-pad of a controller, or keys 1 and 2 (up, down),
 4 (select) and 3 (back). To use the arrow keys, press "Copy arrow-key
-command" on the Cheats page and paste it once into the game console (~).
+command" on that page and paste it once into the game console (~).
 Every player who wants the arrow keys does this once; the game remembers.
 
 The menu has:
-  Player     god mode, infinite ammo, zombies ignore me, auto revive,
-             invisible, run speed, unlimited sprint, no weapon spread, fly,
-             third person, teleport, save and return to a position, revive
-  Points     add, take, set to 0, double points for all
-  Weapons    max ammo, Pack-a-Punch one or all, give any weapon of the map,
-             drop, reset to the starting weapon
-  Perks      all, none, one, keep perks when down
-  Power-ups  drop any power-up of the map
-  Zombies    kill all, insta-kill, freeze, speed, bring to crosshair,
-             stop spawning
-  Round      next, skip, go to a round
-  Map        power on, open all doors, low gravity, end game, restart
-  Everyone   god mode, ammo, points, perks, Pack-a-Punch, revive, teleport,
-             freeze the other players
-  Save/Load  save to slot 1-3, load a slot or the autosave, autosave on/off
-  Players    for one player: points, perks, ammo, revive, god mode, freeze,
-             Pack-a-Punch, bring, go to, kick
+  Player       god mode, infinite ammo, zombies ignore me, auto revive,
+               invisible, run speed, unlimited sprint, no weapon spread, fly,
+               third person, teleport, save and return to a position, revive
+  Points       add, take, set to 0, double points for all
+  Weapons      any weapon of the map, max ammo, Pack-a-Punch one or all,
+               camos, drop, reset to the starting weapon
+  Weapon sets  two weapons of one kind, for you or for everybody
+  Perks        all, none, one, keep perks when down
+  GobbleGums   any gum of the map
+  Power-ups    drop any power-up of the map
+  Zombies      kill all, insta-kill, freeze, speed, bring to crosshair,
+               stop spawning, only headshots count
+  Round        go to any round, next, skip
+  Map          power, doors, mystery box, no perk limit, game speed, low
+               gravity, end game, restart
+  Places       go to a perk machine, the box, the power and others
+  Everyone     god mode, ammo, points, perks, Pack-a-Punch, revive, teleport,
+               freeze the other players
+  Players      for one player: points, perks, ammo, revive, god mode, freeze,
+               Pack-a-Punch, bring, go to, let into the menu, kick
+  Save / Load  save to slot 1-3, load a slot or the autosave, autosave on/off
+  Again        does once more what you did last
 Fly: switch it on, then hold SPRINT to move where you look. Fly and
 "Teleport to crosshair" can take you outside the map; the game normally
 kills players there, so both switch that off for you until you respawn.
@@ -219,6 +283,8 @@ bsm.exe does the same from a terminal:
     bsm players
     bsm kick 2
     bsm say Restart in five minutes
+    bsm rules weapon_set=gungame counter=on
+    bsm scripts add mymod.zip
     bsm play
     bsm stop
     bsm join
@@ -227,6 +293,7 @@ bsm.exe does the same from a terminal:
 Where things are kept
 ---------------------
 Settings, logs and the server folder:  %LOCALAPPDATA%\BoiiiServerMaker
+Script mods you added:                 script-mods in that folder
 Errors of this program, if any:        crash.log in that folder
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;
@@ -252,5 +319,8 @@ Windows Settings > Apps > Boiii Server Maker, or run uninstall.exe. A server
 that is running is stopped, and its port on the router is closed.
 The server folder and settings are kept; delete
 %LOCALAPPDATA%\BoiiiServerMaker yourself if you do not want them.
+
+The icons are Google's Material Icons (Apache License 2.0, see
+LICENSE-icons.txt).
 
 Not affiliated with Activision, Treyarch, Valve or the BOIII project.

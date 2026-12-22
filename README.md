@@ -20,11 +20,15 @@ A Rust desktop app for the BOIII client: discover your Steam installation, choos
 | --- | --- |
 | Automatic setup | Discover Steam libraries, prepare server files, and generate configuration. Install missing server files through Steam or SteamCMD. |
 | Server controls | Start, stop, check status, repair files, and launch the game on the same PC. |
-| Maps and mods | Select installed official Zombies maps and subscribed Workshop content. Workshop folders are linked instead of copied. |
+| Maps | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Workshop folders are linked instead of copied. |
+| 5 to 8 players | More than the game's four, with a script on the server. Players need no mod. |
+| Game rules | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands and more, all on the server. |
+| Script mods | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
 | Map rotation | Configure multiple maps and save map, mod, and gameplay presets. |
-| In-game menu | Manage weapons, perks, points, power-ups, movement, zombies, and player actions. Optionally restrict access by player name. |
+| In-game menu | Manage weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds, and player actions. Optionally restrict access by player name. |
 | Save and continue | Use three manual save slots or round autosaves; restore supported player and world state after restarting. |
-| Scoreboard | Review finished games by round and player statistics. |
+| Scoreboard | Review finished games, and rank the players of all of them. |
+| Automation | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
 | One-click public server | **Go public** sets up and starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change and explains what to do when a connection cannot be opened. |
 | Keeps running | Starts a public server again when it crashes or stops answering, and, if you switch on **Start with Windows**, after a reboot. |
 | Players | See who is in the game, kick or ban somebody, and send everybody a message. |
@@ -73,6 +77,20 @@ The server's remote console gets a new random password at every start, known onl
 
 Before you open a server to strangers, set a password or leave the mod menu off: with the menu on and no names listed, every player can use it, and names can be copied.
 
+### More players, game rules and mods
+
+All of this happens on the server, so nobody who joins has to install anything:
+
+- **Room for 5 to 8 players** (Host page). Players 5 to 8 look like one of the map's four characters, and their points are shown in a line of their own, because the game's own display has four places.
+- **Game rules.** Weapon sets use the weapons of the map that is played. New weapon models are files that every player needs, so they only come with a Workshop mod.
+- **Script mods** (Mods page). Drop `.gsc` files, folders or `.zip` archives on the window. Mods with their own folders (`custom_scripts\zm\...`, `scripts\...`) keep them. All that are switched on run together; when two of them change the same function, the page says so. A script can do everything the server can, so only add scripts from people you trust.
+
+A Workshop mod is different: the game loads one at a time, and two cannot be merged. Players who join are offered the download by BOIII, which then switches it on.
+
+### Discord
+
+On the **Automation** page, paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. The address stays in your settings on this PC and is left out of problem reports.
+
 ### Command line
 
 Run these commands from the installed application folder in PowerShell:
@@ -85,6 +103,8 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe public
 .\bsm.exe watch
 .\bsm.exe players
+.\bsm.exe rules weapon_set=gungame counter=on
+.\bsm.exe scripts add C:\Downloads\mymod.zip
 .\bsm.exe play
 .\bsm.exe scores
 .\bsm.exe saves
@@ -106,7 +126,8 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map. Keep the app open; players rejoin using the same invite. Official-only rotations use the game's rotation system.
 - **Save coverage:** saves restore the round, power, and supported player state, including points, weapons, ammo, attachments, and perks. Doors, buildables, Easter egg progress, GobbleGums, shields, and other equipment are not saved. Players are matched by name.
 - **Network access:** the default server port is UDP `27017`; the local game uses another free port. Friends need a reachable LAN, VPN, or public/tunnel address. **Go public** opens the way in where the router allows it. If your connection uses carrier-grade NAT, use a VPN or UDP tunnel.
-- **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Cheats page.
+- **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Mod menu page.
+- **More than 4 players, game rules, script mods:** the scripts were checked with the parser from BOIII's script compiler, but have not run in the game yet. Workshop maps with scripts of their own may behave differently.
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.
 
@@ -142,7 +163,8 @@ The installer also updates: it replaces all files or none, and closes and reopen
 | Path | Purpose |
 | --- | --- |
 | `crates/bsm-core` | Steam discovery, server lifecycle, content, networking, saves, scores, and unit tests. |
-| `crates/bsm-core/assets` | In-game menu and server lobby scripts. |
+| `crates/bsm-core/assets` | Scripts for the server: in-game menu, game rules, more players, and the lobby. |
+| `assets/icons` | Google's Material Icons font and its license. |
 | `assets/branding` | App icon and banner sources (SVG/HTML) with the rendered PNG/ICO files; see `render.py`. |
 | `crates/bsm-app` | Main desktop interface (`src/main_window`), classic fallback (`src/classic.rs`), and CLI (`src/cli.rs`). |
 | `crates/bsm-setup` | Per-user installer and uninstaller. |
@@ -156,4 +178,4 @@ Bug reports, compatibility reports, and focused pull requests are welcome. Read 
 
 ## License and acknowledgments
 
-Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. Router support uses [igd-next](https://github.com/dariusc93/rust-igd) (MIT) and, through it, [attohttpc](https://github.com/sbstp/attohttpc) (MPL-2.0), both unmodified. Game content and third-party software remain the property of their respective owners.
+Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. The icons are [Material Icons](https://github.com/google/material-design-icons) by Google (Apache License 2.0, `assets/icons/LICENSE.txt`). Router support uses [igd-next](https://github.com/dariusc93/rust-igd) (MIT) and, through it, [attohttpc](https://github.com/sbstp/attohttpc) (MPL-2.0), both unmodified. Game content and third-party software remain the property of their respective owners.

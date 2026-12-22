@@ -4,12 +4,26 @@
 
 **New**
 
+- **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for".
+- **Game rules** page, on the server only: weapon sets (assault rifles, snipers, lucky dip, roulette, gun game and others, all with the weapons of the map), what comes out of the mystery box and what it costs, no perk limit, the start round, a zombie counter, joining a running game at once, points for late players, chat commands (`!help`), a new game when everybody has left, removing players who are away, and a welcome text. Also `bsm rules`.
+- **Script mods**: take in `.gsc` files, folders or `.zip` archives, switch on as many as you like, and they run together. Players download nothing. The page names mods that change the same thing, and shows a mistake in a script with its line. Also `bsm scripts`.
+- **Mod menu**: weapon sets, camos, GobbleGums, places to go to, mystery box, a round picker, only headshots, game speed, no perk limit, a line that explains each entry, "Again" for what you did last, and letting single players into the menu.
+- **Automation** page: restart every day while nobody plays, stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
 - **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
 - A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
 - **Start with Windows** (off by default): the server comes back after a reboot.
 - The top of the window says what a running job is doing, and how much of a long copy is done.
 - The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
+- A new window: Google's Material icons, a header with the map, the players, the running time and the memory, a gallery with map pictures and search, first steps for new hosts, and a notice with "Restart now" when changes wait for a restart.
+- "Copy a message for friends": what a new player needs, where to get the map and the mod, and the command to join.
+- A console line on the Log page for commands to the server, a search in the log, and a ranking of players on the Scores page.
+- Shortcuts: Ctrl+1 to Ctrl+9 for the pages, F5 looks for new maps and mods, Esc closes a question.
 - **Copy problem report** on the Log page, and `bsm report`: what a bug report needs, without passwords, account names and internet addresses.
+
+**Changed**
+
+- Presets also remember the game rules and the script mods.
+- "Mods" and "Game rules" have pages of their own; "Cheats" is called "Mod menu".
 
 **Safer**
 

@@ -139,6 +139,11 @@ fn zip_programs(root: &Path, release: &Path, layout: Layout) -> Result<Vec<u8>, 
     }
     let readme = root.join("installer").join("README.txt");
     files.push(("README.txt".into(), fs::read(&readme).map_err(|e| format!("{}: {e}", readme.display()))?));
+    let licence = root.join("assets").join("icons").join("LICENSE.txt");
+    files.push((
+        "LICENSE-icons.txt".into(),
+        fs::read(&licence).map_err(|e| format!("{}: {e}", licence.display()))?,
+    ));
     if layout == Layout::Portable {
         files.push(("portable.txt".into(), Vec::new()));
     }

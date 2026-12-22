@@ -43,6 +43,21 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - A real reboot with "Start with Windows" on. The startup entry is checked by a unit test in a registry file of its own; what the window does when Windows opens it was run by hand (`--do resume`).
 - The player list, kick, ban and messages on a real BOIII server. That the remote console works with a password was seen in the menu self-test.
 
+**More players, game rules, script mods, automation and the new window, tested 22 December 2026 without the game**
+
+- 155 unit tests, among them: what is written into the server folder for each choice and that it goes away again, script mods from files, folders and archives (also harmful ones), mods that change the same thing, mistakes in the server log, the daily restart, stop when empty, timed messages, and the Discord message.
+- The three scripts (menu, rules, more players) go through the lexer and parser from BOIII's source code without an error. Every function of the game they call is in the decompiled game scripts, except two for weapon spread that ran in a real server before.
+- `bsm rules` and `bsm scripts` in a folder of their own, with right and wrong input.
+- The Discord message against a local stand-in: written once, then only changed; written again after it was deleted; waiting when told to.
+- The window with a stand-in server, in screen captures of all nine pages at the smallest size and larger: choosing a map in the gallery, starting, changing a rule, "Restart now", the console line, the ranking, and a script mistake shown at its mod.
+
+**More players, game rules, script mods and automation, not tested**
+
+- Everything that shows in the game: five or more players on one server, weapon sets, roulette, gun game, the mystery box, chat commands, removing players who are away, and the new entries of the mod menu. The menu's older entries ran in a real server before; this version has not.
+- A real script mod by somebody else in a real server.
+- The message in a real Discord channel.
+- Dropping files on the window with the mouse. The import behind it was tried with `bsm scripts add`.
+
 **Not tested**
 
 - A second PC.
