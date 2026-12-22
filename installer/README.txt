@@ -238,9 +238,17 @@ program and the whole folder can be moved to another drive or PC.
 The program folder itself can be moved or copied anywhere at any time.
 Nothing in it depends on where it is.
 
+Updating
+--------
+Run the new BoiiiServerMakerSetup.exe. The program may stay open: setup closes
+it and opens the new version. A server that is running keeps running, and your
+settings, server folder and scores are kept. If a file cannot be replaced, the
+old version stays complete.
+
 Removing it
 -----------
-Windows Settings > Apps > Boiii Server Maker, or run uninstall.exe.
+Windows Settings > Apps > Boiii Server Maker, or run uninstall.exe. A server
+that is running is stopped, and its port on the router is closed.
 The server folder and settings are kept; delete
 %LOCALAPPDATA%\BoiiiServerMaker yourself if you do not want them.
 

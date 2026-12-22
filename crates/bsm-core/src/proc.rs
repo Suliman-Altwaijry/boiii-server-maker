@@ -131,6 +131,34 @@ pub fn keep_awake(on: bool) {
     }
 }
 
+/// Asks a program to close, as a click on the X of its window does. False if
+/// it has no window.
+pub fn ask_to_close(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn window(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: the value below, which outlives the search.
+        let search = unsafe { &mut *(search as *mut Search) };
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == search.pid && IsWindowVisible(window) != 0 {
+                search.found |= PostMessageW(window, WM_CLOSE, 0, 0) != 0;
+            }
+        }
+        TRUE
+    }
+    let mut search = Search { pid, found: false };
+    unsafe { EnumWindows(Some(window), std::ptr::addr_of_mut!(search) as LPARAM) };
+    search.found
+}
+
 /// Ends a process and waits up to five seconds for it to be gone.
 pub fn terminate(pid: u32) -> bool {
     unsafe {

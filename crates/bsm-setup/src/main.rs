@@ -12,19 +12,30 @@
 
 extern crate native_windows_gui as nwg;
 
-use bsm_core::{paths, APP_NAME, APP_TITLE, VERSION};
+use bsm_core::install::{self, Installed};
+use bsm_core::proc::{self, ProcInfo};
+use bsm_core::server::{self, Env, State};
+use bsm_core::settings::Settings;
+use bsm_core::{paths, public, APP_NAME, APP_TITLE, VERSION};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::rc::Rc;
+use std::time::Duration;
 
 const MAIN_EXE: &str = "BoiiiServerMaker.exe";
+const CLASSIC_EXE: &str = "BoiiiServerMakerClassic.exe";
 const UNINSTALLER: &str = "uninstall.exe";
-const MANIFEST: &str = "install-manifest.txt";
+/// How long an open window gets to close.
+const CLOSING: Duration = Duration::from_secs(6);
+/// How long Windows can hold on to the file of a program that was closed.
+const LETTING_GO: Duration = Duration::from_secs(10);
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BoiiiServerMaker";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const STILL_OPEN: &str = "\r\n\r\nThe old version is still open. Close it, then open the new one.";
 
 #[derive(Debug, Clone)]
 struct Options {
@@ -73,7 +84,8 @@ fn make_shortcut(target: &Path, link: &Path) -> Result<(), String> {
     sl.create_lnk(link).map_err(|e| format!("shortcut {}: {e:?}", link.display()))
 }
 
-fn install(opts: &Options) -> Result<(), String> {
+/// Returns false if a program of the old version is still open.
+fn install(opts: &Options) -> Result<bool, String> {
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let payload = bsm_core::payload::read_payload(&me)
         .map_err(|e| e.to_string())?
@@ -82,18 +94,17 @@ fn install(opts: &Options) -> Result<(), String> {
     if dir.as_os_str().is_empty() || !dir.is_absolute() {
         return Err("Choose a full folder path, for example a folder on your desktop or in Documents.".into());
     }
-    fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-
-    let files = bsm_core::fsutil::extract_zip(Cursor::new(payload), dir)
-        .map_err(|e| format!("{e}\r\n\r\nIf {APP_TITLE} is running, close it and try again."))?;
-    let mut manifest = String::new();
-    for f in &files {
-        manifest.push_str(&format!("file:{}\r\n", f.display()));
+    let before = Installed::load(dir).unwrap_or_default();
+    let open = before.open_programs(dir);
+    let files = install::replace_files(Cursor::new(payload), dir)
+        .map_err(|e| format!("{e}\r\n\r\nNothing was changed. Close {APP_TITLE} and try again."))?;
+    for gone in before.files.iter().filter(|f| !files.contains(f)) {
+        let _ = fs::remove_file(dir.join(gone));
     }
 
     let uninstaller = dir.join(UNINSTALLER);
     if paths::norm(&me) != paths::norm(&uninstaller) {
-        fs::copy(&me, &uninstaller).map_err(|e| format!("Cannot write {}: {e}", uninstaller.display()))?;
+        bsm_core::fsutil::copy_file(&me, &uninstaller, &mut |_| {}).map_err(|e| e.to_string())?;
     }
 
     let target = dir.join(MAIN_EXE);
@@ -104,17 +115,19 @@ fn install(opts: &Options) -> Result<(), String> {
     if opts.desktop {
         links.extend(desktop_link());
     }
-    for link in links {
-        // A shortcut that cannot be created is not worth failing the install.
-        if make_shortcut(&target, &link).is_ok() {
-            manifest.push_str(&format!("shortcut:{}\r\n", link.display()));
-        }
-    }
-    fs::write(dir.join(MANIFEST), manifest).map_err(|e| format!("Cannot write the install list: {e}"))?;
+    // A shortcut that cannot be created is not worth failing the install.
+    links.retain(|link| make_shortcut(&target, link).is_ok());
+    // One from before stays on the list, so that it is removed one day.
+    links.extend(before.shortcuts.into_iter().filter(|l| l.is_file()));
+    links.sort();
+    links.dedup();
+    let installed = Installed { files, shortcuts: links };
+    installed.save(dir).map_err(|e| e.to_string())?;
 
     // Entry in Settings > Apps for this user.
     let size_kb: u64 =
-        files.iter().filter_map(|f| fs::metadata(dir.join(f)).ok()).map(|m| m.len()).sum::<u64>() / 1024;
+        installed.files.iter().filter_map(|f| fs::metadata(dir.join(f)).ok()).map(|m| m.len()).sum::<u64>()
+            / 1024;
     let hkcu = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     if let Ok((key, _)) = hkcu.create_subkey(UNINSTALL_KEY) {
         let q = |p: &Path| format!("\"{}\"", p.display());
@@ -130,42 +143,63 @@ fn install(opts: &Options) -> Result<(), String> {
         let _ = key.set_value("EstimatedSize", &(size_kb as u32));
     }
 
-    if opts.launch {
-        let _ = std::process::Command::new(&target).current_dir(dir).spawn();
+    // Windows of the old version are closed and opened again as the new one.
+    let still_open = install::close(&open, CLOSING);
+    // One that is still open keeps its file until the next update.
+    let patience = if still_open.is_empty() { LETTING_GO } else { Duration::ZERO };
+    install::remove_replaced(dir, patience);
+    let windows = [MAIN_EXE, CLASSIC_EXE].map(|exe| dir.join(exe));
+    let was = |list: &[ProcInfo], exe: &Path| list.iter().any(|p| proc::same_file(&p.exe, exe));
+    let mut again: Vec<&PathBuf> = windows.iter().filter(|w| was(&open, w) && !was(&still_open, w)).collect();
+    if again.is_empty() && opts.launch && still_open.is_empty() {
+        again.push(&target);
     }
-    Ok(())
+    for exe in again {
+        let mut window = std::process::Command::new(exe);
+        window.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        let _ = window.spawn();
+    }
+    Ok(still_open.is_empty())
+}
+
+/// A server without this program would run on unseen, with the router's port
+/// open to it.
+fn stop_server() {
+    let env = Env::discover(Settings::load(&paths::data_dir()));
+    if server::status(&env).state != State::Stopped || public::current(&env).is_some() {
+        let _ = public::stop(&env, &silent_log);
+    }
 }
 
 /// Removes what [`install`] put into `dir`. The user's server folder and
 /// settings (in the data folder) are left alone.
 fn uninstall(dir: &Path) -> Result<(), String> {
-    let manifest_path = dir.join(MANIFEST);
-    let manifest = fs::read_to_string(&manifest_path).map_err(|_| {
-        format!("{} is not a {APP_TITLE} install folder (no {MANIFEST}). Nothing was removed.", dir.display())
+    let list = Installed::list(dir);
+    let installed = Installed::load(dir).ok_or_else(|| {
+        format!(
+            "{} is not a {APP_TITLE} install folder ({} is missing). Nothing was removed.",
+            dir.display(),
+            list.display()
+        )
     })?;
-    let mut failed = Vec::new();
-    for line in manifest.lines() {
-        if let Some(rel) = line.strip_prefix("file:") {
-            let rel = Path::new(rel);
-            // Only plain relative names from our own list.
-            if rel.is_absolute() || rel.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-                continue;
-            }
-            let p = dir.join(rel);
-            if p.exists() && fs::remove_file(&p).is_err() {
-                failed.push(p.display().to_string());
-            }
-        } else if let Some(link) = line.strip_prefix("shortcut:") {
-            let p = Path::new(link);
-            if p.extension().map(|e| e.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
-                let _ = fs::remove_file(p);
-            }
-        }
+    let still_open = install::close(&installed.open_programs(dir), CLOSING);
+    if let Some(program) = still_open.first() {
+        return Err(format!(
+            "{} is still open (process {}). Nothing was removed. Close it and try again.",
+            program.exe.file_name().unwrap_or_default().to_string_lossy(),
+            program.pid
+        ));
+    }
+    stop_server();
+    install::remove_replaced(dir, LETTING_GO);
+    let failed = install::remove(installed.files.iter().map(|f| dir.join(f)).collect(), LETTING_GO);
+    for link in &installed.shortcuts {
+        let _ = fs::remove_file(link);
     }
     if !failed.is_empty() {
         return Err(format!(
             "Could not remove:\r\n{}\r\n\r\nClose {APP_TITLE} and try again.",
-            failed.join("\r\n")
+            failed.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\r\n")
         ));
     }
     let _ = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
@@ -177,7 +211,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
     let line = format!(
         "/c \"ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" \"{}\" & rmdir \"{}\"\"",
         dir.join(UNINSTALLER).display(),
-        manifest_path.display(),
+        list.display(),
         dir.display()
     );
     let _ = std::process::Command::new(cmd)
@@ -322,13 +356,23 @@ fn install_window(defaults: Options) -> Result<(), nwg::NwgError> {
                 desktop: checked(&h.desktop),
                 launch: checked(&h.launch),
             };
+            let open = Installed::load(&opts.dir).is_some_and(|i| !i.open_programs(&opts.dir).is_empty());
+            let question = nwg::MessageParams {
+                title: APP_TITLE,
+                content: &format!("{APP_TITLE} is open. Setup closes it and opens the new version.\r\n\r\nA server that is running keeps running."),
+                buttons: nwg::MessageButtons::OkCancel,
+                icons: nwg::MessageIcons::Info,
+            };
+            if open && nwg::modal_message(&h.window, &question) != nwg::MessageChoice::Ok {
+                return;
+            }
             match install(&opts) {
-                Ok(()) => {
+                Ok(all_new) => {
                     *h.done.borrow_mut() = true;
                     nwg::modal_info_message(
                         &h.window,
                         APP_TITLE,
-                        &format!("Installed to {}.\r\n\r\nTo remove it later: Windows Settings > Apps, or run uninstall.exe in that folder.", opts.dir.display()),
+                        &format!("Installed to {}.{}\r\n\r\nTo remove it later: Windows Settings > Apps, or run uninstall.exe in that folder.", opts.dir.display(), if all_new { "" } else { STILL_OPEN }),
                     );
                     nwg::stop_thread_dispatch();
                 }
@@ -357,7 +401,7 @@ fn main() {
 
     if silent {
         let result = if uninstall_mode {
-            uninstall(&paths::exe_dir())
+            uninstall(&paths::exe_dir()).map(|()| true)
         } else {
             install(&Options {
                 dir: value("--dir").map(PathBuf::from).unwrap_or_else(default_dir),
@@ -367,8 +411,12 @@ fn main() {
             })
         };
         match result {
-            Ok(()) => {
-                silent_log(if uninstall_mode { "uninstall: ok" } else { "install: ok" });
+            Ok(all_new) => {
+                silent_log(match (uninstall_mode, all_new) {
+                    (true, _) => "uninstall: ok",
+                    (false, true) => "install: ok",
+                    (false, false) => "install: ok (the old version is still open)",
+                });
                 std::process::exit(0)
             }
             Err(e) => {
@@ -390,7 +438,7 @@ fn main() {
         let params = nwg::MessageParams {
             title: APP_TITLE,
             content: &format!(
-                "Remove {APP_TITLE} from this PC?\r\n\r\nYour server folder, settings and logs in\r\n{}\r\nare kept. Delete that folder yourself if you no longer want them.",
+                "Remove {APP_TITLE} from this PC?\r\n\r\nYour server folder, settings and logs in\r\n{}\r\nare kept. Delete that folder yourself if you no longer want them.\r\n\r\nA server that is running is stopped.",
                 paths::local_app_data().join(APP_NAME).display()
             ),
             buttons: nwg::MessageButtons::YesNo,

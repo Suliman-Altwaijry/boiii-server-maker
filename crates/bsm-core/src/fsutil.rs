@@ -49,7 +49,7 @@ pub fn write_whole(path: &Path, text: &str) -> Result<()> {
 
 /// Renames over an existing file. Virus scanners and backup programs hold a
 /// file for a moment; that is waited out.
-fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
+pub(crate) fn replace(new: &Path, path: &Path) -> std::io::Result<()> {
     let mut tries = 0;
     loop {
         match fs::rename(new, path) {
@@ -171,7 +171,7 @@ fn read_full(f: &mut fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
 /// Asks Windows to write a just-copied file to the disk now. A copy
 /// otherwise sits in memory for a while, and a power cut in that time leaves
 /// a file of the right size filled with zeros.
-fn flush_to_disk(path: &Path) {
+pub(crate) fn flush_to_disk(path: &Path) {
     if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
         let _ = f.sync_all();
     }

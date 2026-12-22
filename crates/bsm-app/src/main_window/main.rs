@@ -38,7 +38,7 @@ use eframe::egui::{self, RichText};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
@@ -77,6 +77,21 @@ impl Discovery {
             None => name.to_string(),
         }
     }
+}
+
+/// Jobs that change something, by their title.
+fn must_finish(job: &str) -> bool {
+    const JOBS: [&str; 8] = [
+        "Go public",
+        "Close to the internet",
+        "Start server",
+        "Stop server",
+        "Restart server",
+        "Start with Windows",
+        "Setup",
+        "Repair files",
+    ];
+    JOBS.contains(&job)
 }
 
 /// A question or notice shown over the window.
@@ -128,6 +143,9 @@ struct App {
     log: Vec<String>,
     /// Title of the job running on a worker thread, if any.
     busy: Option<String>,
+    /// Answer to "keep it open?" when closed in the middle of a job.
+    closing: Option<Receiver<bool>>,
+    close_anyway: bool,
 
     /// Worker threads send their results here.
     tx: Sender<Message>,
@@ -182,6 +200,8 @@ impl App {
             last_state: None,
             log: vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())],
             busy: None,
+            closing: None,
+            close_anyway: false,
             tx,
             rx,
             dialog: None,
@@ -234,6 +254,40 @@ impl App {
         net::connect_command(&ip, port, &self.settings.password)
     }
 
+    /// Some jobs should not end halfway, such as opening the router's port.
+    fn ask_before_closing(&mut self, ctx: &egui::Context) {
+        match self.closing.as_ref().map(Receiver::try_recv) {
+            Some(Ok(false)) => {
+                self.close_anyway = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(Ok(true) | Err(TryRecvError::Disconnected)) => self.closing = None,
+            Some(Err(TryRecvError::Empty)) | None => {}
+        }
+        if self.close_anyway || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        let Some(job) = self.busy.as_ref().filter(|job| must_finish(job)) else { return };
+        // A job that waits for an answer is not in the middle of anything.
+        if self.dialog.is_some() && self.closing.is_none() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        if self.closing.is_none() {
+            let (reply, answer) = channel();
+            self.dialog = Some(Dialog {
+                title: "Close now?".into(),
+                text: format!(
+                    "\"{job}\" is not finished yet. If you close the window now, it stops halfway."
+                ),
+                yes: "Keep it open",
+                no: Some("Close anyway"),
+                reply: Some(reply),
+            });
+            self.closing = Some(answer);
+        }
+    }
+
     fn toast(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
     }
@@ -281,6 +335,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_messages(ctx);
+        self.ask_before_closing(ctx);
         self.players_visible.store(self.tab == Tab::Host, Ordering::Relaxed);
         let mut actions = Vec::new();
 

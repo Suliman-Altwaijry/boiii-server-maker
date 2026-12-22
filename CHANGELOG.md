@@ -16,6 +16,9 @@
 - The server's remote console gets a random password at every start. Before, it had none.
 - Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside.
 - A setup that was cut off (window closed, crash, power cut) is finished by the next one. Before, a half-copied game file could pass as complete, and "Setup complete" was shown with a damaged map.
+- An update replaces all files or none, also while the program is open: its window is closed and opened again as the new version, and a running server keeps running. Before, an update could stop halfway and leave old and new files side by side.
+- Uninstalling stops the server and closes its port on the router. Before, the server ran on unseen.
+- Closing the window in the middle of a setup, start or "Go public" asks first.
 - Setup checks the free space before it copies, and waits for Steam to finish an install.
 - A start and a stop from two programs at once no longer leave a server running.
 

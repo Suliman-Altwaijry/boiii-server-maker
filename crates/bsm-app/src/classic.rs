@@ -201,6 +201,16 @@ impl App {
         Ok(s)
     }
 
+    fn may_close(&self) -> bool {
+        let question = nwg::MessageParams {
+            title: APP_TITLE,
+            content: "This program is still working on something. If you close the window now, it stops halfway.\r\n\r\nClose it anyway?",
+            buttons: nwg::MessageButtons::YesNo,
+            icons: nwg::MessageIcons::Warning,
+        };
+        !self.busy.get() || nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes
+    }
+
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
         for b in [
@@ -798,11 +808,15 @@ fn main() {
     };
 
     let handler_app = app.clone();
-    let handler = nwg::full_bind_event_handler(&app.window.handle, move |event, _data, handle| match event {
+    let handler = nwg::full_bind_event_handler(&app.window.handle, move |event, data, handle| match event {
         nwg::Event::OnButtonClick => handler_app.on_click(&handle),
         nwg::Event::OnNotice => handler_app.on_notice(),
         nwg::Event::OnWindowClose if handle == handler_app.window.handle => {
-            nwg::stop_thread_dispatch();
+            if handler_app.may_close() {
+                nwg::stop_thread_dispatch();
+            } else if let nwg::EventData::OnWindowClose(close) = data {
+                close.close(false);
+            }
         }
         _ => {}
     });
