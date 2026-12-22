@@ -11,7 +11,7 @@
 
 use crate::content::{self, Content, Selection};
 use crate::error::{io_ctx, Error, Result};
-use crate::fsutil;
+use crate::fsutil::{self, size_text};
 use crate::game_crash::{self, GameCrash};
 use crate::left_out::{self, Cause, LeftOut, Part};
 use crate::paths::norm;
@@ -19,7 +19,7 @@ use crate::rcon::Rcon;
 use crate::script_errors::{self, ScriptError};
 use crate::settings::Settings;
 use crate::steam::{self, SERVER_EXE, SERVER_SUBDIR};
-use crate::{net, proc, script_mods};
+use crate::{boiii_files, net, proc, script_mods};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;

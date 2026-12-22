@@ -67,7 +67,10 @@ fn fake(with_game: bool, with_server: bool, client_in_game: bool) -> Fake {
 }
 
 fn env_of(f: &Fake, settings: Settings) -> Env {
-    Env::new(settings, f.data.clone(), f.libs.clone())
+    let boiii_dir = f.data.join("boiii");
+    fs::create_dir_all(boiii_dir.join("data").join("launcher")).unwrap();
+    fs::write(boiii_dir.join("data").join("launcher").join("main.html"), "x").unwrap();
+    Env { boiii_dir, ..Env::new(settings, f.data.clone(), f.libs.clone()) }
 }
 
 /// Default settings with the scoreboard off: a server with no script of ours.
@@ -277,7 +280,8 @@ fn no_paths_from_the_build_machine_are_used() {
     }
     let cfg = fs::read_to_string(env.cfg_path()).unwrap();
     assert!(!cfg.contains(":\\"), "config must not contain absolute paths");
-    assert!(!launch_arguments(27017, "").contains(":\\"));
+    let sel = content::select(&env.content(), "zm_zod", "").unwrap();
+    assert!(!launch_arguments(&env.settings, &sel).contains(":\\"));
 }
 
 fn add_workshop(f: &Fake, id: &str, kind: &str, folder: &str, title: &str) -> PathBuf {
@@ -354,8 +358,9 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
     s2.mod_id.clear();
     let sel = content::select(&env_of(&f, s2.clone()).content(), "zm_town", "").unwrap();
     assert_eq!(
-        launch_arguments(27017, &sel.fs_game()),
-        "-headless +set fs_game \"usermaps\" +set net_port \"27017\" +set logfile 2 +exec servermaker_zm.cfg"
+        launch_arguments(&s2, &sel),
+        "-dedicated -headless -noconsole -mitigatepacketspam +set fs_game \"usermaps\" \
+         +set net_port \"27017\" +set logfile 2 +exec servermaker_zm.cfg"
     );
     assert_eq!(sel.workshop_id(), "1624257987");
 
@@ -909,12 +914,39 @@ fn config_rejects_injection_and_honours_settings() {
 
 #[test]
 fn launch_line_matches_the_known_working_one() {
+    let f = fake(true, true, true);
+    add_workshop(&f, "2631943123", "mod", "all_around", "All-around");
+    let content = env_of(&f, plain()).content();
+    let line = |s: Settings, mod_id: &str| {
+        launch_arguments(&s, &content::select(&content, "zm_zod", mod_id).unwrap())
+    };
     assert_eq!(
-        launch_arguments(27017, ""),
-        "-headless +set fs_game \"\" +set net_port \"27017\" +set logfile 2 +exec servermaker_zm.cfg"
+        line(plain(), ""),
+        "-dedicated -headless -noconsole +set fs_game \"\" \
+         +set net_port \"27017\" +set logfile 2 +exec servermaker_zm.cfg"
     );
-    assert!(launch_arguments(27030, "").contains("\"27030\""));
-    assert!(launch_arguments(27017, "2631943123").contains("+set fs_game \"2631943123\""));
+    assert!(line(Settings { port: 27030, ..plain() }, "").contains("\"27030\""));
+    assert!(line(plain(), "2631943123").contains("-noconsole +set fs_game \"2631943123\""));
+    // Only then do all players come from one address.
+    let tunnel = Settings { use_playit: true, playit_address: "a.gl.at.ply.gg:1234".into(), ..plain() };
+    assert!(line(tunnel.clone(), "").contains(" -noratelimit +set"));
+    assert!(!line(Settings { use_playit: false, ..tunnel }, "").contains("ratelimit"));
+}
+
+#[test]
+fn boiii_that_was_stopped_during_its_update_starts_again() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, plain());
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    let (exe, program) = (env.client_exe(), fs::read(env.client_exe()).unwrap());
+    let old = env.server_dir.join("boiii.exe.old");
+    fs::rename(&exe, &old).unwrap();
+    end_broken_update(&env, &|_| {});
+    assert_eq!((fs::read(&exe).unwrap(), old.exists()), (program, false));
+    // The new one stays when it is there.
+    fs::write(&old, "old").unwrap();
+    end_broken_update(&env, &|_| {});
+    assert!(old.exists() && fs::read(&exe).unwrap() != b"old");
 }
 
 #[test]

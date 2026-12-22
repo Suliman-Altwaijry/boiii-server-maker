@@ -303,7 +303,9 @@ impl Selection {
         }
     }
     /// Value of the `workshop_id` dvar, which tells joining players what to download.
-    /// (One id only: with several workshop maps in a rotation it names the first.)
+    /// (One id only: with several workshop maps in a rotation it names the first.
+    /// The BOIII of today does not need it: it tells players the id of the map
+    /// that is being played.)
     pub fn workshop_id(&self) -> String {
         match &self.mod_item {
             Some(m) => m.id.clone(),

@@ -60,7 +60,7 @@ impl Watched {
     /// `created` as in [`ProcInfo`]; 0 if it is not known.
     pub fn open(pid: u32, created: u64) -> Option<Watched> {
         // SAFETY: a plain call; the handle is closed when the value is dropped.
-        let handle = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
+        let handle = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         let watched = (!handle.is_null()).then_some(Watched(handle))?;
         // Opened first: from now on the number belongs to nobody else.
         (created == 0 || info(pid).is_some_and(|p| p.created == created)).then_some(watched)
@@ -69,6 +69,15 @@ impl Watched {
     /// Waits that long at most. True if the process is gone.
     pub fn ends_within(&self, time: std::time::Duration) -> bool {
         unsafe { WaitForSingleObject(self.0, time.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+
+    /// The error of Windows that ended it, such as 0xC0000135 for a missing
+    /// library. None if it runs, or has ended by itself.
+    pub fn windows_error(&self) -> Option<u32> {
+        let mut code = 0;
+        let ok = unsafe { GetExitCodeProcess(self.0, &mut code) };
+        // Above are the -1 and the like that programs end each other with.
+        (ok != 0 && (0xC000_0000..0xF000_0000).contains(&code)).then_some(code)
     }
 }
 
@@ -100,8 +109,16 @@ pub fn since_1970(created: u64) -> u64 {
     (created / 10_000_000).saturating_sub(11_644_473_600)
 }
 
-/// Pids of all processes whose file name matches (case-insensitive).
-pub fn pids_by_name(name: &str) -> Vec<u32> {
+/// A line of Windows' list of processes.
+struct Listed {
+    pid: u32,
+    /// Who started it. The number can belong to another process by now.
+    parent: u32,
+    /// Its file name at the start.
+    name: String,
+}
+
+fn all() -> Vec<Listed> {
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -113,10 +130,11 @@ pub fn pids_by_name(name: &str) -> Vec<u32> {
         if Process32FirstW(snap, &mut entry) != 0 {
             loop {
                 let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if exe.eq_ignore_ascii_case(name) {
-                    out.push(entry.th32ProcessID);
-                }
+                out.push(Listed {
+                    pid: entry.th32ProcessID,
+                    parent: entry.th32ParentProcessID,
+                    name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+                });
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
                 }
@@ -125,6 +143,18 @@ pub fn pids_by_name(name: &str) -> Vec<u32> {
         CloseHandle(snap);
     }
     out
+}
+
+/// Pids of all processes whose file name matches (case-insensitive).
+pub fn pids_by_name(name: &str) -> Vec<u32> {
+    all().into_iter().filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid).collect()
+}
+
+/// A running process of this program file that the process `parent`, which was
+/// there from `since` on, has started.
+pub fn started_by(parent: u32, since: u64, exe: &std::path::Path) -> Option<ProcInfo> {
+    let children = all().into_iter().filter(|p| p.parent == parent);
+    children.filter_map(|p| info(p.pid)).find(|p| p.created >= since && same_file(&p.exe, exe))
 }
 
 /// True if both paths name the same file. Windows can report a different

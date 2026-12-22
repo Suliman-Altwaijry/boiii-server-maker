@@ -6,10 +6,11 @@ use crate::error::{io_ctx, Error, Result};
 use sha2::{Digest, Sha256};
 use std::ffi::c_void;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -152,6 +153,57 @@ pub fn download_within(url: &str, dest: &Path, patience: Duration) -> Result<()>
     io_ctx(fs::rename(&got, dest), "move download to", dest)
 }
 
+/// Several files at once, over few connections: for many small files, starting
+/// `curl.exe` for each of them would take longer than the download.
+pub struct Batch<'a> {
+    folder: &'a Path,
+    secure: bool,
+    config: String,
+}
+
+impl<'a> Batch<'a> {
+    pub fn new(folder: &'a Path) -> Batch<'a> {
+        Batch { folder, secure: true, config: String::new() }
+    }
+
+    /// `name`: where it goes in the folder, with `/` between folders, which
+    /// must be there. Neither may contain quotes or backslashes.
+    pub fn add(&mut self, url: &str, name: &str) {
+        self.secure &= url.starts_with("https:");
+        self.config += &format!("url = \"{url}\"\noutput = \"{name}\"\n");
+    }
+
+    /// Fetches what it can. What arrived is for the caller to check.
+    pub fn run(self) {
+        // An older `curl.exe` does not know the first way, and says so with 2.
+        let several = ["--parallel", "--parallel-max", "8"];
+        if !self.config.is_empty() && self.curl(&several) == Some(2) {
+            self.curl(&[]);
+        }
+    }
+
+    fn curl(&self, more: &[&str]) -> Option<i32> {
+        let seconds = PATIENCE.as_secs().to_string();
+        let mut curl = std::process::Command::new(crate::paths::system32()?.join("curl.exe"))
+            .args(["-L", "--fail", "--silent", "--user-agent", "BoiiiServerMaker", "--retry", "2"])
+            .args(["--proto", if self.secure { "=https" } else { "=http,https" }])
+            .args(["--connect-timeout", &seconds, "--speed-limit", "1", "--speed-time", &seconds])
+            .args(more)
+            .args(["--config", "-"])
+            // Names inside the folder: curl may not know every letter of its path.
+            .current_dir(self.folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .ok()?;
+        // Dropped at the end of the line: no more to come.
+        let _ = curl.stdin.take()?.write_all(self.config.as_bytes());
+        curl.wait().ok()?.code()
+    }
+}
+
 pub fn sha256_file(path: &Path) -> Result<String> {
     let mut f = io_ctx(fs::File::open(path), "open", path)?;
     let mut h = Sha256::new();
@@ -251,7 +303,6 @@ pub fn fetch_client(dest: &Path, work_dir: &Path, log: &dyn Fn(&str)) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
     use std::net::TcpListener;
 
     /// Serves one fixed answer to every request on a local port.

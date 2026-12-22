@@ -14,6 +14,8 @@ pub struct Env {
     pub steam_server_dir: Option<PathBuf>,
     /// Folder the server runs from.
     pub server_dir: PathBuf,
+    /// Folder where BOIII itself keeps its files.
+    pub boiii_dir: PathBuf,
 }
 
 impl Env {
@@ -30,7 +32,8 @@ impl Env {
             .or_else(|| steam::find_game(&libraries));
         let steam_server_dir = steam::find_steam_server(&libraries);
         let server_dir = settings.server_dir.clone().unwrap_or_else(|| default_server_dir(&data_dir));
-        Env { settings, data_dir, libraries, game_dir, steam_server_dir, server_dir }
+        let boiii_dir = crate::paths::boiii_data_dir();
+        Env { settings, data_dir, libraries, game_dir, steam_server_dir, server_dir, boiii_dir }
     }
 
     pub fn client_exe(&self) -> PathBuf {

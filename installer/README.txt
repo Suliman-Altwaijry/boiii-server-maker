@@ -307,7 +307,7 @@ Settings, logs and the server folder:  %LOCALAPPDATA%\BoiiiServerMaker
 Script mods you added:                 script-mods in that folder
 Errors of this program, if any:        crash.log in that folder
 What the server itself says:           logs\server-*.log in that folder
-  (written by server-output.exe, which runs beside the server; the Log page
+  (written by server-output.exe, which starts the server; the Log page
   shows it under "Server")
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;

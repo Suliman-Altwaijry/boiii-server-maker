@@ -56,15 +56,6 @@ pub fn map_file(env: &Env, sel: &Selection) -> PathBuf {
     }
 }
 
-pub(super) fn size_text(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_048_576.0;
-    if mb < 1000.0 {
-        format!("{mb:.0} MB")
-    } else {
-        format!("{:.1} GB", mb / 1024.0)
-    }
-}
-
 /// Says in the log how far a long copy is, every few seconds.
 struct Progress<'a> {
     log: &'a dyn Fn(&str),
@@ -217,6 +208,7 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
 /// otherwise win).
 pub fn ensure_client(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()> {
     let dest = env.client_exe();
+    end_broken_update(env, log);
     if dest.is_file() {
         if !fsutil::looks_zeroed(&dest) {
             log(&format!("BOIII client present: {}", dest.display()));
@@ -422,11 +414,18 @@ pub fn run_setup(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()
     }
     install_scripts(env, log)?;
     write_config(env, &sel, log)?;
-    if !crate::paths::boiii_data_dir().join("data").is_dir() {
-        log("Note: BOIII's own data folder does not exist yet. BOIII downloads it on first start, which needs internet access.");
+    if opts.download_client {
+        // The next start tries again, and cannot go on without.
+        if let Err(e) = fetch_boiii_files(env, log) {
+            log(&format!("Note: {e}"));
+        }
     }
     log("Setup complete.");
     Ok(())
+}
+
+pub(super) fn fetch_boiii_files(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+    boiii_files::fetch_if_missing(&env.boiii_dir, &env.data_dir.join("tmp"), log)
 }
 
 /// Unpacks a BOIII data archive (such as `boiii-server-files.zip`) into

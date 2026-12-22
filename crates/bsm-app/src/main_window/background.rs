@@ -145,9 +145,9 @@ impl App {
                 last_players = Some(players);
             }
 
-            let vitals = server::load_run(&env).filter(|run| Some(run.pid) == status.pid).and_then(|run| {
-                let started = proc::since_1970(run.created);
-                proc::memory(run.pid).map(|memory| Vitals { memory, started })
+            let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
+                let started = proc::since_1970(process.created);
+                proc::memory(process.pid).map(|memory| Vitals { memory, started })
             });
             if vitals != last_vitals {
                 let _ = tx.send(Message::Vitals(vitals));

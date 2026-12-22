@@ -1,7 +1,6 @@
 //! Starting, watching and stopping the server process.
 
 use super::*;
-use std::process::Child;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RunInfo {
@@ -137,8 +136,22 @@ impl Status {
 }
 
 /// Exact command line of the server (everything after the program name).
-pub fn launch_arguments(port: u16, fs_game: &str) -> String {
-    format!("-headless +set fs_game \"{fs_game}\" +set net_port \"{port}\" +set logfile 2 +exec {CFG_NAME}")
+pub fn launch_arguments(settings: &Settings, sel: &Selection) -> String {
+    // A server also where the game itself is in the folder; no window, and no
+    // window for its console.
+    let mut switches = String::from("-dedicated -headless -noconsole");
+    if settings.tunnel_address().is_some() {
+        // All players come from the address of the tunnel, and BOIII takes no
+        // more than five of an address in ten seconds.
+        switches += " -noratelimit";
+    }
+    if sel.all_maps().any(|map| map.kind == content::Kind::WorkshopMap) {
+        // Some maps repeat every change on the screen without end. Players who
+        // are still loading cannot take that, and are thrown out.
+        switches += " -mitigatepacketspam";
+    }
+    let (fs_game, port) = (sel.fs_game(), settings.port);
+    format!("{switches} +set fs_game \"{fs_game}\" +set net_port \"{port}\" +set logfile 2 +exec {CFG_NAME}")
 }
 
 /// What the last start noted down. [`stop`] removes it; a crash does not.
@@ -151,7 +164,32 @@ pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
 }
 
 pub(super) fn managed_process(run: &RunInfo) -> Option<proc::ProcInfo> {
-    proc::info(run.pid).filter(|p| p.created == run.created && proc::same_file(&p.exe, &run.exe))
+    // Not by its path: while BOIII updates itself, that is another one.
+    let same = proc::info(run.pid).filter(|p| p.created == run.created);
+    // Afterwards it goes on as a new process, with the same arguments.
+    same.or_else(|| proc::started_by(run.pid, run.created, &run.exe))
+}
+
+/// Name of the running program while BOIII puts a new one in its place.
+pub(super) fn outdated_exe(env: &Env) -> PathBuf {
+    env.client_exe().with_extension("exe.old")
+}
+
+/// Puts BOIII's program back that was stopped in the middle of an update of
+/// itself: until the new one is there, it only exists under another name.
+pub(super) fn end_broken_update(env: &Env, log: &dyn Fn(&str)) {
+    let (exe, outdated) = (env.client_exe(), outdated_exe(env));
+    if !exe.exists() && outdated.is_file() && processes(env).is_empty() && fs::rename(&outdated, &exe).is_ok()
+    {
+        log("BOIII was stopped while it updated itself: using the version before.");
+    }
+}
+
+/// Every running server of this server folder, however it was started.
+fn processes(env: &Env) -> Vec<proc::ProcInfo> {
+    let (exe, outdated) = (env.client_exe(), outdated_exe(env));
+    let running = proc::pids_by_name(CLIENT_EXE).into_iter().filter_map(proc::info);
+    running.filter(|p| proc::same_file(&p.exe, &exe) || proc::same_file(&p.exe, &outdated)).collect()
 }
 
 fn started_file(env: &Env) -> PathBuf {
@@ -180,7 +218,7 @@ pub fn status(env: &Env) -> Status {
     let run = load_run(env);
     let (pid, managed) = match run.as_ref().and_then(managed_process) {
         Some(p) => (Some(p.pid), true),
-        None => (proc::running_from(&env.client_exe()).first().map(|p| p.pid), false),
+        None => (processes(env).first().map(|p| p.pid), false),
     };
     let port = run.as_ref().map(|r| r.port).unwrap_or(env.settings.port);
     let log = run.as_ref().map(|r| r.log.clone());
@@ -209,35 +247,6 @@ pub(super) fn map_is_up(info: &BTreeMap<String, String>) -> bool {
     map && !(is("sv_running", "0") && empty)
 }
 
-/// Returns the server and the helper that keeps what it says.
-fn spawn_server(
-    env: &Env,
-    fs_game: &str,
-    log_path: &Path,
-    log: &dyn Fn(&str),
-) -> Result<(Child, Option<Child>)> {
-    let exe = env.client_exe();
-    // For appending: the helper writes there as well.
-    let out = fs::File::options().create(true).append(true).open(log_path);
-    let out = io_ctx(out, "create", log_path)?;
-    let err = io_ctx(out.try_clone(), "create", log_path)?;
-    proc::keep_std_handles_private();
-    let child = std::process::Command::new(&exe) // full path on purpose
-        .raw_arg(launch_arguments(env.settings.port, fs_game))
-        .current_dir(&env.server_dir)
-        .stdin(std::process::Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .spawn();
-    let server = io_ctx(child, "start", &exe)?;
-    let helper = output::keep_output(env, &server, log_path);
-    if let Err(e) = &helper {
-        log(&format!("What the server says cannot be kept: {e}"));
-    }
-    Ok((server, helper.ok()))
-}
-
 /// Server output logs kept in the logs folder; older ones are deleted at a start.
 pub const KEEP_SERVER_LOGS: usize = 30;
 
@@ -248,6 +257,16 @@ pub(super) fn prune_server_logs(dir: &Path, keep: usize) {
     let excess = logs.len().saturating_sub(keep);
     for (_, path) in logs.into_iter().take(excess) {
         let _ = fs::remove_file(path);
+    }
+}
+
+/// BOIII begins a new file for its plugins at every start of a server.
+fn remove_plugin_logs(server_dir: &Path) {
+    for entry in fs::read_dir(server_dir.join("boiii_players")).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with("plugins-server-") && name.ends_with(".log") {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -405,6 +424,11 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
     start_now(&env, log).map(|_| true)
 }
 
+/// How long a new server is watched before others look after it.
+const FIRST_SECONDS: Duration = Duration::from_secs(10);
+/// How long BOIII may take to fetch a new version of itself (8 MB).
+const UPDATE_TIME: Duration = Duration::from_secs(300);
+
 pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let current = status(env);
     if current.stopped_by.is_some() && current.state != State::Stopped {
@@ -416,6 +440,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             current.pid.unwrap_or(0)
         )));
     }
+    end_broken_update(env, log);
     if !env.has_server_files() || !env.client_exe().is_file() {
         return Err(Error::Other("The server is not set up yet. Run Setup first.".into()));
     }
@@ -428,7 +453,6 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     }
     install_scripts(env, log)?;
     let console_password = write_config(env, &sel, log)?;
-    let fs_game = sel.fs_game();
     let port = env.settings.port;
     if !net::port_free(port) {
         let hint = net::next_free_port(port.saturating_add(1))
@@ -438,6 +462,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             "UDP port {port} is already in use on this PC (a game client or another server?). Choose another port.{hint}"
         )));
     }
+    // Without them it only says so and ends.
+    fetch_boiii_files(env, log)?;
     io_ctx(fs::create_dir_all(env.logs_dir()), "create", &env.logs_dir())?;
     // Room for the new log: the newest ones stay for looking back.
     prune_server_logs(&env.logs_dir(), KEEP_SERVER_LOGS - 1);
@@ -446,53 +472,61 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let exe = env.client_exe();
 
     put_big_logs_aside(env, BIG_LOG);
+    remove_plugin_logs(&env.server_dir);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
-    log(&format!("Starting: \"{}\" {}", exe.display(), launch_arguments(port, &fs_game)));
-    let (mut child, mut helper) = spawn_server(env, &fs_game, &log_path, log)?;
-    let mut pid = child.id();
+    let arguments = launch_arguments(&env.settings, &sel);
+    log(&format!("Starting: \"{}\" {arguments}", exe.display()));
+    let start = || output::start_server(env, &exe, &arguments, &log_path, log);
+    let mut server = start()?;
 
-    // Watch the first seconds. BOIII may update itself: the process we started
-    // then exits and a replacement runs without our arguments. Stop that one
-    // and start again so the settings apply.
-    let mut relaunched = false;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
+    // Watch the first seconds, and longer while BOIII updates itself. After that
+    // the process we started exits and a new one goes on. It would have a
+    // console window of its own, so it is started once more from here.
+    let began = Instant::now();
+    let (mut updating, mut updated, mut last_news) = (false, false, began);
+    while last_news.elapsed() < FIRST_SECONDS && began.elapsed() < UPDATE_TIME {
         std::thread::sleep(Duration::from_millis(500));
-        match child.try_wait() {
-            Ok(None) => {
-                if net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(200)).is_some() {
-                    break;
-                }
+        // It has another name until the new version is there.
+        let no_program = !exe.is_file();
+        if no_program {
+            if !updating {
+                log("BOIII is updating itself. This can take a few minutes.");
             }
-            _ => {
-                let replacements = proc::running_from(&exe);
-                if !replacements.is_empty() && !relaunched {
-                    log("BOIII updated itself and restarted; starting the server again with its settings.");
-                    for p in replacements {
-                        proc::terminate(p.pid);
-                    }
-                    relaunched = true;
-                    (child, helper) = spawn_server(env, &fs_game, &log_path, log)?;
-                    pid = child.id();
-                    continue;
-                }
-                if replacements.is_empty() {
-                    if let Some(helper) = helper {
-                        // It has the last words in a moment.
-                        proc::Watched::open(helper.id(), 0).map(|h| h.ends_within(Duration::from_secs(3)));
-                    }
-                    let tail = log_tail(&log_path, 15);
-                    return Err(Error::Other(format!(
-                        "boiii.exe exited right after starting.{}\r\nFull log: {}",
-                        if tail.is_empty() { String::new() } else { format!("\r\nLast output:\r\n{tail}") },
-                        log_path.display()
-                    )));
-                }
+            (updating, last_news) = (true, Instant::now());
+        }
+        if !server.has_ended() {
+            let answers =
+                || net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(200)).is_some();
+            if !no_program && answers() {
                 break;
             }
+            continue;
         }
+        let replacements = processes(env);
+        if let (Some(next), true) = (replacements.first(), updated) {
+            // Once more from here did not help: then that one it is.
+            server = output::Started::new(next.pid, None);
+            break;
+        }
+        if replacements.is_empty() {
+            let error = server.last_words();
+            let error = error.map(|code| format!(" Windows error 0x{code:08X}.")).unwrap_or_default();
+            let tail = log_tail(&log_path, 15);
+            return Err(Error::Other(format!(
+                "boiii.exe exited right after starting.{error}{}\r\nFull log: {}",
+                if tail.is_empty() { String::new() } else { format!("\r\nLast output:\r\n{tail}") },
+                log_path.display()
+            )));
+        }
+        log("BOIII has updated itself: starting the new version.");
+        for p in replacements {
+            proc::terminate(p.pid);
+        }
+        server = start()?;
+        (updated, last_news) = (true, Instant::now());
     }
+    let pid = server.pid;
 
     let info = proc::info(pid)
         .ok_or_else(|| Error::Other("The server process disappeared right after starting.".into()))?;
@@ -589,7 +623,7 @@ pub(super) fn stop_now(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     if let Some(p) = load_run(env).as_ref().and_then(managed_process) {
         pids.push(p.pid);
     }
-    for p in proc::running_from(&env.client_exe()) {
+    for p in processes(env) {
         if !pids.contains(&p.pid) {
             pids.push(p.pid);
         }

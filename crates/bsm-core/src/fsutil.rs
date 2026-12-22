@@ -519,6 +519,15 @@ pub fn extract_zip_file(zip_path: &Path, dest: &Path) -> Result<Vec<PathBuf>> {
     extract_zip(f, dest)
 }
 
+pub fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb < 1000.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

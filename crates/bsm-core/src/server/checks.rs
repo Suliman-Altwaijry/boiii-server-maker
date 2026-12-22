@@ -113,7 +113,8 @@ pub fn checks(env: &Env) -> Vec<Check> {
         }
     });
 
-    out.push(if env.client_exe().is_file() {
+    // While BOIII updates itself, its program has another name.
+    out.push(if env.client_exe().is_file() || outdated_exe(env).is_file() {
         Check { name: "BOIII client", state: Ok, detail: env.client_exe().display().to_string() }
     } else if let Some(src) = client_source(env) {
         Check { name: "BOIII client", state: Todo, detail: format!("will be copied from {}", src.display()) }
@@ -259,15 +260,14 @@ pub fn checks(env: &Env) -> Vec<Check> {
         detail: if extras.is_empty() { "off (normal game)".into() } else { extras.join(", ") },
     });
 
-    let boiii_data = crate::paths::boiii_data_dir().join("data");
-    out.push(if boiii_data.is_dir() {
-        Check { name: "BOIII data", state: Ok, detail: boiii_data.display().to_string() }
-    } else {
+    out.push(if boiii_files::missing(&env.boiii_dir) {
         Check {
             name: "BOIII data",
             state: Info,
-            detail: "not present yet. BOIII downloads it on its first start (needs internet).".into(),
+            detail: "not there yet. Setup and the first start download it (8 MB).".into(),
         }
+    } else {
+        Check { name: "BOIII data", state: Ok, detail: env.boiii_dir.join("data").display().to_string() }
     });
     out
 }
