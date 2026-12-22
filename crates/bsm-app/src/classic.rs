@@ -9,6 +9,7 @@ extern crate native_windows_gui as nwg;
 
 use bsm_core::background::{self, TakeOver};
 use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::firewall::Answer;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
@@ -19,7 +20,9 @@ use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -115,6 +118,8 @@ struct App {
     server_runs: Cell<bool>,
     /// The state of the server in which its trouble was written to the log.
     told_trouble: Cell<Option<State>>,
+    /// The firewall is being looked at, or shall stay as it is.
+    leave_firewall: Arc<AtomicBool>,
 }
 
 const NO_MOD: &str = "No mod";
@@ -450,10 +455,12 @@ impl App {
             if let Some(limit) = limit {
                 self.append_log(limit);
             }
+            self.look_at_firewall();
         } else if handle == &self.btn_join.handle {
             let help = net::join_help(self.last_port.get(), self.password.text().trim(), &net::addresses());
             self.append_log(&help);
             nwg::modal_info_message(&self.window, "How friends join", &help);
+            self.look_at_firewall();
         } else if handle == &self.btn_steam.handle {
             open_url("steam://install/545990");
             self.append_log("Asked Steam to install \"Call of Duty: Black Ops III - Unranked Dedicated Server\" (free tool, about 5 GB).");
@@ -502,6 +509,43 @@ impl App {
         let env = Env::new(Settings::load(&data), data, Vec::new());
         let public = public::current(&env).filter(|_| self.last_state.get() != Some(State::Stopped));
         env.settings.tunnel_address().map(str::to_string).or(public.map(|o| o.address))
+    }
+
+    /// Somebody is about to invite friends: offers to let them in if the Windows
+    /// Firewall keeps them out. They would only see "No response".
+    fn look_at_firewall(&self) {
+        let runs = self.last_state.get().is_some_and(|state| state != State::Stopped);
+        if !runs || self.leave_firewall.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (tx, wake, leave) = (self.tx(), self.notice.sender(), self.leave_firewall.clone());
+        std::thread::spawn(move || {
+            let log = |line: &str| {
+                let _ = tx.send(Msg::Log(line.to_string()));
+                wake.notice();
+            };
+            let env = Env::discover(Settings::load(&paths::data_dir()));
+            if public::is_kept_from_players(&env) {
+                let (reply_tx, reply_rx) = channel();
+                let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.\r\n\r\nLet players reach the server program (boiii.exe), and nothing else? Windows asks for your permission first.";
+                let _ = tx.send(Msg::AskYesNo("Let friends in".into(), text.into(), reply_tx));
+                wake.notice();
+                if !reply_rx.recv().unwrap_or(false) {
+                    // Not again while this window is open.
+                    log("Friends cannot join: the Windows Firewall keeps them out.");
+                    return;
+                }
+                match public::let_players_in(&env, &log) {
+                    Ok(Answer::Added) => {}
+                    Ok(Answer::Declined) => log("Nothing was changed: Windows did not get your permission."),
+                    Err(e) => {
+                        let _ = tx.send(Msg::Error(e.to_string()));
+                        wake.notice();
+                    }
+                }
+            }
+            leave.store(false, Ordering::Relaxed);
+        });
     }
 
     fn go_public(&self) {
