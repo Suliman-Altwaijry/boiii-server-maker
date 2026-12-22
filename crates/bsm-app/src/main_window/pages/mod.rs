@@ -462,12 +462,22 @@ impl App {
         });
     }
 
+    /// Friends do not know why they were dropped, and wait for a word.
+    fn mended_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(mended) = &self.mended else { return };
+        notice(ui, icons::RESTART, &mended.explain(), WARN, |ui| {
+            if button(ui, icons::DONE, "OK").clicked() {
+                actions.push(Action::MendedRead);
+            }
+        });
+    }
+
     fn newer_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // One is enough at a time; those that only need a restart come first.
         let here = self.newer.iter().find(|newer| newer.here);
         let Some(newer) = here.or(self.newer.first()) else { return };
         let mut text = newer.explain();
-        if newer.here && self.public.is_some() {
+        if newer.here {
             text.push_str(" That happens by itself when nobody is playing.");
         }
         notice(ui, icons::DOWNLOAD, &text, WARN, |ui| {
@@ -496,6 +506,7 @@ impl App {
             self.left_out_notice(ui, actions);
         }
         if self.running() {
+            self.mended_notice(ui, actions);
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }

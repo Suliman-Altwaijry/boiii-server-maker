@@ -26,6 +26,7 @@ mod widgets;
 
 use actions::Action;
 use background::Message;
+use bsm_core::caretaker::Mended;
 use bsm_core::content::{Item, Needed};
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -176,6 +177,8 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// The server crashed and was started again, until the user has read it.
+    mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
     /// A newer version of this program.
@@ -275,6 +278,7 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            mended: None,
             old_invite: None,
             update: update::known(&data),
             left_out: Vec::new(),

@@ -57,6 +57,9 @@ crashing, it runs without the mod menu, the game rules, the room for more
 than 4 players and the script mods, until you press "Use it again". Without
 a window, "bsm watch" does the same from a terminal.
 
+A server that is not public is started again as well, and the PC stays awake
+while somebody is playing on it.
+
 "Start with Windows" (Host page, off until you switch it on): after a reboot
 the window opens and starts the server again, as soon as you have signed in
 to Windows. If it was public, it is public again. Uninstalling this program
@@ -132,9 +135,8 @@ and press F5. Workshop content is linked into the server folder, never
 copied.
 
 When a map gets a new version, players who have it cannot join a server with
-the old one. The window says so. Once Steam has updated the map on this PC, a
-public server restarts with it when nobody is playing; for other servers,
-press "Restart now".
+the old one. The window says so. Once Steam has updated the map on this PC,
+the server restarts with it when nobody is playing, or press "Restart now".
 
 There are two kinds of mods (Mods page):
 

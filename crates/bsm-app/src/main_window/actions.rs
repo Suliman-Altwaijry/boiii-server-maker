@@ -46,6 +46,8 @@ pub enum Action {
     Restart,
     /// The same without these parts, and why: what happened to the map.
     RestartWithout(Vec<Part>, String, Cause),
+    /// The user has read that the server was started again.
+    MendedRead,
     /// Uses again what was left out.
     UseAgain,
     /// Windows was started: start the server the way it was.
@@ -150,6 +152,7 @@ impl App {
                 }
                 self.perform(ctx, Action::Restart);
             }
+            Action::MendedRead => self.mended = None,
             Action::UseAgain => match left_out::use_all_again(&paths::data_dir()) {
                 Ok(()) if !self.running() => self.left_out.clear(),
                 Ok(()) => self.perform(ctx, Action::Restart),
@@ -398,6 +401,10 @@ impl App {
 
     /// Runs a command on the server. The answer goes into the log.
     fn console_command(&mut self, ctx: &egui::Context, line: String) {
+        if line.trim().eq_ignore_ascii_case("quit") {
+            // To the server alone it would be a crash, and it would be back at once.
+            return self.perform(ctx, Action::Stop);
+        }
         self.log.push(format!("> {line}"));
         // It is not in the server's own log.
         self.server_log.push(Line { text: format!("> {line}"), tone: Tone::Good });

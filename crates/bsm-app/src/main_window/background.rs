@@ -7,7 +7,7 @@
 use crate::actions::ask;
 use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
-use bsm_core::caretaker::{self, Caretaker, Players};
+use bsm_core::caretaker::{self, Caretaker, Mended, Players};
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -58,6 +58,8 @@ pub enum Message {
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
     Newer(Vec<Newer>),
+    /// The server crashed and was started again.
+    Mended(Option<Mended>),
     /// Mistakes in the scripts of the running server.
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
@@ -149,6 +151,7 @@ impl App {
         let mut last_left_out = Vec::new();
         let mut last_errors = 0;
         let mut last_newer = Vec::new();
+        let mut last_mended = None;
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -209,6 +212,10 @@ impl App {
             if care.newer_versions() != last_newer {
                 last_newer = care.newer_versions().to_vec();
                 let _ = tx.send(Message::Newer(last_newer.clone()));
+            }
+            if care.mended() != last_mended.as_ref() {
+                last_mended = care.mended().cloned();
+                let _ = tx.send(Message::Mended(last_mended.clone()));
             }
             let errors = care.script_errors();
             if errors.len() != last_errors {
@@ -417,6 +424,12 @@ impl App {
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
+                Message::Mended(mended) => {
+                    if mended.is_some() {
+                        call_for_attention(self.window);
+                    }
+                    self.mended = mended;
+                }
                 Message::Update(version) => self.update = version,
                 Message::ScriptErrors(errors) => {
                     if errors.len() > self.script_errors.len() {

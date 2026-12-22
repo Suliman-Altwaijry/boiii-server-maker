@@ -2,7 +2,7 @@
 //! every night, a stop when nobody comes, and messages to the players.
 
 use crate::settings::Settings;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 24 * 60 * 60;
 
@@ -17,7 +17,7 @@ const YOUNGEST: i64 = 60 * 60;
 pub struct Seen {
     pub running: bool,
     pub players: u32,
-    /// A public server plays a map that is out of date.
+    /// The server plays a map that is out of date.
     pub outdated: bool,
     /// When the server was started, in seconds since 1970.
     pub started: u64,
@@ -110,6 +110,17 @@ fn last_time_at(hour: u8, time: i64, offset: i64) -> i64 {
     at - offset
 }
 
+/// What this PC's clock shows, as `21:07`.
+pub fn clock() -> String {
+    let utc = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    time_of_day(utc, clock_offset())
+}
+
+fn time_of_day(utc: u64, offset: i64) -> String {
+    let minutes = (utc as i64 + offset).rem_euclid(24 * 3600) / 60;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 /// How many seconds this PC's clock is ahead of UTC.
 pub fn clock_offset() -> i64 {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -197,6 +208,13 @@ mod tests {
         assert_eq!(pilot.look(&s, &seen(1, true), at(100)), None, "somebody plays");
         assert_eq!(pilot.look(&s, &seen(0, true), at(200)), None, "they may come back");
         assert_eq!(pilot.look(&s, &seen(0, true), at(260)), Some(Step::Renew));
+    }
+
+    #[test]
+    fn the_time_of_day() {
+        assert_eq!(time_of_day(MIDNIGHT as u64 + 60 * 60 * 5 + 7 * 60 + 59, 0), "05:07");
+        assert_eq!(time_of_day(MIDNIGHT as u64, 3 * 3600), "03:00");
+        assert_eq!(time_of_day(MIDNIGHT as u64, -90 * 60), "22:30");
     }
 
     #[test]

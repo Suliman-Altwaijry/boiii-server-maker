@@ -315,7 +315,7 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
 /// Looks after the server until it is stopped on purpose.
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
-    let mut care = Caretaker::of_every_server();
+    let mut care = Caretaker::that_stays_up();
     if server::load_run(&load()).is_none() {
         return Err(Error::other("The server is not running. Start it first: bsm start, or bsm public."));
     }

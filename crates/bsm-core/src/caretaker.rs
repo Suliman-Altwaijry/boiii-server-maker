@@ -1,8 +1,8 @@
 //! Looks after a running server for as long as a window or `bsm watch` is
-//! open: starts it again after a crash, keeps the router's port open and the
-//! PC awake while it is public, changes the map of a rotation the game cannot
-//! change itself, keeps banned players out, shows the state on Discord, and
-//! does what the Automation page promises. A public server also gets the new
+//! open: starts it again after a crash, keeps the PC awake for its players and
+//! the router's port open while it is public, changes the map of a rotation
+//! the game cannot change itself, keeps banned players out, shows the state on
+//! Discord, does what the Automation page promises, and gets the server the new
 //! version of its Workshop map when Steam has it.
 
 use crate::autopilot::{self, Autopilot, Seen, Step};
@@ -45,6 +45,13 @@ fn looking(interval: Duration, log: impl Fn(&str), mut look: impl FnMut() -> boo
     }
 }
 
+/// Process id and creation time of a server.
+type Id = (u32, u64);
+
+fn id(run: &RunInfo) -> Id {
+    (run.pid, run.created)
+}
+
 /// How often the player list is read while somebody wants it, and after the
 /// server did not answer.
 const PLAYERS_INTERVAL: Duration = Duration::from_secs(5);
@@ -61,13 +68,13 @@ pub type Players = Result<Vec<Player>, String>;
 
 #[derive(Default)]
 pub struct Caretaker {
-    every_server: bool,
+    /// Keeps the PC awake as long as the server runs, whoever may come.
+    stays_up: bool,
     /// Held open by the one in charge.
     lock: Option<File>,
     watchdog: Watchdog,
-    /// The daily restart has stopped the server and could not start it. Until
-    /// it runs again it is looked after as if it were public.
-    unfinished: bool,
+    /// The last time a crashed server was started again, and which one it is now.
+    mended: Option<(Mended, Option<Id>)>,
     awake: bool,
     renewal: Renewal,
     /// The last try to change whether BOIII's server list is told.
@@ -85,13 +92,30 @@ pub struct Caretaker {
     warned: Vec<(Part, Instant)>,
 }
 
+/// A server that had crashed runs again, but its players have been dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mended {
+    /// It was still there, and did not answer any more.
+    pub frozen: bool,
+    /// The time on this PC's clock, as `21:07`.
+    pub at: String,
+}
+
+impl Mended {
+    pub fn explain(&self) -> String {
+        let what = if self.frozen { "did not answer any more" } else { "stopped unexpectedly" };
+        format!("The server {what} and was started again at {}. Its players have to join again.", self.at)
+    }
+}
+
 /// How long a part is remembered after that.
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 impl Caretaker {
-    /// Starts any server again after a crash, not only a public one.
-    pub fn of_every_server() -> Self {
-        Caretaker { every_server: true, ..Default::default() }
+    /// For somebody who asked for nothing else: the PC stays awake as long as
+    /// the server runs.
+    pub fn that_stays_up() -> Self {
+        Caretaker { stays_up: true, ..Default::default() }
     }
 
     /// Only one looks after a server, even with two windows open. When that
@@ -118,17 +142,15 @@ impl Caretaker {
         if !self.in_charge(&env.data_dir) {
             return self.players.look(env, status, want_players, None);
         }
-        let awake = status.state != State::Stopped && (open.is_some() || self.every_server);
+        let run = server::load_run(env);
+        let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
         if awake != self.awake {
             proc::keep_awake(awake);
             self.awake = awake;
         }
-        if status.state == State::Running {
-            self.unfinished = false;
-        }
-        if open.is_none() && !self.every_server && !self.unfinished {
-            self.watchdog = Watchdog::default();
-        } else if self.repair(env, status, open, log) {
+        // Stopped on purpose since, or started once more.
+        self.mended.take_if(|(_, server)| *server != run.as_ref().map(id));
+        if self.repair(env, status, open, run, log) {
             return None;
         }
         self.keep_port_open(env, status, open, log);
@@ -140,7 +162,7 @@ impl Caretaker {
             next_map(env, log);
             return None;
         }
-        if self.steer(env, status, open.is_some() || self.every_server, log) {
+        if self.steer(env, status, log) {
             return None;
         }
         let shown = !env.settings.discord_webhook.is_empty();
@@ -160,6 +182,33 @@ impl Caretaker {
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
+    }
+
+    /// Whether players would lose their game, or find nobody at home, if this
+    /// PC went to sleep by itself now.
+    fn needs_the_pc_awake(
+        &self,
+        env: &Env,
+        status: &Status,
+        open: Option<&Opening>,
+        run: Option<&RunInfo>,
+    ) -> bool {
+        let given_up = run.is_some() && self.watchdog.given_up == run.map(id);
+        // Friends on the internet can come at any time.
+        let expected = self.stays_up || open.is_some() || env.settings.tunnel_address().is_some();
+        match status.state {
+            State::Running => expected || count_players(status) > 0,
+            _ if given_up => false,
+            // The next map loads, and says nothing about its players yet.
+            State::Starting => expected || self.awake,
+            // It crashed, and is started again in a moment.
+            State::Stopped => self.awake && run.is_some(),
+        }
+    }
+
+    /// The server that runs now was started because the one before it crashed.
+    pub fn mended(&self) -> Option<&Mended> {
+        self.mended.as_ref().map(|(mended, _)| mended)
     }
 
     /// Mistakes in the scripts of the running server.
@@ -221,11 +270,11 @@ impl Caretaker {
 
     /// Restarts, stops and messages by the clock. Returns true if what was
     /// seen of the server is out of date now.
-    fn steer(&mut self, env: &Env, status: &Status, cared_for: bool, log: &dyn Fn(&str)) -> bool {
+    fn steer(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
         let seen = Seen {
             running: status.state == State::Running,
             players: count_players(status),
-            outdated: cared_for && self.versions.waits_for_restart(),
+            outdated: self.versions.waits_for_restart(),
             started: server::load_run(env).map_or(0, |run| proc::since_1970(run.created)),
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             offset: autopilot::clock_offset(),
@@ -247,7 +296,6 @@ impl Caretaker {
                 });
                 let done = server::restart(&Env::discover(env.settings.clone()), log);
                 if done.is_err() {
-                    self.unfinished = true;
                     self.watchdog.restart_failed(Instant::now());
                 }
                 done
@@ -268,8 +316,14 @@ impl Caretaker {
 
     /// Starts a crashed or frozen server again. Returns true if it did
     /// something, so that what was seen of the server is out of date.
-    fn repair(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) -> bool {
-        let run = server::load_run(env);
+    fn repair(
+        &mut self,
+        env: &Env,
+        status: &Status,
+        open: Option<&Opening>,
+        run: Option<RunInfo>,
+        log: &dyn Fn(&str),
+    ) -> bool {
         // It answers, but there is no map any more: as good as stopped.
         let ended = status.stopped_by.is_some();
         let state = if ended { State::Stopped } else { status.state };
@@ -312,8 +366,13 @@ impl Caretaker {
                     _ if frozen => "--- The server has not answered for minutes: starting it again ---",
                     _ => "--- The server stopped unexpectedly: starting it again ---",
                 });
-                if let Err(e) = server::restart_crashed(&env, run, again, log) {
-                    log(&format!("ERROR: {e}"));
+                match server::restart_crashed(&env, run, again, log) {
+                    Ok(true) => {
+                        let mended = Mended { frozen, at: autopilot::clock() };
+                        self.mended = Some((mended, server::load_run(&env).as_ref().map(id)));
+                    }
+                    Ok(false) => {}
+                    Err(e) => log(&format!("ERROR: {e}")),
                 }
                 true
             }
@@ -336,7 +395,7 @@ impl Caretaker {
                         }
                     }
                 }
-                self.unfinished = false;
+                self.mended = None;
                 log(&match known {
                     Some(Culprit { how: How::GameError { .. }, error, .. }) => format!(
                         "ERROR: the game ends the map every time, so the server is not started again. {}",
@@ -475,8 +534,8 @@ impl PlayerWatch {
 /// again.
 #[derive(Debug, Default)]
 struct Watchdog {
-    /// Process id and creation time of the server seen running.
-    seen: Option<(u32, u64)>,
+    /// The server seen running.
+    seen: Option<Id>,
     /// A restart was asked for and no server has been seen since. The new one
     /// may be gone before anybody looks.
     restarting: bool,
@@ -488,7 +547,7 @@ struct Watchdog {
     last_look: Option<Instant>,
     restarts: Vec<Instant>,
     /// The server at which it gave up.
-    given_up: Option<(u32, u64)>,
+    given_up: Option<Id>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -533,7 +592,7 @@ impl Watchdog {
     /// The server is there without a map. That needs care, also when nobody
     /// saw how it came to that, but not once more after giving up.
     fn runs_on(&mut self, run: Option<&RunInfo>) {
-        let id = run.map(|r| (r.pid, r.created));
+        let id = run.map(id);
         if id != self.given_up && id != self.seen {
             (self.seen, self.answered) = (id, false);
         }
@@ -543,7 +602,7 @@ impl Watchdog {
     /// purpose removes it. Only a server that this window saw running is
     /// started again, so opening the program after a reboot starts nothing.
     fn look(&mut self, run: Option<&RunInfo>, state: State, now: Instant) -> Care {
-        let id = run.map(|r| (r.pid, r.created));
+        let id = run.map(id);
         let since = now.saturating_duration_since(self.last_look.replace(now).unwrap_or(now));
         if id.is_none() && state != State::Stopped {
             // Not started by this program, or the note could not be read just now.
@@ -591,6 +650,7 @@ impl Watchdog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Settings;
     use std::path::PathBuf;
 
     #[test]
@@ -608,6 +668,63 @@ mod tests {
         );
         assert_eq!((looks, said.borrow().len()), (5, 1));
         assert!(said.borrow()[0].contains("a mistake"));
+    }
+
+    #[test]
+    fn the_pc_sleeps_only_when_nobody_needs_it() {
+        let env = |s: Settings| Env::new(s, PathBuf::from("data"), Vec::new());
+        let home = env(Settings::default());
+        let tunnel = env(Settings {
+            use_playit: true,
+            playit_address: "a.gl.at.ply.gg:1234".into(),
+            ..Default::default()
+        });
+        let status = |state: State, players: u32| Status {
+            state,
+            pid: Some(1),
+            port: 27017,
+            managed: true,
+            info: [("clients".to_string(), players.to_string())].into(),
+            log: None,
+            stopped_by: None,
+            warnings: Vec::new(),
+        };
+        let open = Opening { address: "203.0.113.7:27017".into(), port: 27017, mapping: None };
+        let run = run(1);
+        let mut care = Caretaker::default();
+        let look = |care: &mut Caretaker, env: &Env, state, players, open, run| {
+            care.awake = care.needs_the_pc_awake(env, &status(state, players), open, run);
+            care.awake
+        };
+        use State::*;
+        assert!(!look(&mut care, &home, Starting, 0, None, Some(&run)));
+        assert!(!look(&mut care, &home, Running, 0, None, Some(&run)), "nobody plays");
+        assert!(look(&mut care, &home, Running, 1, None, Some(&run)));
+        assert!(look(&mut care, &home, Starting, 0, None, Some(&run)), "the next map loads");
+        assert!(look(&mut care, &home, Stopped, 0, None, Some(&run)), "it crashed");
+        assert!(!look(&mut care, &home, Stopped, 0, None, None), "stopped on purpose");
+        assert!(!look(&mut care, &home, Stopped, 0, None, Some(&run)), "since the PC was switched off");
+
+        assert!(look(&mut care, &home, Running, 0, Some(&open), Some(&run)), "public");
+        assert!(look(&mut care, &tunnel, Running, 0, None, Some(&run)));
+        care.watchdog.given_up = Some(id(&run));
+        assert!(!look(&mut care, &tunnel, Starting, 0, None, Some(&run)), "it has no map any more");
+
+        let mut watch = Caretaker::that_stays_up();
+        assert!(look(&mut watch, &home, Running, 0, None, Some(&run)));
+    }
+
+    fn run(pid: u32) -> RunInfo {
+        RunInfo {
+            pid,
+            created: 1,
+            exe: PathBuf::new(),
+            port: 27017,
+            map: String::new(),
+            log: PathBuf::new(),
+            console_password: String::new(),
+            announced: false,
+        }
     }
 
     #[test]
@@ -637,16 +754,6 @@ mod tests {
 
     #[test]
     fn a_crash_is_told_from_a_stop() {
-        let run = |pid: u32| RunInfo {
-            pid,
-            created: 1,
-            exe: PathBuf::new(),
-            port: 27017,
-            map: String::new(),
-            log: PathBuf::new(),
-            console_password: String::new(),
-            announced: false,
-        };
         let start = Instant::now();
         let mut dog = Watchdog::default();
         // Left over from before a reboot: never seen running by this window.

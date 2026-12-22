@@ -8,7 +8,7 @@
 extern crate native_windows_gui as nwg;
 
 use bsm_core::caretaker::{self, Caretaker};
-use bsm_core::server::{self, Culprit, Env, Seen, SetupOptions, State};
+use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{crash, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
@@ -34,8 +34,6 @@ enum Msg {
         text: String,
         state: State,
         port: u16,
-        /// A server whose map ended, by its output file, and what ended it.
-        ended: Option<(PathBuf, Culprit)>,
         /// Why nobody can join, although no error ended the map.
         trouble: Option<String>,
     },
@@ -108,8 +106,6 @@ struct App {
     last_state: Cell<Option<State>>,
     /// The state of the server in which its trouble was written to the log.
     told_trouble: Cell<Option<State>>,
-    /// The server that the user was asked about after its map had ended.
-    asked_about: RefCell<PathBuf>,
 }
 
 const NO_MOD: &str = "No mod";
@@ -458,42 +454,6 @@ impl App {
         env.settings.tunnel_address().map(str::to_string).or(public.map(|o| o.address))
     }
 
-    /// Asks, once for each server, whether to go on without what ended its map.
-    fn offer_way_out(&self, run: PathBuf, culprit: &Culprit) {
-        let settings = Settings::load(&paths::data_dir());
-        let parts = culprit.way_out(&left_out::list(&paths::data_dir(), &settings), &settings);
-        if parts.is_empty() || self.busy.get() || *self.asked_about.borrow() == run {
-            return;
-        }
-        *self.asked_about.borrow_mut() = run;
-        let params = nwg::MessageParams {
-            title: "The map ended",
-            content: &format!(
-                "Nobody can join. {}\r\n\r\nStart the server again without {}? Everything else stays as it is.",
-                culprit.explain(),
-                left_out::names(&parts),
-            ),
-            buttons: nwg::MessageButtons::YesNo,
-            icons: nwg::MessageIcons::Warning,
-        };
-        if nwg::modal_message(&self.window, &params) != nwg::MessageChoice::Yes {
-            return;
-        }
-        self.run_job("Start again", |env, log, _| {
-            let status = server::status(env);
-            let done = match status.stopped_by.as_ref().is_some_and(Culprit::can_be_any) {
-                true => server::restart_without_extras(env, &status, log)?,
-                false => server::restart_without_culprit(env, &status, log)?,
-            };
-            match done {
-                true => Ok(()),
-                false => {
-                    Err(Error::other("The server was not started again. The log says what ended the map."))
-                }
-            }
-        });
-    }
-
     fn go_public(&self) {
         let wake = self.notice.sender();
         self.run_job("Go public", move |env, log, tx| {
@@ -608,7 +568,7 @@ impl App {
                     self.mod_box.set_collection(mods);
                     self.mod_box.set_selection_string(&selected);
                 }
-                Msg::Status { text, state, port, ended, trouble } => {
+                Msg::Status { text, state, port, trouble } => {
                     self.status.set_text(&text);
                     self.last_port.set(port);
                     if self.last_state.get() != Some(state) {
@@ -622,9 +582,6 @@ impl App {
                     let before = self.told_trouble.replace(trouble.as_ref().and_then(|(_, state)| *state));
                     if let Some((text, _)) = trouble.filter(|(_, state)| *state != before) {
                         self.append_log(&text);
-                    }
-                    if let Some((run, culprit)) = ended {
-                        self.offer_way_out(run, &culprit);
                     }
                 }
                 Msg::Error(e) => {
@@ -866,9 +823,7 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         seen = Seen::next(seen, &st, Instant::now());
         let trouble = seen.and_then(|seen| seen.trouble(&st, Instant::now()));
         let public = public::current(&env);
-        // A public server gets its way out without a question.
-        let ended = st.log.clone().zip(st.stopped_by.clone()).filter(|_| public.is_none());
-        let status = Msg::Status { text: st.summary(), state: st.state, port: st.port, ended, trouble };
+        let status = Msg::Status { text: st.summary(), state: st.state, port: st.port, trouble };
         if tx.send(status).is_err() {
             return false;
         }
