@@ -5,7 +5,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::joining::{self, Reach};
-use bsm_core::net::{self, AddrKind};
+use bsm_core::net::{self, Addr, AddrKind};
 use bsm_core::netcheck::{self, Level};
 use eframe::egui::{self, RichText};
 
@@ -110,6 +110,17 @@ impl App {
                 ui.add(egui::Label::new(command).truncate());
             });
         });
+        if let Some(limit) = self.limit_of_invite() {
+            let go = |ui: &mut egui::Ui| {
+                if button_if(ui, self.busy.is_none(), icons::PUBLIC, "Go public").clicked() {
+                    actions.push(Action::GoPublic);
+                }
+            };
+            split(ui, go, |ui| {
+                named(icon_label(ui, icons::WARNING, "", 15.0, WARN), "Warning");
+                ui.add(egui::Label::new(RichText::new(limit).color(WARN).size(14.0)).wrap());
+            });
+        }
         ui.horizontal(|ui| {
             if button(ui, icons::CHAT, "Copy a message for friends").clicked() {
                 actions.push(Action::CopyMessage);
@@ -127,12 +138,15 @@ impl App {
 
         ui.add_space(6.0);
         let port = self.server_port();
-        if !self.addresses.is_empty() {
+        let invite = self.invite();
+        let command_for = |a: &Addr| net::connect_command(&a.ip.to_string(), port, &self.settings.password);
+        let others: Vec<_> = self.addresses.iter().map(|a| (a, command_for(a))).collect();
+        let others: Vec<_> = others.into_iter().filter(|(_, command)| *command != invite).collect();
+        if !others.is_empty() {
             field_label(ui, "Other addresses of this PC");
         }
-        for address in &self.addresses {
+        for (address, command) in others {
             ui.horizontal(|ui| {
-                let command = net::connect_command(&address.ip.to_string(), port, &self.settings.password);
                 if named(icon_button(ui, true, icons::COPY, "Copy this command"), &format!("Copy {command}"))
                     .clicked()
                 {

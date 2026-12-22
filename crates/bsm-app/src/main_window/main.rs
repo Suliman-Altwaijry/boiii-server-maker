@@ -333,6 +333,14 @@ impl App {
         net::connect_command(&ip, port, &self.settings.password)
     }
 
+    /// Who cannot use that command.
+    fn limit_of_invite(&self) -> Option<&'static str> {
+        if self.settings.tunnel_address().is_some() || self.open_to_internet().is_some() {
+            return None;
+        }
+        net::limit_of_invite(net::preferred(&self.addresses)?.kind)
+    }
+
     /// The invite is on the clipboard, on its way to the friends.
     fn invite_was_copied(&mut self) {
         if self.settings.tunnel_address().is_none() {

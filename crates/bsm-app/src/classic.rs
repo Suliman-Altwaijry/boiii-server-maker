@@ -396,9 +396,14 @@ impl App {
                 None => net::connect_command(&ip, port, password.trim()),
             };
             nwg::Clipboard::set_data_text(&self.window, &cmd);
+            let at_home = self.internet_address().is_none();
+            let limit = net::preferred(&addrs).filter(|_| at_home).and_then(|a| net::limit_of_invite(a.kind));
             self.append_log(&format!(
                 "Copied to the clipboard: {cmd}   (other addresses: press \"How friends join\")"
             ));
+            if let Some(limit) = limit {
+                self.append_log(limit);
+            }
         } else if handle == &self.btn_join.handle {
             let help = net::join_help(self.last_port.get(), self.password.text().trim(), &net::addresses());
             self.append_log(&help);

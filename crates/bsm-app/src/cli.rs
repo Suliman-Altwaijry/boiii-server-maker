@@ -728,6 +728,12 @@ fn run() -> Result<i32, Error> {
             println!("TO SEND TO FRIENDS\n\n{}", message_for_friends(&env, port).replace("\r\n", "\n"));
             let running = status.state != State::Stopped;
             let reach = Reach::of(&env.settings, running, running && public::current(&env).is_some());
+            if !matches!(reach, Reach::Internet | Reach::Tunnel) {
+                let addresses = net::addresses();
+                if let Some(limit) = net::preferred(&addresses).and_then(|a| net::limit_of_invite(a.kind)) {
+                    println!("Note: {} (bsm public)\n", limit);
+                }
+            }
             let needed = env.content().needed_by_players(&env.settings);
             println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));
             Ok(0)

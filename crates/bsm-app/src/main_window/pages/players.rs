@@ -13,6 +13,9 @@ const BAN_HINT: &str = "Removes this player now and each time they come back, wh
     Someone determined can return as a new player; a password keeps strangers out for good.";
 
 const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the command to send.";
+const NOBODY_AT_HOME: &str =
+    "Nobody is in the game yet. \"Copy invite\" gives you the command for players at \
+    home. For friends on the internet, press \"Go public\" first.";
 
 /// Quick messages for the box below the players.
 const MESSAGES: [&str; 3] =
@@ -52,7 +55,8 @@ impl App {
         } else if self.players.is_empty() {
             // The number is known before the names are.
             let here = self.status.as_ref().map_or(0, count_players);
-            muted(ui, if here > 0 { "Asking the server who is playing ..." } else { NOBODY });
+            let nobody = if self.limit_of_invite().is_some() { NOBODY_AT_HOME } else { NOBODY };
+            muted(ui, if here > 0 { "Asking the server who is playing ..." } else { nobody });
         }
         if !self.players.is_empty() {
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {

@@ -200,7 +200,10 @@ impl App {
                 let invite = self.invite();
                 ctx.copy_text(invite.clone());
                 self.log.push(format!("Copied: {invite}"));
-                self.toast("Invite copied. Friends paste it into the game console (~ key).");
+                match self.limit_of_invite() {
+                    Some(limit) => self.toast(format!("Invite copied. {limit}")),
+                    None => self.toast("Invite copied. Friends paste it into the game console (~ key)."),
+                }
                 self.invite_was_copied();
             }
             Action::CopyMessage => {
@@ -208,7 +211,10 @@ impl App {
                 let map = self.discovery.map_title(&s.map);
                 let needed = self.needed_by_players();
                 ctx.copy_text(net::message_for_friends(&s.server_name, &map, &self.invite(), &needed));
-                self.toast("Message copied. Paste it into your chat");
+                match self.limit_of_invite() {
+                    Some(limit) => self.toast(format!("Message copied. {limit}")),
+                    None => self.toast("Message copied. Paste it into your chat."),
+                }
                 self.invite_was_copied();
             }
             Action::Favorite => self.add_favorite(),

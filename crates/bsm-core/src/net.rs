@@ -263,6 +263,21 @@ pub fn preferred(addrs: &[Addr]) -> Option<&Addr> {
         .or_else(|| addrs.first())
 }
 
+/// Who the invite is of no use to, with an address of this PC in it. None: it
+/// works for everybody.
+pub fn limit_of_invite(kind: AddrKind) -> Option<&'static str> {
+    match kind {
+        AddrKind::Lan => Some("It works in your home network only. For friends on the internet, go public first."),
+        AddrKind::Radmin => {
+            Some("It works for friends in your Radmin VPN network only. For all others, go public first.")
+        }
+        AddrKind::SharedNat => {
+            Some("It works for friends in the same VPN (Tailscale, for example) only. For all others, go public first.")
+        }
+        AddrKind::Public => None,
+    }
+}
+
 /// Plain-language explanation of how friends reach the server, and what to
 /// allow by hand when "Go public" (see [`crate::public`]) is not used.
 pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
@@ -415,6 +430,12 @@ mod tests {
             Addr { adapter: "Radmin VPN".into(), ip: Ipv4Addr::new(26, 1, 2, 3), kind: AddrKind::Radmin },
         ];
         assert_eq!(preferred(&addrs).unwrap().kind, AddrKind::Radmin);
+        for (kind, who) in
+            [(AddrKind::Lan, "home"), (AddrKind::Radmin, "Radmin"), (AddrKind::SharedNat, "VPN")]
+        {
+            assert!(limit_of_invite(kind).unwrap().contains(who), "{kind:?}");
+        }
+        assert_eq!(limit_of_invite(AddrKind::Public), None);
         assert_eq!(connect_command("1.2.3.4", 27017, ""), "connect 1.2.3.4:27017");
         assert_eq!(connect_command("1.2.3.4", 27030, "pw"), "password pw; connect 1.2.3.4:27030");
         let help = join_help(27030, "", &addrs);
