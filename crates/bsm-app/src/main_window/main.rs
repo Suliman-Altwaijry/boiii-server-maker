@@ -421,6 +421,8 @@ impl App {
         if self.settings.tunnel_address().is_none() {
             if let Some(open) = self.open_to_internet() {
                 sent_invite::note(&paths::data_dir(), &open.address);
+            } else if let Some(here) = net::preferred(&self.addresses) {
+                sent_invite::note_at_home(&paths::data_dir(), here, self.server_port());
             }
         }
         self.old_invite = None;

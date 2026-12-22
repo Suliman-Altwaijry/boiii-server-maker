@@ -282,6 +282,10 @@ fn print_status(env: &Env) -> State {
         if let Some(old) = sent_invite::outdated(env, Some(&open)) {
             println!("Note: the last invite had {old}. Send friends the new one: bsm join");
         }
+    } else if st.state != State::Stopped {
+        if let Some(old) = sent_invite::outdated_at_home(env, st.port, &net::addresses()) {
+            println!("Note: the last invite for your home had {old}. Send friends the new one: bsm join");
+        }
     }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
@@ -801,6 +805,8 @@ fn run() -> Result<i32, Error> {
                     net::connect_to(&open.address, &env.settings.password)
                 );
                 sent_invite::note(&env.data_dir, &open.address);
+            } else if let Some(here) = net::preferred(&net::addresses()) {
+                sent_invite::note_at_home(&env.data_dir, here, port);
             }
             println!(
                 "{}",

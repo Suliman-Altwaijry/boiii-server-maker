@@ -52,8 +52,8 @@ pub enum Message {
     StartedWith(Option<Box<Settings>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
-    /// The internet address in the invite that the user copied, if the server
-    /// is not there any more.
+    /// The address in the invite that the user copied, if the server is not
+    /// there any more.
     OldInvite(Option<String>),
     /// Whether the Windows Firewall keeps everybody else out.
     KeptOut(bool),
@@ -176,7 +176,11 @@ impl App {
                 let _ = tx.send(Message::Public(open.clone()));
                 last_open = open.clone();
             }
-            let old_invite = sent_invite::outdated(&env, open.as_ref());
+            let old_invite = match &open {
+                Some(open) => sent_invite::outdated(&env, Some(open)),
+                None if status.state == server::State::Stopped => None,
+                None => sent_invite::outdated_at_home(&env, status.port, &last_addresses),
+            };
             if old_invite != last_old_invite {
                 let _ = tx.send(Message::OldInvite(old_invite.clone()));
                 last_old_invite = old_invite;

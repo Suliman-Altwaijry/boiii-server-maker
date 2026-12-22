@@ -470,13 +470,24 @@ impl App {
         }
     }
 
-    /// The provider has given out another address.
+    /// The provider has given out another address, or the router at home.
     fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let (Some(old), Some(open)) = (&self.old_invite, self.open_to_internet()) else { return };
-        let text = "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
-                    friends the new one.";
+        let Some(old) = &self.old_invite else { return };
+        let (text, now) = match (self.open_to_internet(), bsm_core::net::preferred(&self.addresses)) {
+            (Some(open), _) => (
+                "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
+                 friends the new one.",
+                open.address.clone(),
+            ),
+            (None, Some(here)) => (
+                "The server is at another address in your home now, and the invite you sent leads nowhere. Send \
+                 your friends the new one.",
+                format!("{}:{}", here.ip, self.server_port()),
+            ),
+            _ => return,
+        };
         notice(ui, icons::MAIL, text, WARN, |ui| {
-            let hint = format!("Before: {old}. Now: {}.", open.address);
+            let hint = format!("Before: {old}. Now: {now}.");
             if button(ui, icons::COPY, "Copy new invite").on_hover_text(hint).clicked() {
                 actions.push(Action::CopyInvite);
             }

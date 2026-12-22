@@ -434,7 +434,12 @@ impl App {
                     sent_invite::note(&paths::data_dir(), &address);
                     net::connect_to(&address, password.trim())
                 }
-                None => net::connect_command(&ip, port, password.trim()),
+                None => {
+                    if let Some(here) = net::preferred(&addrs) {
+                        sent_invite::note_at_home(&paths::data_dir(), here, port);
+                    }
+                    net::connect_command(&ip, port, password.trim())
+                }
             };
             nwg::Clipboard::set_data_text(&self.window, &cmd);
             let at_home = self.internet_address().is_none();
