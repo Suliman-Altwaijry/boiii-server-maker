@@ -356,6 +356,15 @@ impl Settings {
         self.scoreboard || workshop_rotation
     }
 
+    /// What brings players to one UDP port only, so that the server cannot
+    /// simply use another one.
+    pub fn leads_to_the_port(&self) -> Option<&'static str> {
+        match self.tunnel_address() {
+            Some(_) => Some("your tunnel"),
+            None => self.port_forwarded.then_some("your router"),
+        }
+    }
+
     /// Address to hand to friends through the tunnel, if one is set and switched on.
     pub fn tunnel_address(&self) -> Option<&str> {
         (self.use_playit && !self.playit_address.is_empty()).then_some(self.playit_address.as_str())

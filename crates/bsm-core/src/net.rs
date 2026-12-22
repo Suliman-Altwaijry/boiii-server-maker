@@ -4,6 +4,11 @@ use crate::content::Needed;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    GetExtendedUdpTable, MIB_UDPROW_OWNER_PID, UDP_TABLE_OWNER_PID,
+};
+use windows_sys::Win32::Networking::WinSock::AF_INET;
 
 /// Splits a `getInfo` answer (`....infoResponse\n\key\value\key\value`) into pairs.
 pub fn parse_info(response: &str) -> BTreeMap<String, String> {
@@ -49,6 +54,51 @@ pub fn query(addr: IpAddr, port: u16, timeout: Duration) -> Option<BTreeMap<Stri
 pub fn port_free(port: u16) -> bool {
     let addresses = [Some(Ipv4Addr::UNSPECIFIED), Some(Ipv4Addr::LOCALHOST), default_local_ip()];
     addresses.into_iter().flatten().all(|ip| UdpSocket::bind((ip, port)).is_ok())
+}
+
+/// File name of the program that uses the UDP port, if Windows tells.
+pub fn port_user(port: u16) -> Option<String> {
+    let of_port = |row: &MIB_UDPROW_OWNER_PID| u16::from_be(row.dwLocalPort as u16) == port;
+    let pid = udp_table()?.iter().find(|row| of_port(row))?.dwOwningPid;
+    Some(crate::proc::info(pid)?.exe.file_name()?.to_string_lossy().to_string())
+}
+
+/// Every UDP port in use on this PC, with its program.
+fn udp_table() -> Option<Vec<MIB_UDPROW_OWNER_PID>> {
+    let mut size = 0u32;
+    // It can grow between asking for its size and asking for it.
+    for _ in 0..5 {
+        let mut table = vec![0u32; (size as usize).div_ceil(4) + 1];
+        size = (table.len() * 4) as u32;
+        // SAFETY: the buffer is as large as `size` says and aligned for the
+        // table, which is made of u32. Windows writes no more than that.
+        let answer = unsafe {
+            GetExtendedUdpTable(
+                table.as_mut_ptr().cast(),
+                &mut size,
+                0,
+                u32::from(AF_INET),
+                UDP_TABLE_OWNER_PID,
+                0,
+            )
+        };
+        match answer {
+            ERROR_INSUFFICIENT_BUFFER => continue,
+            NO_ERROR => {
+                let rows = table[1..].as_chunks::<3>().0.iter().take(table[0] as usize);
+                return Some(
+                    rows.map(|r| MIB_UDPROW_OWNER_PID {
+                        dwLocalAddr: r[0],
+                        dwLocalPort: r[1],
+                        dwOwningPid: r[2],
+                    })
+                    .collect(),
+                );
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// First free UDP port at or after `start`.
@@ -321,6 +371,9 @@ mod tests {
         let held = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let held_port = held.local_addr().unwrap().port();
         assert!(!port_free(held_port));
+        let this_program = std::env::current_exe().unwrap();
+        assert_eq!(port_user(held_port), Some(this_program.file_name().unwrap().to_string_lossy().into()));
+        assert_eq!(port_user(1), None);
         assert_ne!(next_free_port(held_port), Some(held_port));
         // Held on this PC's own address only.
         let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

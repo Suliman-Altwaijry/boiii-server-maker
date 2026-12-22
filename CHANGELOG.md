@@ -54,6 +54,8 @@
 
 **Fixed**
 
+- **The game may be open before the server.** The game takes UDP port 27017 when it is free, and "Start server" then only said that the port is in use. So did every restart after a crash. Now each start uses the next free port, as "Go public" already did, says which program has the other one, and the invite, the router and the port box follow. With a tunnel, or a port that you opened in the router by hand, the server has to keep its port: there it says which program to close.
+- **The server is found when BOIII moves it.** If the game took the port while the server was still loading, BOIII quietly used the next one. This program went on asking the old port, where the game answered: it showed the state of your own game as that of the server, the invite led to it, and commands got no answer.
 - **The first start on a new PC.** If nobody had played with BOIII on a PC yet, the server ended at once with "Missing required data": BOIII downloads its data files only when it starts as the game, not as a server. Setup, "Start server" and "Go public" now fetch them (8 MB) from the place where BOIII gets them, and check every file.
 - **No black window beside the server any more.** BOIII opened a console window of its own, and closing it ended the server. A server started with `bsm start` ended when that terminal was closed. Both are over: the server has a console that nobody sees.
 - **An update of BOIII no longer looks like a crash.** BOIII replaces itself when there is a new version, and has another name and then another process number meanwhile. The start waits for it and says so, and a later update is followed too. Before, the server could show as stopped, and a stop in the middle of the update left the server folder without its program.

@@ -520,9 +520,10 @@ fn run() -> Result<i32, Error> {
         "start" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
-            let env = Env::discover(settings);
+            let mut env = Env::discover(settings);
             public::close(&env, &log);
-            server::start(&env, &log)?;
+            // Another one if that was taken.
+            env.settings.port = server::start(&env, &log)?.port;
             if let Some(secs) = args.wait {
                 let time = Duration::from_secs(secs);
                 let st = if args.mend {

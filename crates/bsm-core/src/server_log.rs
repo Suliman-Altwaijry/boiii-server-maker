@@ -5,11 +5,23 @@ use crate::autopilot::clock_offset;
 use crate::scores::date_text;
 use crate::script_errors::strip_colours;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// More than that is not read at once; what comes before it is left out.
 const MOST: u64 = 256 * 1024;
+
+/// The port that the server got. If another program takes the one it was told
+/// to use while it starts, BOIII goes on with the next free one. None before
+/// that is decided. Only the first line counts: players can write into the log
+/// as well, but not before.
+pub fn bound_port(log: &Path) -> Option<u16> {
+    let start = BufReader::new(fs::File::open(log).ok()?.take(MOST));
+    start.split(b'\n').map_while(|line| line.ok()).find_map(|line| {
+        let line = String::from_utf8_lossy(&line);
+        line.trim().strip_prefix("[NET] Socket bound on port ")?.parse().ok()
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {

@@ -191,7 +191,10 @@ pub fn launch_arguments(settings: &Settings, sel: &Selection) -> String {
 
 /// What the last start noted down. [`stop`] removes it; a crash does not.
 pub fn load_run(env: &Env) -> Option<RunInfo> {
-    serde_json::from_slice(&fsutil::read(&env.run_file()).ok()?).ok()
+    let run: RunInfo = serde_json::from_slice(&fsutil::read(&env.run_file()).ok()?).ok()?;
+    // The game may have taken the port while the server was still starting.
+    let port = server_log::bound_port(&run.log).unwrap_or(run.port);
+    Some(RunInfo { port, ..run })
 }
 
 pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
@@ -261,6 +264,13 @@ pub fn console(env: &Env) -> Result<Rcon> {
     Ok(Rcon::new(run.port, run.console_password))
 }
 
+/// Asks the server of this PC on this port. The game answers the same
+/// question, and says that it is no server.
+pub(super) fn ask(port: u16, patience: Duration) -> Option<BTreeMap<String, String>> {
+    let info = net::query(Ipv4Addr::LOCALHOST.into(), port, patience)?;
+    info.get("dedicated").is_none_or(|yes| yes != "0").then_some(info)
+}
+
 /// Whether the server is running, and on which port.
 pub fn status(env: &Env) -> Status {
     let run = load_run(env);
@@ -270,7 +280,7 @@ pub fn status(env: &Env) -> Status {
     };
     let port = run.as_ref().map(|r| r.port).unwrap_or(env.settings.port);
     let log = run.as_ref().map(|r| r.log.clone());
-    let answer = pid.and_then(|_| net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(700)));
+    let answer = pid.and_then(|_| ask(port, Duration::from_millis(700)));
     if let Some(info) = answer.filter(map_is_up) {
         return Status { state: State::Running, pid, port, managed, info, log, stopped_by: None };
     }
@@ -478,6 +488,40 @@ const FIRST_SECONDS: Duration = Duration::from_secs(10);
 /// How long BOIII may take to fetch a new version of itself (8 MB).
 const UPDATE_TIME: Duration = Duration::from_secs(300);
 
+/// How long a server that has just ended may keep its port.
+const LEAVING: Duration = Duration::from_secs(2);
+
+/// Uses the next free port when another program (often the game) has the
+/// chosen one, and remembers it. What leads to one port only, a tunnel or a
+/// router set up by hand, would be cut off by that: then it says what to do.
+pub(super) fn use_free_port(env: &Env, log: &dyn Fn(&str)) -> Result<Env> {
+    let mut env = env.clone();
+    let wanted = env.settings.port;
+    let deadline = Instant::now() + LEAVING;
+    while !net::port_free(wanted) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if net::port_free(wanted) {
+        return Ok(env);
+    }
+    let by = net::port_user(wanted).map(|program| format!(" by {program}")).unwrap_or_default();
+    let taken = format!("UDP port {wanted} is already in use on this PC{by}");
+    if let Some(what) = env.settings.leads_to_the_port() {
+        return Err(Error::Other(format!(
+            "{taken}, and {what} leads to this port. Close that program, then start the server. The game can be \
+             opened after that: it takes another port."
+        )));
+    }
+    let free = net::next_free_port(wanted.saturating_add(1))
+        .ok_or_else(|| Error::Other(format!("{taken}, and no other port is free.")))?;
+    log(&format!("{taken}: the server uses {free} from now on. It is in the invite."));
+    env.settings.port = free;
+    let mut saved = Settings::load(&env.data_dir);
+    saved.port = free;
+    saved.save(&env.data_dir)?;
+    Ok(env)
+}
+
 pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let current = status(env);
     if current.stopped_by.is_some() && current.state != State::Stopped {
@@ -493,6 +537,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     if !env.has_server_files() || !env.client_exe().is_file() {
         return Err(Error::Other("The server is not set up yet. Run Setup first.".into()));
     }
+    let env = &use_free_port(env, log)?;
     // Map, mod and menu options may have changed since setup.
     let sel = prepare_content(env, log)?;
     // A damaged map file makes the server sit at "loading" for ever; say so instead.
@@ -504,14 +549,6 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let announced = crate::public::is_announced(env);
     let console_password = write_config(env, &sel, log)?;
     let port = env.settings.port;
-    if !net::port_free(port) {
-        let hint = net::next_free_port(port.saturating_add(1))
-            .map(|p| format!(" Port {p} is free."))
-            .unwrap_or_default();
-        return Err(Error::Other(format!(
-            "UDP port {port} is already in use on this PC (a game client or another server?). Choose another port.{hint}"
-        )));
-    }
     // Without them it only says so and ends.
     fetch_boiii_files(env, log)?;
     io_ctx(fs::create_dir_all(env.logs_dir()), "create", &env.logs_dir())?;
@@ -546,9 +583,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             (updating, last_news) = (true, Instant::now());
         }
         if !server.has_ended() {
-            let answers =
-                || net::query(Ipv4Addr::LOCALHOST.into(), port, Duration::from_millis(200)).is_some();
-            if !no_program && answers() {
+            if !no_program && ask(port, Duration::from_millis(200)).is_some() {
                 break;
             }
             continue;
@@ -592,6 +627,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         announced,
     };
     save_run(env, &run)?;
+    let run = load_run(env).unwrap_or(run);
+    let port = run.port;
     // Only for the hint that a change waits for a restart.
     let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&env.settings.at_start())?);
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));

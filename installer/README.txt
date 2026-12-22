@@ -299,8 +299,8 @@ friend cannot get in?" (or: bsm join). The usual reasons:
   it starts, so both of you start again.
 
 Playing on the same PC: the server uses UDP port 27017 by default and the
-game uses another one, so both can run together. Change "UDP port" if 27017
-is taken.
+game uses another one, so both can run together. If the game was open first
+and has that port, the server takes the next free one. The invite shows it.
 
 Command line
 ------------

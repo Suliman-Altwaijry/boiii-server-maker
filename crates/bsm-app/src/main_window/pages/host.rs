@@ -227,7 +227,7 @@ impl App {
             ui.horizontal(|ui| {
                 let port = egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1);
                 named(ui.add(port), "UDP port");
-                muted_beside(ui, "Change it only if 27017 is taken. The game uses the next free port.");
+                muted_beside(ui, "If another program has it, the server takes the next free one.");
             });
             ui.end_row();
         });

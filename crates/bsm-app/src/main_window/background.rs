@@ -68,6 +68,8 @@ pub enum Message {
     Scores(Vec<scores::Game>),
     /// The list of saved games changed.
     Saves(Vec<saves::Save>),
+    /// The server moved to this port, and it is saved already.
+    Port(u16),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
@@ -106,6 +108,15 @@ fn shorten<T>(log: &mut Vec<T>) {
 }
 
 impl App {
+    /// The server was moved to another port, by something else than the box on
+    /// the Host page.
+    fn follow_port(&mut self, port: u16) {
+        if port != self.saved.port {
+            self.settings.port = port;
+            self.saved.port = port;
+        }
+    }
+
     /// Keeps the status header, saved games and scoreboard up to date for as
     /// long as the window is open.
     pub(crate) fn start_status_poller(&self, ctx: egui::Context) {
@@ -147,6 +158,12 @@ impl App {
             if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
                 let _ = tx.send(Message::Players(players.clone()));
                 last_players = Some(players);
+            }
+
+            // A restart moves the server when another program has taken its port.
+            let port = Settings::load(&env.data_dir).port;
+            if port != env.settings.port {
+                let _ = tx.send(Message::Port(port));
             }
 
             let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
@@ -353,17 +370,14 @@ impl App {
                     self.scores = games;
                     self.toast("A finished game was added to the scoreboard");
                 }
+                Message::Port(port) => self.follow_port(port),
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Done => {
                     // The server start uses up "continue from save"; take that from the file.
                     let disk = Settings::load(&paths::data_dir());
                     self.settings.continue_save = disk.continue_save.clone();
                     self.saved.continue_save = disk.continue_save;
-                    // Going public moves the server to a free port when its own is taken.
-                    if disk.port != self.saved.port {
-                        self.settings.port = disk.port;
-                        self.saved.port = disk.port;
-                    }
+                    self.follow_port(disk.port);
                     self.busy = None;
                     self.net_check_running = false;
                 }

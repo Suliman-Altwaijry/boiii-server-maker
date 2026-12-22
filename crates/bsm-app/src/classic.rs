@@ -269,6 +269,10 @@ impl App {
             if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
                 let _ = tx.send(Msg::Error(e.to_string()));
             }
+            let port = Settings::load(&env.data_dir).port;
+            if port != settings.port {
+                let _ = tx.send(Msg::Port(port));
+            }
             if let Ok(found) = crash::contained(|| refresh_msg(settings)) {
                 let _ = tx.send(found);
             }
@@ -492,7 +496,6 @@ impl App {
                 }
             }
             let report = public::go(env, &plan, log)?;
-            let _ = tx.send(Msg::Port(report.port));
             let mut text = netcheck::format_findings(&report.findings);
             if let Some(address) = &report.address {
                 let invite = net::connect_to(address, &env.settings.password);

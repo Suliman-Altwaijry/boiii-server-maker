@@ -17,7 +17,6 @@ use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
 use crate::server::{self, Env, SetupOptions, State, Status};
-use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -375,24 +374,6 @@ impl Facts {
     }
 }
 
-/// Uses the next free port when another program (often the game) has the
-/// chosen one, and remembers it. A tunnel leads to a fixed port, so then the
-/// port stays and the start says what is wrong.
-fn use_free_port(env: &mut Env, log: &dyn Fn(&str)) -> Result<()> {
-    let wanted = env.settings.port;
-    if env.settings.tunnel_address().is_some() || net::port_free(wanted) {
-        return Ok(());
-    }
-    let Some(free) = net::next_free_port(wanted.saturating_add(1)) else { return Ok(()) };
-    log(&format!(
-        "UDP port {wanted} is in use on this PC (the game, perhaps); the server uses {free} instead."
-    ));
-    env.settings.port = free;
-    let mut saved = Settings::load(&env.data_dir);
-    saved.port = free;
-    saved.save(&env.data_dir)
-}
-
 /// Lets players through the Windows Firewall when the plan says so. Never
 /// fails: a server without the rule still works at home.
 fn open_firewall(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Option<(Level, String)> {
@@ -438,7 +419,6 @@ pub fn go(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
 
 fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     let mut env = env.clone();
-    let wanted_port = env.settings.port;
     let mut saved = load(&env);
     saved.agreed = true;
     store(&env, &saved)?;
@@ -458,8 +438,9 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     let mut findings: Vec<_> = open_firewall(&env, plan, log).into_iter().collect();
     if !running {
         server::run_setup(&env, SetupOptions::default(), log)?;
-        use_free_port(&mut env, log)?;
         server::start(&env, log)?;
+        // Another one if that was taken.
+        env.settings.port = server::started_with(&env).map_or(env.settings.port, |s| s.port);
     }
     let port = server::status(&env).port;
     let by_hand = env.settings.port_forwarded;
@@ -472,7 +453,8 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     if let Some(tunnel) = &plan.tunnel {
         saved.open = Some(Opening { address: tunnel.clone(), port, mapping: None });
         store(&env, &saved)?;
-        load_map(&env, &mut findings, log)?;
+        let status = load_map(&env, &mut findings, log)?;
+        findings.extend(cut_off(&env, status.port));
         findings.push((
             Level::Info,
             format!("Players use your tunnel address {tunnel}. Keep the tunnel program running, pointing to 127.0.0.1:{port}."),
@@ -480,6 +462,10 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         return Ok(Report { port, address: Some(tunnel.clone()), confirmed: false, findings });
     }
 
+    // The map first: only then it is certain which port the server got.
+    let status = load_map(&env, &mut findings, log)?;
+    let port = status.port;
+    findings.extend(cut_off(&env, port));
     log("Asking for the public address...");
     let public_ip = netcheck::public_ip(&env.data_dir.join("tmp"));
     let own_address = net::addresses().iter().any(|a| a.kind == AddrKind::Public && Some(a.ip) == public_ip);
@@ -489,15 +475,6 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         open_router(&env, port, log)
     };
 
-    let status = load_map(&env, &mut findings, log)?;
-    if by_hand && port != wanted_port {
-        findings.push((
-            Level::Warn,
-            format!(
-                "UDP port {wanted_port} was taken, so the server uses {port}. Forward that one in your router too."
-            ),
-        ));
-    }
     let mut facts = Facts { port, local_ip, public_ip, own_address, router, by_hand, answered: false };
     if let Some((ip, external)) = facts.candidate().filter(|_| !own_address && status.state == State::Running)
     {
@@ -539,6 +516,17 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         }
     };
     Ok(Report { port, address, confirmed, findings })
+}
+
+/// Another program can take the port while the server is still starting.
+fn cut_off(env: &Env, port: u16) -> Option<(Level, String)> {
+    let wanted = env.settings.port;
+    let what = env.settings.leads_to_the_port().filter(|_| port != wanted)?;
+    let text = format!(
+        "Another program, perhaps the game, took UDP port {wanted} while the server was starting, so the server uses \
+         {port}. But {what} leads to {wanted}. Close that program, restart the server, and open the game after that."
+    );
+    Some((Level::Warn, text))
 }
 
 /// The list hears of the server now that it can be reached, and with the port
@@ -792,6 +780,7 @@ mod tests {
     use super::*;
     use crate::router::fake::{Behaviour, FakeRouter};
     use crate::router::LEASE_SECONDS;
+    use crate::settings::Settings;
 
     const PUBLIC: Ipv4Addr = Ipv4Addr::new(51, 235, 8, 110);
 
@@ -988,21 +977,14 @@ mod tests {
     }
 
     #[test]
-    fn a_taken_port_is_replaced_and_remembered() {
+    fn says_when_the_way_in_leads_to_another_port() {
         let tmp = tempfile::tempdir().unwrap();
-        let game = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        let taken = game.local_addr().unwrap().port();
-        let settings = Settings { port: taken, ..Default::default() };
-        let mut env = env_in(tmp.path(), settings.clone());
-        use_free_port(&mut env, &|_| {}).unwrap();
-        assert_ne!(env.settings.port, taken);
-        assert_eq!(Settings::load(tmp.path()).port, env.settings.port);
-
-        // A tunnel leads to one port; moving the server would cut it off.
-        let tunnel = Settings { playit_address: "x.joinmc.link:1".into(), use_playit: true, ..settings };
-        let mut env = env_in(tmp.path(), tunnel);
-        use_free_port(&mut env, &|_| {}).unwrap();
-        assert_eq!(env.settings.port, taken);
+        let mut env = env_in(tmp.path(), Settings::default());
+        assert_eq!(cut_off(&env, 27018), None, "the router is asked for the port the server got");
+        env.settings.port_forwarded = true;
+        assert_eq!(cut_off(&env, 27017), None);
+        let (level, text) = cut_off(&env, 27018).unwrap();
+        assert!(level == Level::Warn && text.contains("your router leads to 27017"), "{text}");
     }
 
     #[test]

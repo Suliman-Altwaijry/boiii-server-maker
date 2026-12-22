@@ -1282,14 +1282,78 @@ fn only_what_the_server_reads_needs_a_restart() {
 }
 
 #[test]
-fn start_refuses_a_busy_port() {
+fn a_taken_port_is_replaced_and_remembered() {
     let f = fake(true, true, true);
     let held = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-    let s = Settings { port: held.local_addr().unwrap().port(), ..Default::default() };
-    let env = env_of(&f, s);
-    run_setup(&env, no_download(), &|_| {}).unwrap();
-    let e = start(&env, &|_| {}).unwrap_err().to_string();
-    assert!(e.contains("already in use"), "{e}");
+    let port = held.local_addr().unwrap().port();
+    let env = env_of(&f, Settings { port, ..Default::default() });
+    let said = std::cell::RefCell::new(String::new());
+    let moved = use_free_port(&env, &|line| said.borrow_mut().push_str(line)).unwrap();
+    assert_ne!(moved.settings.port, port);
+    assert_eq!(Settings::load(&env.data_dir).port, moved.settings.port);
+    let this_program = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().to_string();
+    assert!(said.borrow().contains(&this_program), "{}", said.borrow());
+
+    // These lead to one port; moving the server would cut it off.
+    let tunnel =
+        Settings { port, playit_address: "x.joinmc.link:1".into(), use_playit: true, ..Default::default() };
+    let router = Settings { port, port_forwarded: true, ..Default::default() };
+    for (settings, what) in [(tunnel, "your tunnel"), (router, "your router")] {
+        let env = env_of(&f, settings);
+        run_setup(&env, no_download(), &|_| {}).unwrap();
+        let e = start(&env, &|_| {}).unwrap_err().to_string();
+        assert!(e.contains("already in use") && e.contains(what), "{e}");
+    }
+
+    // The old server lets go of its port a moment later.
+    let env = env_of(&f, Settings { port, ..Default::default() });
+    let leaving = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        drop(held);
+    });
+    assert_eq!(use_free_port(&env, &|_| {}).unwrap().settings.port, port);
+    leaving.join().unwrap();
+}
+
+#[test]
+fn the_port_that_the_server_really_got_counts() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let log = env.data_dir.join("server-1.log");
+    let run = RunInfo {
+        pid: 0,
+        created: 0,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: log.clone(),
+        console_password: String::new(),
+        announced: true,
+    };
+    save_run(&env, &run).unwrap();
+    assert_eq!(load_run(&env).unwrap().port, 27017, "it has not said anything yet");
+    fs::write(&log, "arguments: -dedicated\r\n[NET] Socket bound on port 27018\r\n[WARNING] Port 27017 is already in use, so ...\r\n").unwrap();
+    assert_eq!(load_run(&env).unwrap().port, 27018);
+    let more = "Ali: hello\r\n[NET] Socket bound on port 1\r\n";
+    fs::write(&log, fs::read_to_string(&log).unwrap() + more).unwrap();
+    assert_eq!(load_run(&env).unwrap().port, 27018, "a player wrote the other line");
+}
+
+#[test]
+fn the_game_is_not_taken_for_the_server() {
+    for (answer, server) in [("\\dedicated\\0", false), ("\\dedicated\\1", true), ("", true)] {
+        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        let there = std::thread::spawn(move || {
+            let mut buf = [0u8; 512];
+            let (n, from) = socket.recv_from(&mut buf).unwrap();
+            let challenge = String::from_utf8_lossy(&buf[12..n]).to_string();
+            let text = format!("infoResponse\n\\challenge\\{challenge}\\mapname\\zm_zod{answer}");
+            socket.send_to(&[b"\xFF\xFF\xFF\xFF", text.as_bytes()].concat(), from).unwrap();
+        });
+        assert_eq!(ask(port, Duration::from_secs(2)).is_some(), server, "{answer}");
+        there.join().unwrap();
+    }
 }
 
 #[test]
