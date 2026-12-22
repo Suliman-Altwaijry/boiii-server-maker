@@ -8,7 +8,7 @@
 extern crate native_windows_gui as nwg;
 
 use bsm_core::caretaker::{self, Caretaker};
-use bsm_core::server::{self, Culprit, Env, SetupOptions, State};
+use bsm_core::server::{self, Culprit, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{crash, left_out, net, netcheck, paths, public, steamcmd, Error, APP_TITLE};
 use std::cell::{Cell, RefCell};
@@ -16,6 +16,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -35,6 +36,8 @@ enum Msg {
         port: u16,
         /// A server whose map ended, by its output file, and what ended it.
         ended: Option<(PathBuf, Culprit)>,
+        /// Why nobody can join, although no error ended the map.
+        trouble: Option<String>,
     },
     Error(String),
     Info(String, String),
@@ -103,6 +106,8 @@ struct App {
     game_override: RefCell<Option<PathBuf>>,
     last_port: Cell<u16>,
     last_state: Cell<Option<State>>,
+    /// The state of the server in which its trouble was written to the log.
+    told_trouble: Cell<Option<State>>,
     /// The server that the user was asked about after its map had ended.
     asked_about: RefCell<PathBuf>,
 }
@@ -595,7 +600,7 @@ impl App {
                     self.mod_box.set_collection(mods);
                     self.mod_box.set_selection_string(&selected);
                 }
-                Msg::Status { text, state, port, ended } => {
+                Msg::Status { text, state, port, ended, trouble } => {
                     self.status.set_text(&text);
                     self.last_port.set(port);
                     if self.last_state.get() != Some(state) {
@@ -603,6 +608,12 @@ impl App {
                             self.append_log(&text);
                         }
                         self.last_state.set(Some(state));
+                    }
+                    // Once: its text changes with every minute.
+                    let trouble = trouble.map(|text| (text, Some(state)));
+                    let before = self.told_trouble.replace(trouble.as_ref().and_then(|(_, state)| *state));
+                    if let Some((text, _)) = trouble.filter(|(_, state)| *state != before) {
+                        self.append_log(&text);
                     }
                     if let Some((run, culprit)) = ended {
                         self.offer_way_out(run, &culprit);
@@ -839,14 +850,18 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         let _ = report.send(Msg::Log(line.to_string()));
         bell.notice();
     };
+    let mut seen = None;
     let look = move || {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
         let st = server::status(&env);
+        seen = Seen::next(seen, &st, Instant::now());
+        let trouble = seen.and_then(|seen| seen.trouble(&st, Instant::now()));
         let public = public::current(&env);
         // A public server gets its way out without a question.
         let ended = st.log.clone().zip(st.stopped_by.clone()).filter(|_| public.is_none());
-        if tx.send(Msg::Status { text: st.summary(), state: st.state, port: st.port, ended }).is_err() {
+        let status = Msg::Status { text: st.summary(), state: st.state, port: st.port, ended, trouble };
+        if tx.send(status).is_err() {
             return false;
         }
         wake.notice();

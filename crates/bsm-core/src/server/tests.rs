@@ -1410,7 +1410,7 @@ fn a_map_that_never_comes_up_is_explained() {
     let warnings = vec!["Map 'zm_gone' was not found.".to_string(), "g_log is empty.".into()];
     let warned = Status { warnings, ..loading };
     let text = warned.trouble(minutes(0)).unwrap();
-    assert_eq!(text, "BOIII warns: Map 'zm_gone' was not found. (1 more on the Log page.)");
+    assert_eq!(text, "BOIII warns: Map 'zm_gone' was not found. (1 more in the log.)");
     assert!(warned
         .trouble(minutes(4))
         .unwrap()
@@ -1432,7 +1432,7 @@ fn a_server_that_closed_by_itself_is_told_from_one_that_was_stopped() {
         warnings: Vec::new(),
     };
     let text = gone.closed(false).unwrap();
-    assert_eq!(text, "The server closed by itself. The Log page has its last lines.");
+    assert_eq!(text, "The server closed by itself. Its log has the last lines.");
     assert_eq!(gone.trouble(Duration::from_secs(600)), None, "nothing is loading any more");
     let warned = Status { warnings: vec!["Map 'zm_gone' was not found.".into()], ..gone.clone() };
     let text = warned.closed(true).unwrap();

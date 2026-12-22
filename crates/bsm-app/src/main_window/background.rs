@@ -13,7 +13,7 @@ use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
-use bsm_core::server::{self, CheckState, Env, State, Status};
+use bsm_core::server::{self, CheckState, Env, Seen, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::{antivirus, crash, net, paths, proc, saves, scores, script_mods, update, Error, APP_TITLE};
@@ -98,30 +98,6 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
         ready,
-    }
-}
-
-/// What the window saw of a server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Seen {
-    pid: u32,
-    /// Its first map came up.
-    pub up: bool,
-    /// Since when it has had no map.
-    pub silent: Instant,
-}
-
-impl Seen {
-    pub(crate) fn next(before: Option<Seen>, status: &Status, now: Instant) -> Option<Seen> {
-        let up = status.state == State::Running;
-        match status.pid {
-            Some(pid) => match before.filter(|seen| seen.pid == pid) {
-                Some(seen) if !up => Some(seen),
-                _ => Some(Seen { pid, up, silent: now }),
-            },
-            // Gone. There is no log of a server that was stopped on purpose.
-            None => before.filter(|_| status.log.is_some()),
-        }
     }
 }
 
@@ -440,43 +416,5 @@ impl App {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_window_remembers_a_server_until_it_is_stopped_on_purpose() {
-        let status = |state: State, pid: Option<u32>, log: Option<&str>| Status {
-            state,
-            pid,
-            port: 27017,
-            managed: true,
-            info: Default::default(),
-            log: log.map(Into::into),
-            stopped_by: None,
-            warnings: Vec::new(),
-        };
-        let start = Instant::now();
-        let at = |seconds: u64| start + Duration::from_secs(seconds);
-        let log = Some("server-1.log");
-        let (loading, up) = (status(State::Starting, Some(1), log), status(State::Running, Some(1), log));
-        let (gone, stopped) = (status(State::Stopped, None, log), status(State::Stopped, None, None));
-        assert_eq!(Seen::next(None, &gone, at(0)), None, "it was gone before this window was opened");
-
-        let seen = Seen::next(None, &loading, at(0));
-        let seen = Seen::next(seen, &loading, at(30));
-        assert_eq!(seen, Some(Seen { pid: 1, up: false, silent: at(0) }));
-        assert_eq!(Seen::next(seen, &gone, at(31)), seen);
-        // From one map to the next.
-        let seen = Seen::next(seen, &up, at(40));
-        let seen = Seen::next(seen, &loading, at(70));
-        assert_eq!(seen, Some(Seen { pid: 1, up: true, silent: at(40) }));
-        // The next server starts from the beginning.
-        let next = Seen::next(seen, &status(State::Starting, Some(2), log), at(80));
-        assert_eq!(next, Some(Seen { pid: 2, up: false, silent: at(80) }));
-        assert_eq!(Seen::next(next, &stopped, at(90)), None);
     }
 }

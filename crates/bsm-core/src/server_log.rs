@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 /// More than that is not read at once; what comes before it is left out.
 const MOST: u64 = 256 * 1024;
+/// The part that tells how the server started. It stays when the log of a
+/// server that runs for weeks is shortened.
+pub(crate) const BEGINNING: u64 = 256 * 1024;
 
 /// The port that the server got. If another program takes the one it was told
 /// to use while it starts, BOIII goes on with the next free one. None before
@@ -36,7 +39,7 @@ pub fn setup_warnings(log: &Path) -> Vec<String> {
 
 /// The first lines of a log.
 fn beginning(log: &Path) -> Option<impl Iterator<Item = String>> {
-    let start = BufReader::new(fs::File::open(log).ok()?.take(MOST));
+    let start = BufReader::new(fs::File::open(log).ok()?.take(BEGINNING));
     let lines = start.split(b'\n').map_while(|line| line.ok());
     Some(lines.map(|line| String::from_utf8_lossy(&line).to_string()))
 }

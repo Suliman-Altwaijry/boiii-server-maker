@@ -25,7 +25,7 @@ mod thumbs;
 mod widgets;
 
 use actions::Action;
-use background::{Message, Seen};
+use background::Message;
 use bsm_core::content::{Item, Needed};
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -36,7 +36,7 @@ use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::script_mods::ScriptMod;
-use bsm_core::server::{self, Check, State, Status};
+use bsm_core::server::{self, Check, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::{autostart, content, crash, net, paths, update, APP_TITLE, VERSION};

@@ -174,7 +174,7 @@ impl Status {
             return None;
         }
         let when = if loading { " while it was loading the map" } else { "" };
-        let why = self.boiii_warns().unwrap_or_else(|| "The Log page has its last lines.".into());
+        let why = self.boiii_warns().unwrap_or_else(|| "Its log has the last lines.".into());
         Some(format!("The server closed by itself{when}. {why}"))
     }
 
@@ -182,7 +182,7 @@ impl Status {
         let first = self.warnings.first()?;
         let more = match self.warnings.len() - 1 {
             0 => String::new(),
-            n => format!(" ({n} more on the Log page.)"),
+            n => format!(" ({n} more in the log.)"),
         };
         Some(format!("BOIII warns: {first}{more}"))
     }

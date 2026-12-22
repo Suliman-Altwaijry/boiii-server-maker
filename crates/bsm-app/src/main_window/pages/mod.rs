@@ -10,7 +10,7 @@ use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
 use bsm_core::{update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod automation;
 mod cheats;
@@ -408,16 +408,11 @@ impl App {
         // Not for a server that this window never saw: the PC may have been
         // switched off with it.
         let (Some(status), Some(seen)) = (&self.status, self.seen) else { return };
-        let closed = status.closed(!seen.up);
-        let (icon, color, again) = match closed {
-            Some(_) => (icons::ERROR, BAD, "Start again"),
-            None => (icons::WARNING, WARN, "Restart"),
+        let Some(text) = seen.trouble(status, Instant::now()) else { return };
+        let (icon, color, again) = match status.state {
+            State::Stopped => (icons::ERROR, BAD, "Start again"),
+            _ => (icons::WARNING, WARN, "Restart"),
         };
-        // From one map to the next it is silent as well, and has players.
-        let waited = self.loading_for();
-        let changing = seen.up && waited < Duration::from_secs(60);
-        let trouble = || status.trouble(waited).filter(|_| !changing);
-        let Some(text) = closed.or_else(trouble) else { return };
         notice(ui, icon, &text, color, |ui| {
             let idle = self.busy.is_none();
             let hint = "Stops the server and looks for damaged and missing files.";

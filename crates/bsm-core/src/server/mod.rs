@@ -6,6 +6,7 @@
 //! * [`config`]: the generated `.cfg` and the in-game scripts.
 //! * [`rotation`]: map rotations this program drives itself.
 //! * [`lifecycle`]: start, status and stop of the server process.
+//! * [`seen`]: what a window remembers of the server that it watches.
 //!
 //! Everything public is re-exported here, so callers just use `server::start`.
 
@@ -74,6 +75,7 @@ mod env;
 mod lifecycle;
 mod output;
 mod rotation;
+mod seen;
 mod setup;
 #[cfg(test)]
 mod tests;
@@ -85,4 +87,5 @@ pub use env::*;
 pub use lifecycle::*;
 pub use output::{keep_output_if_asked, remove_output_helper};
 pub use rotation::*;
+pub use seen::Seen;
 pub use setup::*;

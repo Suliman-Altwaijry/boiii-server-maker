@@ -197,7 +197,11 @@ impl Order<'_> {
             let since = proc::info(pid).map_or(0, |p| p.created);
             listen(&process, screen.as_mut(), self.log);
             if let Some(code) = process.windows_error() {
-                let _ = append(self.log, &[format!("The server ended with the Windows error 0x{code:08X}.")]);
+                let _ = append(
+                    self.log,
+                    &[format!("The server ended with the Windows error 0x{code:08X}.")],
+                    BIG_LOG,
+                );
             }
             // BOIII that has updated itself goes on as a new process.
             let Some(next) = proc::started_by(pid, since, self.exe) else { return };
@@ -294,7 +298,7 @@ fn listen(server: &proc::Watched, screen: Option<&mut Screen>, log: &Path) {
         pause = if lines.is_empty() { OFTEN } else { SOON };
         if !lines.is_empty() {
             // On a full drive these lines are lost; the next ones may fit.
-            let _ = append(log, &lines);
+            let _ = append(log, &lines, BIG_LOG);
         }
         if over {
             return;
@@ -302,9 +306,10 @@ fn listen(server: &proc::Watched, screen: Option<&mut Screen>, log: &Path) {
     }
 }
 
-fn append(log: &Path, lines: &[String]) -> std::io::Result<()> {
-    if fs::metadata(log).is_ok_and(|m| m.len() > BIG_LOG) {
-        let _ = fsutil::keep_end(log, BIG_LOG / 10);
+/// `big`: from this size on, the log is shortened.
+fn append(log: &Path, lines: &[String], big: u64) -> std::io::Result<()> {
+    if fs::metadata(log).is_ok_and(|m| m.len() > big) {
+        let _ = fsutil::keep_ends(log, server_log::BEGINNING, big / 10);
     }
     let mut file = fs::File::options().create(true).append(true).open(log)?;
     file.write_all((lines.join("\r\n") + "\r\n").as_bytes())
@@ -492,6 +497,24 @@ mod tests {
         assert_eq!(lines[..2], ["first", &long], "{}", &text[..200.min(text.len())]);
         assert_eq!((lines.len(), lines[lines.len() - 1]), (12_003, "last words"));
         assert!(lines[2..12_002].iter().copied().eq((1..=12_000).map(|n| format!("line {n}"))));
+    }
+
+    #[test]
+    fn a_long_log_still_says_which_port_the_server_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("server-1.log");
+        let say = |lines: &[String]| append(&log, lines, 1_000_000).unwrap();
+        say(&["[NET] Socket bound on port 27018".into(), "[WARNING] Map 'zm_x' was not found".into()]);
+        let chatter = vec!["a map that repeats itself".to_string(); 1000];
+        for _ in 0..90 {
+            say(&chatter);
+        }
+        // A player can write this, but not before the server does.
+        say(&["[NET] Socket bound on port 1".into()]);
+        let size = fs::metadata(&log).unwrap().len();
+        assert!(size < 1_100_000, "it was shortened: {size}");
+        assert_eq!(server_log::bound_port(&log), Some(27018));
+        assert_eq!(server_log::setup_warnings(&log), ["Map 'zm_x' was not found"]);
     }
 
     #[test]

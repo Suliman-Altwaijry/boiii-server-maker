@@ -30,7 +30,7 @@ pub fn write_down(data_dir: PathBuf) {
 fn note(data_dir: &Path, text: &str) {
     let path = file(data_dir);
     if fs::metadata(&path).is_ok_and(|m| m.len() > LARGEST) {
-        let _ = fsutil::keep_end(&path, LARGEST / 2);
+        let _ = fsutil::keep_ends(&path, 0, LARGEST / 2);
     }
     let when = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let line = format!("{when} version {VERSION}, {text}\r\n");

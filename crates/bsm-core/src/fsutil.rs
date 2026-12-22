@@ -257,11 +257,17 @@ pub fn read_end(path: &Path, most: u64) -> std::io::Result<String> {
     Ok(String::from_utf8_lossy(&bytes[line..]).to_string())
 }
 
-/// Shortens a log to its last part. Another program may go on writing to it,
-/// if it opened the file for appending.
-pub fn keep_end(path: &Path, most: u64) -> std::io::Result<()> {
-    let end = read_end(path, most)?;
-    fs::File::options().write(true).open(path)?.set_len(0)?;
+/// Shortens a log to its `first` and its `last` part. Another program may go on
+/// writing to it, if it opened the file for appending.
+pub fn keep_ends(path: &Path, first: u64, last: u64) -> std::io::Result<()> {
+    if fs::metadata(path)?.len() <= first.saturating_add(last) {
+        return Ok(());
+    }
+    let mut begin = Vec::new();
+    fs::File::open(path)?.take(first).read_to_end(&mut begin)?;
+    let whole_lines = begin.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+    let end = read_end(path, last)?;
+    fs::File::options().write(true).open(path)?.set_len(whole_lines as u64)?;
     let mut f = fs::File::options().append(true).open(path)?;
     f.write_all(format!("(older lines were removed)\r\n{end}").as_bytes())
 }
@@ -721,11 +727,15 @@ mod tests {
         }
         assert_eq!(read_end(&path, 1_000_000).unwrap().lines().count(), 1000);
         assert_eq!(read_end(&path, 20).unwrap(), "line 998\nline 999\n", "no half lines");
-        keep_end(&path, 100).unwrap();
+        keep_ends(&path, 10, 1_000_000).unwrap();
+        assert_eq!(read_end(&path, 1_000_000).unwrap().lines().count(), 1000, "it is short enough");
+        keep_ends(&path, 20, 100).unwrap();
         writeln!(writer, "after").unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("(older lines were removed)\r\nline 989\n"), "{text}");
+        assert!(text.starts_with("line 0\nline 1\n(older lines were removed)\r\nline 989\n"), "{text}");
         assert!(text.ends_with("line 999\nafter\n"), "{text}");
+        keep_ends(&path, 0, 20).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "(older lines were removed)\r\nline 999\nafter\n");
     }
 
     #[test]
