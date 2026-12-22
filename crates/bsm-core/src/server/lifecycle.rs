@@ -16,10 +16,47 @@ pub struct RunInfo {
     /// It tells BOIII's server list about itself. Older versions always did.
     #[serde(default = "yes")]
     pub announced: bool,
+    /// It was started because the one before it crashed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mended: Option<Mended>,
+}
+
+impl RunInfo {
+    /// The same start of the server, whatever was noted since.
+    fn is(&self, other: &RunInfo) -> bool {
+        (self.pid, self.created) == (other.pid, other.created)
+    }
 }
 
 fn yes() -> bool {
     true
+}
+
+/// A server that had crashed runs again, but its players have been dropped.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Mended {
+    /// It was still there, and did not answer any more.
+    pub frozen: bool,
+    /// When it was started again, in seconds since 1970.
+    pub at: u64,
+    /// How often that has happened since somebody last read about it.
+    pub times: u32,
+}
+
+impl Mended {
+    pub fn explain(&self) -> String {
+        let what = if self.frozen { "did not answer any more" } else { "stopped unexpectedly" };
+        let at = autopilot::moment(self.at);
+        match self.times {
+            0 | 1 => format!(
+                "The server {what} and was started again {at}. Its players have to join again."
+            ),
+            times => format!(
+                "The server crashed {times} times and was started again each time, last {at}. Its players have \
+                 to join again. If that goes on, try it without the script mods, or with another map."
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,13 +278,25 @@ pub fn load_run(env: &Env) -> Option<RunInfo> {
     Some(RunInfo { port, ..run })
 }
 
+/// Only for whoever has its turn ([`one_at_a_time`]): written a moment after
+/// a stop, it would make the server look crashed.
 pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
     fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(run)?)
+}
+
+/// The user has read that the server had crashed.
+pub fn mended_is_read(env: &Env) -> Result<()> {
+    let _one = one_at_a_time(env);
+    match load_run(env).filter(|run| run.mended.is_some()) {
+        Some(run) => save_run(env, &RunInfo { mended: None, ..run }),
+        None => Ok(()),
+    }
 }
 
 /// Notes what the running server was told about BOIII's server list, also in
 /// its config: after an update of itself, BOIII reads that again.
 pub(crate) fn note_announced(env: &Env, announced: bool) -> Result<()> {
+    let _one = one_at_a_time(env);
     if let Some(run) = load_run(env).filter(|run| run.announced != announced) {
         save_run(env, &RunInfo { announced, ..run })?;
         let path = env.cfg_path();
@@ -457,10 +506,24 @@ pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 /// the next map of a rotation gets its turn too.
 pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Result<bool> {
     let _one = one_at_a_time(env);
-    if load_run(env).as_ref() != Some(run) || status(env).state == State::Running {
+    if !load_run(env).is_some_and(|now| now.is(run)) || status(env).state == State::Running {
         return Ok(false);
     }
     restart_now(env, run, again, log)
+}
+
+/// Notes that the server which runs now took the place of the one that had
+/// crashed, or was `frozen`.
+pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<()> {
+    let _one = one_at_a_time(env);
+    match load_run(env).filter(|run| !run.is(crashed)) {
+        Some(run) => {
+            let times = crashed.mended.map_or(0, |mended| mended.times).saturating_add(1);
+            let mended = Some(Mended { frozen, at: autopilot::now(), times });
+            save_run(env, &RunInfo { mended, ..run })
+        }
+        None => Ok(()),
+    }
 }
 
 /// For when a mistake in a script or a crash ended the map, as seen in
@@ -697,6 +760,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
         announced,
+        mended: None,
     };
     save_run(env, &run)?;
     let run = load_run(env).unwrap_or(run);

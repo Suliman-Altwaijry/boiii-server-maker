@@ -21,7 +21,7 @@ use crate::rcon::Rcon;
 use crate::script_errors::{self, ScriptError};
 use crate::settings::Settings;
 use crate::steam::{self, SERVER_EXE, SERVER_SUBDIR};
-use crate::{antivirus, boiii_files, net, proc, script_mods, server_log};
+use crate::{antivirus, autopilot, boiii_files, net, proc, script_mods, server_log};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;

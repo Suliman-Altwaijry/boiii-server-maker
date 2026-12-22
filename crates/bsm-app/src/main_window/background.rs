@@ -8,13 +8,13 @@ use crate::actions::ask;
 use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::background::TakeOver;
-use bsm_core::caretaker::{self, Caretaker, Mended, Players};
+use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
-use bsm_core::server::{self, CheckState, Env, Seen, Status};
+use bsm_core::server::{self, CheckState, Env, Mended, Seen, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
@@ -218,9 +218,11 @@ impl App {
                 last_newer = care.newer_versions().to_vec();
                 let _ = tx.send(Message::Newer(last_newer.clone()));
             }
-            if care.mended() != last_mended.as_ref() {
-                last_mended = care.mended().cloned();
-                let _ = tx.send(Message::Mended(last_mended.clone()));
+            // Also by the part in the background, before this window was opened.
+            let mended = server::load_run(&env).and_then(|run| run.mended);
+            if mended != last_mended {
+                let _ = tx.send(Message::Mended(mended));
+                last_mended = mended;
             }
             let errors = care.script_errors();
             if errors.len() != last_errors {

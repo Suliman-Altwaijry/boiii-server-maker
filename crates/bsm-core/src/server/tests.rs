@@ -526,6 +526,7 @@ fn only_a_public_server_is_in_the_server_list() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced,
+        mended: None,
     };
     save_run(&env, &run(true)).unwrap();
     note_announced(&env, false).unwrap();
@@ -603,6 +604,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     // The note is gone: stopped on purpose.
     assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
@@ -611,6 +613,57 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
     let newer = RunInfo { created: 2, ..run.clone() };
     fs::write(env.run_file(), serde_json::to_string(&newer).unwrap()).unwrap();
     assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
+}
+
+#[test]
+fn a_crash_is_known_until_somebody_has_read_about_it() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let run = |created, mended| RunInfo {
+        pid: 0,
+        created,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+        announced: false,
+        mended,
+    };
+    fs::create_dir_all(&env.data_dir).unwrap();
+    let mended = || load_run(&env).unwrap().mended;
+
+    // It is still the one that crashed: nothing has been started.
+    save_run(&env, &run(1, None)).unwrap();
+    lifecycle::note_mended(&env, &run(1, None), false).unwrap();
+    assert_eq!(mended(), None);
+    let written = fs::read_to_string(env.run_file()).unwrap();
+    assert!(!written.contains("mended"), "as older versions write it: {written}");
+
+    save_run(&env, &run(2, None)).unwrap();
+    lifecycle::note_mended(&env, &run(1, None), false).unwrap();
+    let once = mended().unwrap();
+    assert!((once.times, once.frozen) == (1, false) && once.at > 1_700_000_000);
+    let said = once.explain();
+    assert!(said.contains("stopped unexpectedly and was started again at "), "{said}");
+
+    // Again, before anybody looked.
+    save_run(&env, &run(3, None)).unwrap();
+    lifecycle::note_mended(&env, &run(2, Some(once)), true).unwrap();
+    assert_eq!(mended().unwrap().times, 2);
+    assert!(mended().unwrap().explain().contains("crashed 2 times"));
+    note_announced(&env, true).unwrap_err(); // there is no config here
+    assert_eq!(mended().unwrap().times, 2, "other notes leave it alone");
+
+    mended_is_read(&env).unwrap();
+    assert_eq!((mended(), load_run(&env).unwrap().created), (None, 3));
+
+    // Stopped: a late note does not bring it back.
+    fs::remove_file(env.run_file()).unwrap();
+    mended_is_read(&env).unwrap();
+    note_announced(&env, false).unwrap();
+    lifecycle::note_mended(&env, &run(3, None), false).unwrap();
+    assert!(load_run(&env).is_none());
 }
 
 #[test]
@@ -631,6 +684,7 @@ fn a_map_change_that_fails_is_tried_again() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     save_run(&env, &run).unwrap();
     let lines = RefCell::new(Vec::<String>::new());
@@ -1051,6 +1105,7 @@ fn says_which_script_ended_the_map() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     lifecycle::save_run(&env, &run).unwrap();
     assert_eq!(status(&env).stopped_by, None);
@@ -1114,6 +1169,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1171,6 +1227,7 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1260,6 +1317,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         log: PathBuf::from("x.log"),
         console_password: String::new(),
         announced: false,
+        mended: None,
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
     assert_eq!(status(&env).state, State::Stopped);
@@ -1332,6 +1390,7 @@ fn the_port_that_the_server_really_got_counts() {
         log: log.clone(),
         console_password: String::new(),
         announced: true,
+        mended: None,
     };
     save_run(&env, &run).unwrap();
     assert_eq!(load_run(&env).unwrap().port, 27017, "it has not said anything yet");

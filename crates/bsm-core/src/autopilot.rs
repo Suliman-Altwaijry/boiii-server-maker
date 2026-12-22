@@ -1,6 +1,7 @@
 //! What a server can do by itself while somebody looks after it: a restart
 //! every night, a stop when nobody comes, and messages to the players.
 
+use crate::scores::date_text;
 use crate::settings::Settings;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -110,10 +111,35 @@ fn last_time_at(hour: u8, time: i64, offset: i64) -> i64 {
     at - offset
 }
 
-/// What this PC's clock shows, as `21:07`.
-pub fn clock() -> String {
-    let utc = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    time_of_day(utc, clock_offset())
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What this PC's calendar and clock show, as `2026-12-22 21:07`.
+pub fn stamp() -> String {
+    let (now, offset) = (now(), clock_offset());
+    format!("{} {}", date(now, offset), time_of_day(now, offset))
+}
+
+/// When that was, for a sentence: `at 21:07`, `yesterday at 21:07` or
+/// `on 2026-12-20 at 21:07`.
+pub fn moment(when: u64) -> String {
+    moment_from(when, now(), clock_offset())
+}
+
+fn moment_from(when: u64, now: u64, offset: i64) -> String {
+    let day = |utc: u64| (utc as i64 + offset).div_euclid(DAY);
+    let time = time_of_day(when, offset);
+    match day(now) - day(when) {
+        0 => format!("at {time}"),
+        1 => format!("yesterday at {time}"),
+        _ => format!("on {} at {time}", date(when, offset)),
+    }
+}
+
+fn date(utc: u64, offset: i64) -> String {
+    date_text(utc.saturating_add_signed(offset))
 }
 
 fn time_of_day(utc: u64, offset: i64) -> String {
@@ -158,6 +184,20 @@ mod tests {
             time: time as u64,
             offset: 0,
         }
+    }
+
+    #[test]
+    fn when_something_happened() {
+        let at = |when: i64, now: i64, offset: i64| moment_from(when as u64, now as u64, offset * HOUR);
+        let evening = MIDNIGHT + 21 * HOUR + 7 * 60;
+        assert_eq!(at(evening, evening + HOUR, 0), "at 21:07");
+        assert_eq!(at(evening, evening + 4 * HOUR, 0), "yesterday at 21:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, 0), "on 2026-12-22 at 21:07");
+        // In Riyadh a new day has begun by then.
+        assert_eq!(at(evening, evening + HOUR, 3), "at 00:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, 3), "yesterday at 00:07");
+        assert_eq!(at(evening, evening + 70 * HOUR, 3), "on 2026-12-23 at 00:07");
+        assert_eq!(stamp().len(), "2026-12-22 21:07".len());
     }
 
     #[test]

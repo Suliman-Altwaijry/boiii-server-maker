@@ -73,8 +73,6 @@ pub struct Caretaker {
     /// Held open by the one in charge.
     lock: Option<File>,
     watchdog: Watchdog,
-    /// The last time a crashed server was started again, and which one it is now.
-    mended: Option<(Mended, Option<Id>)>,
     awake: bool,
     renewal: Renewal,
     /// The last try to change whether BOIII's server list is told.
@@ -90,22 +88,6 @@ pub struct Caretaker {
     versions: newer::Watch,
     /// Parts that ended the map once and were given another chance, and when.
     warned: Vec<(Part, Instant)>,
-}
-
-/// A server that had crashed runs again, but its players have been dropped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mended {
-    /// It was still there, and did not answer any more.
-    pub frozen: bool,
-    /// The time on this PC's clock, as `21:07`.
-    pub at: String,
-}
-
-impl Mended {
-    pub fn explain(&self) -> String {
-        let what = if self.frozen { "did not answer any more" } else { "stopped unexpectedly" };
-        format!("The server {what} and was started again at {}. Its players have to join again.", self.at)
-    }
 }
 
 /// How long a part is remembered after that.
@@ -152,8 +134,6 @@ impl Caretaker {
             proc::keep_awake(awake);
             self.awake = awake;
         }
-        // Stopped on purpose since, or started once more.
-        self.mended.take_if(|(_, server)| *server != run.as_ref().map(id));
         if self.repair(env, status, open, run, log) {
             return None;
         }
@@ -208,11 +188,6 @@ impl Caretaker {
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
         }
-    }
-
-    /// The server that runs now was started because the one before it crashed.
-    pub fn mended(&self) -> Option<&Mended> {
-        self.mended.as_ref().map(|(mended, _)| mended)
     }
 
     /// Mistakes in the scripts of the running server.
@@ -371,10 +346,8 @@ impl Caretaker {
                     _ => "--- The server stopped unexpectedly: starting it again ---",
                 });
                 match server::restart_crashed(&env, run, again, log) {
-                    Ok(true) => {
-                        let mended = Mended { frozen, at: autopilot::clock() };
-                        self.mended = Some((mended, server::load_run(&env).as_ref().map(id)));
-                    }
+                    // Only a word for the user: the server runs without it too.
+                    Ok(true) => drop(server::note_mended(&env, run, frozen)),
                     Ok(false) => {}
                     Err(e) => log(&format!("ERROR: {e}")),
                 }
@@ -399,7 +372,6 @@ impl Caretaker {
                         }
                     }
                 }
-                self.mended = None;
                 log(&match known {
                     Some(Culprit { how: How::GameError { .. }, error, .. }) => format!(
                         "ERROR: the game ends the map every time, so the server is not started again. {}",
@@ -727,6 +699,7 @@ mod tests {
             log: PathBuf::new(),
             console_password: String::new(),
             announced: false,
+            mended: None,
         }
     }
 

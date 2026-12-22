@@ -30,7 +30,7 @@ A Rust desktop app for the BOIII client: discover your Steam installation, choos
 | Scoreboard | Review finished games, and rank the players of all of them. |
 | Automation | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
 | One-click public server | **Go public** sets up and starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change and explains what to do when a connection cannot be opened. |
-| Keeps running | Starts a public server again when it crashes or stops answering, and, if you switch on **Start with Windows**, after a reboot. |
+| Keeps running | Starts the server again when it crashes or stops answering, also with the window closed, and, if you switch on **Start with Windows**, after a reboot. Says what happened when you come back. |
 | Players | See who is in the game, kick or ban somebody, and send everybody a message. |
 | Playing with friends | Copy connection commands, add Favorites, configure a tunnel address, and inspect network connectivity. |
 

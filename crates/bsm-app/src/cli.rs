@@ -265,6 +265,9 @@ fn print_status(env: &Env) -> State {
         }
     }
     if st.state != State::Stopped && st.managed {
+        if let Some(mended) = server::load_run(env).and_then(|run| run.mended) {
+            println!("{}", mended.explain());
+        }
         println!("{}", background::who(&env.data_dir));
     }
     if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
@@ -870,9 +873,23 @@ fn show_the_way() {
     }
 }
 
+/// In `bsm status | findstr /m Running` nobody reads on after the first match.
+/// Then there is nothing left to do, and no mistake to write down.
+fn end_when_nobody_reads() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |error| {
+        let text = error.payload().downcast_ref::<String>();
+        if text.is_some_and(|text| text.starts_with("failed printing to std")) {
+            std::process::exit(1);
+        }
+        before(error);
+    }));
+}
+
 fn main() {
     server::keep_output_if_asked();
     crash::write_down(paths::data_dir());
+    end_when_nobody_reads();
     if std::env::args_os().len() == 1 && bsm_core::proc::has_own_console() {
         return show_the_way();
     }

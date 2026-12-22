@@ -5,7 +5,7 @@
 use crate::caretaker::Caretaker;
 use crate::error::{io_ctx, Error, Result};
 use crate::signal::{self, Signal};
-use crate::{autopilot, fsutil, paths};
+use crate::{autopilot, fsutil, paths, proc};
 use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -43,6 +43,8 @@ pub fn start(programs: &Path, data_dir: &Path) -> Result<()> {
     // Not in the program folder, or that could not be removed.
     watch.args(["watch", UNSEEN]).current_dir(data_dir).creation_flags(CREATE_NO_WINDOW);
     watch.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // Or whoever reads what this program writes waits until the server stops.
+    proc::keep_std_handles_private();
     io_ctx(watch.spawn(), "start", &program).map(drop)
 }
 
@@ -76,7 +78,7 @@ pub fn note(data_dir: &Path, line: &str) {
         return;
     }
     if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} {}", autopilot::clock(), line.replace("\r\n", "\n").replace('\n', " "));
+        let _ = writeln!(file, "{} {}", autopilot::stamp(), line.replace("\r\n", "\n").replace('\n', " "));
     }
 }
 

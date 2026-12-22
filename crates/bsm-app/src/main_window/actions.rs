@@ -159,7 +159,11 @@ impl App {
                 }
                 self.perform(ctx, Action::Restart);
             }
-            Action::MendedRead => self.mended = None,
+            Action::MendedRead => {
+                self.mended = None;
+                let env = Env::new(self.settings.clone(), paths::data_dir(), Vec::new());
+                std::thread::spawn(move || drop(server::mended_is_read(&env)));
+            }
             Action::UseAgain => match left_out::use_all_again(&paths::data_dir()) {
                 Ok(()) if !self.running() => self.left_out.clear(),
                 Ok(()) => self.perform(ctx, Action::Restart),
