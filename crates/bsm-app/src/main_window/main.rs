@@ -27,6 +27,7 @@ mod widgets;
 use actions::Action;
 use background::Message;
 use bsm_core::content::{Item, Needed};
+use bsm_core::departures::Departure;
 use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -224,6 +225,10 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// Who left the server, the newest last.
+    departures: Vec<Departure>,
+    /// Somebody tries to join so often that BOIII does not listen.
+    too_often: bool,
     /// The server crashed and was started again, until the user has read it.
     mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
@@ -340,6 +345,8 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            departures: Vec::new(),
+            too_often: false,
             mended: None,
             old_invite: None,
             kept_out: false,

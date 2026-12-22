@@ -33,7 +33,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
 | **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. Gets missing server files through Steam or SteamCMD. |
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
-| **Players** | See who is in the game, kick or ban somebody, and send everybody a message. |
+| **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You can limit it to certain player names. |
 | **Save and continue** | Three save slots and an autosave every round bring back the round and the players after a restart. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. |

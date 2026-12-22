@@ -15,7 +15,7 @@ use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
-use crate::{boiii_version, content, crash, fsutil, net, proc};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -87,6 +87,7 @@ pub struct Caretaker {
     title: (String, String),
     scripts: Watch,
     versions: newer::Watch,
+    departures: departures::Watch,
     /// What was wrong with the settings file at the last look, and whether that was said.
     damage: Option<(String, bool)>,
     /// Parts that ended the map once and were given another chance, and when.
@@ -145,6 +146,7 @@ impl Caretaker {
         self.keep_the_list_right(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
+        self.see_who_left(env, log);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);
@@ -206,6 +208,17 @@ impl Caretaker {
             State::Starting => expected || self.awake,
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
+        }
+    }
+
+    /// Who left the server, the newest last.
+    pub fn departures(&self) -> &departures::Watch {
+        &self.departures
+    }
+
+    fn see_who_left(&mut self, env: &Env, log: &dyn Fn(&str)) {
+        if let Some(run) = server::load_run(env) {
+            self.departures.look(&env.data_dir, &run.log).iter().for_each(|line| log(line));
         }
     }
 

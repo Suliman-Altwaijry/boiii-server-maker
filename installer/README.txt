@@ -329,6 +329,11 @@ If you do: Windows Security > Virus & threat protection > Protection history,
 choose the entry, then Actions > Allow or Restore. Start the server again
 afterwards. The antivirus program can stay on.
 
+If a friend is suddenly gone
+----------------------------
+The Host page says under the players who left in the last hour, and whether
+the connection was lost or they left by themselves.
+
 If a friend cannot get in
 -------------------------
 Ask what BOIII says to them, and look for it on the Friends page under "A

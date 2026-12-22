@@ -9,6 +9,7 @@ use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Players};
+use bsm_core::departures::Departure;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -61,6 +62,8 @@ pub enum Message {
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
     Newer(Vec<Newer>),
+    /// Who left the server, and whether somebody tries to join too often.
+    Departures(Vec<Departure>, bool),
     /// The server crashed and was started again.
     Mended(Option<Mended>),
     /// Mistakes in the scripts of the running server.
@@ -170,6 +173,7 @@ impl App {
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
+        let mut last_left = (Vec::new(), false);
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -242,6 +246,11 @@ impl App {
             if care.newer_versions() != last_newer {
                 last_newer = care.newer_versions().to_vec();
                 let _ = tx.send(Message::Newer(last_newer.clone()));
+            }
+            let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
+            if left != last_left {
+                let _ = tx.send(Message::Departures(left.0.clone(), left.1));
+                last_left = left;
             }
             // Also by the part in the background, before this window was opened.
             let mended = server::load_run(&env).and_then(|run| run.mended);
@@ -494,6 +503,7 @@ impl App {
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
+                Message::Departures(left, too_often) => (self.departures, self.too_often) = (left, too_often),
                 Message::Mended(mended) => {
                     if mended.is_some() {
                         call_for_attention(self.window);

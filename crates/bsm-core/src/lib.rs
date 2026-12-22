@@ -14,6 +14,7 @@ pub mod boiii_version;
 pub mod caretaker;
 pub mod content;
 pub mod crash;
+pub mod departures;
 pub mod discord;
 pub mod download;
 pub mod error;
