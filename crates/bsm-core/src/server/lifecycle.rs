@@ -68,6 +68,10 @@ pub fn load_run(env: &Env) -> Option<RunInfo> {
     serde_json::from_str(&fs::read_to_string(env.run_file()).ok()?).ok()
 }
 
+pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
+    fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(run)?)
+}
+
 pub(super) fn managed_process(run: &RunInfo) -> Option<proc::ProcInfo> {
     proc::info(run.pid).filter(|p| p.created == run.created && proc::same_file(&p.exe, &run.exe))
 }
@@ -197,9 +201,10 @@ pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 /// `run` is the one found in that state: returns false, and does nothing, if
 /// somebody stopped or started a server in the meantime.
 ///
-/// `resume`: with autosave on, the players go on from the last round the
-/// crashed game saved.
-pub fn restart_crashed(env: &Env, run: &RunInfo, resume: bool, log: &dyn Fn(&str)) -> Result<bool> {
+/// With autosave on, the players go on from the last round the crashed game
+/// saved. Not when this is tried `again`: that may be what crashes it. Then
+/// the next map of a rotation gets its turn too.
+pub fn restart_crashed(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Result<bool> {
     let _one = one_at_a_time(env);
     if load_run(env).as_ref() != Some(run) || status(env).state == State::Running {
         return Ok(false);
@@ -213,8 +218,14 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, resume: bool, log: &dyn Fn(&str
         }
         log(&format!("Ended the frozen server process {}.", frozen.pid));
     }
+    if again {
+        if let Some(maps) = rotation_length(env)? {
+            log("Going on with the next map of the rotation.");
+            return start_next_map(env, maps, log).map(|()| true);
+        }
+    }
     let mut env = env.clone();
-    if resume && env.settings.continue_save.is_empty() {
+    if !again && env.settings.continue_save.is_empty() {
         if let Some(save) = autosave_of_this_game(&env) {
             env.settings.continue_save = save.slot;
         }
@@ -222,7 +233,7 @@ pub fn restart_crashed(env: &Env, run: &RunInfo, resume: bool, log: &dyn Fn(&str
     start_now(&env, log).map(|_| true)
 }
 
-fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
+pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let current = status(env);
     if current.state != State::Stopped {
         return Err(Error::Other(format!(
@@ -314,7 +325,7 @@ fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
     };
-    fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(&run)?)?;
+    save_run(env, &run)?;
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
     if !env.settings.continue_save.is_empty() {
         log(&format!(
@@ -344,6 +355,10 @@ pub fn wait_until_running(env: &Env, timeout: Duration) -> Status {
 /// `boiii.exe` are touched. Returns how many were stopped.
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let _one = one_at_a_time(env);
+    stop_now(env, log)
+}
+
+pub(super) fn stop_now(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let mut pids: Vec<u32> = Vec::new();
     if let Some(p) = load_run(env).as_ref().and_then(managed_process) {
         pids.push(p.pid);

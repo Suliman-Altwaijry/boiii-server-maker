@@ -242,6 +242,8 @@ pub struct Selection {
     pub mod_item: Option<Item>,
     /// Further maps of the rotation, played after `map`.
     pub more: Vec<Item>,
+    /// Maps of the rotation that are not on this PC any more. Left out.
+    pub missing: Vec<String>,
 }
 
 impl Selection {
@@ -308,16 +310,20 @@ pub fn select(content: &Content, map: &str, mod_id: &str) -> Result<Selection> {
             ))
         })?)
     };
-    Ok(Selection { map: map_item.clone(), mod_item, more: Vec::new() })
+    Ok(Selection { map: map_item.clone(), mod_item, more: Vec::new(), missing: Vec::new() })
 }
 
-/// Like [`select`], for a list of maps played in order.
+/// Like [`select`], for a list of maps played in order. A map that is not
+/// there is left out, as long as there is another one to play.
 pub fn select_list(content: &Content, maps: &[String], mod_id: &str) -> Result<Selection> {
-    let first = maps.first().map(String::as_str).unwrap_or("");
+    let (there, missing): (Vec<&String>, Vec<&String>) =
+        maps.iter().partition(|name| select(content, name, "").is_ok());
+    let first = there.first().or(missing.first()).map_or("", |name| name.as_str());
     let mut sel = select(content, first, mod_id)?;
-    for name in maps.iter().skip(1) {
+    for name in there.iter().skip(1) {
         sel.more.push(select(content, name, "")?.map);
     }
+    sel.missing = missing.into_iter().cloned().collect();
     Ok(sel)
 }
 
@@ -538,7 +544,16 @@ mod tests {
             ("usermaps", "10"),
             "a workshop map anywhere in the rotation"
         );
-        assert!(select_list(&c, &["zm_zod".to_string(), "zm_moon".to_string()], "").is_err());
+        let list = |maps: &[&str], mod_id: &str| {
+            select_list(&c, &maps.iter().map(|m| m.to_string()).collect::<Vec<_>>(), mod_id)
+        };
+        // One that was removed does not keep the others from being played.
+        let s = list(&["zm_moon", "zm_town", "zm_zod"], "").unwrap();
+        assert_eq!((s.map.name.as_str(), s.more[0].name.as_str(), s.more.len()), ("zm_town", "zm_zod", 1));
+        assert_eq!(s.missing, ["zm_moon"]);
+        assert!(list(&["zm_moon"], "").unwrap_err().to_string().contains("zm_moon"));
+        assert!(list(&["zm_moon", "zm_sun"], "").is_err(), "nothing to play");
+        assert!(list(&["zm_zod", "zm_moon"], "99").is_err(), "the mod is needed for every map");
         let e = select(&c, "zm_zod", "99").unwrap_err().to_string();
         assert!(e.contains("99") && e.contains("20 (M)"), "{e}");
     }

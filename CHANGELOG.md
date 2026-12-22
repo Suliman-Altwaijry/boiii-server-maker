@@ -23,7 +23,7 @@
 
 - Workshop links that point to a folder that is gone are replaced.
 - A map chosen by hand wins over a rotation that starts with another map.
-- A rotation moves on with the scoreboard switched off, and skips a map that does not start.
+- A rotation moves on with the scoreboard switched off, skips a map that does not start or is not on this PC any more, and tries again when no map starts. A map that crashes the server twice gives way to the next one.
 - Invites no longer name the address of a virtual adapter (WSL, Hyper-V, VMware, VirtualBox, Docker).
 - The status line and the map picture stay inside a narrow window.
 - Only the newest 30 server logs are kept.

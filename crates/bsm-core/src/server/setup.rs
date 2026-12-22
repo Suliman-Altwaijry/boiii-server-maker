@@ -316,6 +316,9 @@ pub fn prepare_content(env: &Env, log: &dyn Fn(&str)) -> Result<Selection> {
         ));
     }
     let mut sel = content::select_list(&found, &env.settings.play_list(), &env.settings.mod_id)?;
+    for name in &sel.missing {
+        log(&format!("The map {name} of the rotation is not on this PC any more, so it is left out."));
+    }
     if !sel.more.is_empty() {
         log(&format!(
             "Rotation: {}",
@@ -328,7 +331,12 @@ pub fn prepare_content(env: &Env, log: &dyn Fn(&str)) -> Result<Selection> {
         let all: Vec<content::Item> = sel.all_maps().cloned().collect();
         let index = rotation_index(env) % all.len();
         log(&format!("Map {} of {} in the rotation. This program restarts the server on the next map when a game ends.", index + 1, all.len()));
-        sel = Selection { map: all[index].clone(), mod_item: sel.mod_item, more: Vec::new() };
+        sel = Selection {
+            map: all[index].clone(),
+            mod_item: sel.mod_item,
+            more: Vec::new(),
+            missing: Vec::new(),
+        };
     }
     log(&format!(
         "Map: {}{}",

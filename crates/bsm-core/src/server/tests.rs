@@ -530,12 +530,55 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         console_password: String::new(),
     };
     // The note is gone: stopped on purpose.
-    assert!(!restart_crashed(&env, &run, true, &|_| {}).unwrap());
+    assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
     // Another server was started since.
     fs::create_dir_all(&env.data_dir).unwrap();
     let newer = RunInfo { created: 2, ..run.clone() };
     fs::write(env.run_file(), serde_json::to_string(&newer).unwrap()).unwrap();
-    assert!(!restart_crashed(&env, &run, true, &|_| {}).unwrap());
+    assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
+}
+
+#[test]
+fn a_map_change_that_fails_is_tried_again() {
+    let f = fake(true, true, true);
+    add_workshop(&f, "1624257987", "map", "zm_town", "TOWN REIMAGINED");
+    // One that is gone does not count.
+    let rotation = vec!["zm_zod".into(), "zm_gone".into(), "zm_town".into()];
+    let settings = Settings { rotation, ..plain() };
+    let env = env_of(&f, settings);
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    let run = RunInfo {
+        pid: 0,
+        created: 1,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+    };
+    save_run(&env, &run).unwrap();
+    let lines = RefCell::new(Vec::<String>::new());
+    let log = |l: &str| lines.borrow_mut().push(l.to_string());
+    let tried = |what: &str| lines.borrow().iter().filter(|l| l.contains(what)).count();
+
+    // The program of the stand-in server is no program, so no map starts.
+    assert!(next_map(&env, &log).is_err());
+    assert_eq!(tried("zm_gone of the rotation is not on this PC"), 2);
+    assert!(format_checks(&checks(&env)).contains("(without zm_gone: not on this PC any more)"));
+    assert_eq!((tried("Map 1 of 2"), tried("Map 2 of 2")), (1, 1));
+    assert_eq!(load_run(&env).as_ref(), Some(&run), "it does not count as stopped on purpose");
+
+    // The first try is the same map again, the next one goes through the others.
+    lines.borrow_mut().clear();
+    assert!(restart_crashed(&env, &run, false, &log).is_err());
+    assert_eq!((tried("Map 1 of 2"), tried("Map 2 of 2")), (1, 0));
+    assert!(restart_crashed(&env, &run, true, &log).is_err());
+    assert_eq!((tried("Map 1 of 2"), tried("Map 2 of 2")), (2, 1));
+    assert_eq!(load_run(&env).as_ref(), Some(&run));
+
+    // Stopped on purpose: nothing is tried any more.
+    stop(&env, &log).unwrap();
+    assert!(!restart_crashed(&env, &run, true, &log).unwrap());
 }
 
 #[test]
@@ -622,6 +665,7 @@ fn official(map: &str) -> Selection {
         },
         mod_item: None,
         more: Vec::new(),
+        missing: Vec::new(),
     }
 }
 

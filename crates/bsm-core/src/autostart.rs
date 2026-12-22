@@ -69,7 +69,7 @@ pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         std::thread::sleep(Duration::from_secs(1));
     }
     let resumed = match server::load_run(env) {
-        Some(run) => server::restart_crashed(env, &run, true, log)?,
+        Some(run) => server::restart_crashed(env, &run, false, log)?,
         None => false,
     };
     if !resumed {

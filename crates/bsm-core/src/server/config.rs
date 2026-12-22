@@ -31,6 +31,7 @@ pub fn validate_settings(s: &Settings) -> Result<()> {
         },
         mod_item: None,
         more: Vec::new(),
+        missing: Vec::new(),
     };
     if let Some(bad) = s.rotation.iter().find(|m| !valid_map(m)) {
         return Err(Error::Other(format!("\"{bad}\" in the rotation is not a valid map name.")));

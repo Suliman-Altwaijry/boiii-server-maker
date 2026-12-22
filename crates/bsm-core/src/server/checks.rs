@@ -174,9 +174,9 @@ pub fn checks(env: &Env) -> Vec<Check> {
     out.push(match content::select_list(&found, &env.settings.play_list(), &env.settings.mod_id) {
         Result::Ok(sel) => Check {
             name: "Selected",
-            state: Ok,
+            state: if sel.missing.is_empty() { Ok } else { Info },
             detail: format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 sel.map.label(),
                 if sel.more.is_empty() {
                     String::new()
@@ -186,7 +186,11 @@ pub fn checks(env: &Env) -> Vec<Check> {
                         sel.more.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
                     )
                 },
-                sel.mod_item.as_ref().map(|m| format!(" + mod {}", m.label())).unwrap_or_default()
+                sel.mod_item.as_ref().map(|m| format!(" + mod {}", m.label())).unwrap_or_default(),
+                match sel.missing.join(", ") {
+                    none if none.is_empty() => none,
+                    missing => format!(" (without {missing}: not on this PC any more)"),
+                }
             ),
         },
         Err(e) if env.has_server_files() || env.game_dir.is_some() => {

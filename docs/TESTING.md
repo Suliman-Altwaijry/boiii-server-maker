@@ -19,7 +19,7 @@ Historical validation recorded before the repository cleanup. These results were
 
 A small program in place of `boiii.exe` and a UPnP router written for the test, both on 127.0.0.1. No real router, firewall or game was involved.
 
-- 116 unit tests, including the router requests against stand-in routers for UPnP and NAT-PMP: open, renew, close, a port that belongs to another device, a router that only knows permanent ports, one that refuses, and none at all.
+- 117 unit tests, including the router requests against stand-in routers for UPnP and NAT-PMP: open, renew, close, a port that belongs to another device, a router that only knows permanent ports, one that refuses, and none at all.
 - `bsm public`: declined, accepted, a second time without a question, and `bsm stop` closing the port.
 - `bsm public` and `bsm stop` with a router that only knows NAT-PMP.
 - A router behind carrier-grade NAT, and no router: the server keeps running, no invite is handed out, the port is closed again and the message says what to do.

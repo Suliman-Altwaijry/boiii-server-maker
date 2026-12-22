@@ -104,9 +104,8 @@ impl Caretaker {
                 } else {
                     "--- The server stopped unexpectedly: starting it again ---"
                 });
-                // Not from the autosave a second time: that may be what crashes it.
                 let env = Env::discover(env.settings.clone());
-                if let Err(e) = server::restart_crashed(&env, run, !again, log) {
+                if let Err(e) = server::restart_crashed(&env, run, again, log) {
                     log(&format!("ERROR: {e}"));
                 }
                 true
