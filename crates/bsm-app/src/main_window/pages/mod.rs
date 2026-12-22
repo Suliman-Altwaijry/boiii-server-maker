@@ -132,7 +132,11 @@ impl App {
                 });
             });
             let detail = match &self.busy {
-                Some(job) => format!("{job}..."),
+                // The newest line of the log says how far it is.
+                Some(job) => match self.log.last().map(|l| l.trim().trim_start_matches("... ")) {
+                    Some(line) if !line.is_empty() && !line.starts_with("---") => format!("{job}: {line}"),
+                    _ => format!("{job}..."),
+                },
                 None => status.detail,
             };
             ui.horizontal(|ui| {
@@ -140,7 +144,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let headline = status.headline.to_uppercase();
                 ui.label(RichText::new(headline).size(13.0).strong().color(status.color));
-                ui.label(RichText::new(detail).color(MUTED).size(14.0));
+                ui.add(egui::Label::new(RichText::new(detail).color(MUTED).size(14.0)).truncate());
             });
         });
         ui.add_space(12.0);

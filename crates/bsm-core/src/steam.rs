@@ -102,6 +102,19 @@ pub fn find_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
     None
 }
 
+/// Folder of an app that Steam has begun to install and not finished.
+pub fn unfinished_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
+    const UNINSTALLED: u32 = 1;
+    const FULLY_INSTALLED: u32 = 4;
+    libraries.iter().find_map(|lib| {
+        let apps = lib.join("steamapps");
+        let text = fs::read_to_string(apps.join(format!("appmanifest_{app_id}.acf"))).ok()?;
+        let state: u32 = vdf::acf_value(&text, "StateFlags")?.parse().ok()?;
+        let unfinished = state > UNINSTALLED && state & FULLY_INSTALLED == 0;
+        unfinished.then(|| apps.join("common").join(vdf::acf_installdir(&text).unwrap_or_default()))
+    })
+}
+
 pub fn is_game_dir(p: &Path) -> bool {
     p.join("zone").is_dir()
 }
@@ -203,5 +216,24 @@ mod tests {
         assert!(libs.is_empty());
         assert_eq!(find_game(&libs), None);
         assert_eq!(find_steam_server(&libs), None);
+    }
+
+    #[test]
+    fn an_install_that_steam_has_not_finished() {
+        let tmp = tempfile::tempdir().unwrap();
+        mk_lib(tmp.path());
+        let libs = [tmp.path().to_path_buf()];
+        let state = |flags: &str| {
+            let text = format!("\"AppState\"\n{{\n{flags}\"installdir\" \"Server\"\n}}");
+            fs::write(tmp.path().join("steamapps").join("appmanifest_545990.acf"), text).unwrap();
+            unfinished_app(&libs, APP_BO3_SERVER)
+        };
+        assert_eq!(unfinished_app(&libs, APP_BO3_SERVER), None);
+        let folder = tmp.path().join("steamapps").join("common").join("Server");
+        assert_eq!(state("\"StateFlags\" \"1026\"\n"), Some(folder), "downloading");
+        assert_eq!(state("\"StateFlags\" \"4\"\n"), None, "installed");
+        assert_eq!(state("\"StateFlags\" \"6\"\n"), None, "installed, and an update is waiting");
+        assert_eq!(state("\"StateFlags\" \"1\"\n"), None, "uninstalled");
+        assert_eq!(state(""), None, "not said");
     }
 }

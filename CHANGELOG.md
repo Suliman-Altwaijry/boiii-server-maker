@@ -7,6 +7,7 @@
 - **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
 - A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
 - **Start with Windows** (off by default): the server comes back after a reboot.
+- The top of the window says what a running job is doing, and how much of a long copy is done.
 - The Host page lists the players: kick, ban, allow again, and a message to everybody. Also `bsm players`, `kick`, `ban`, `unban` and `say`.
 - **Copy problem report** on the Log page, and `bsm report`: what a bug report needs, without passwords, account names and internet addresses.
 
@@ -14,6 +15,8 @@
 
 - The server's remote console gets a random password at every start. Before, it had none.
 - Settings, scores and bans survive a crash or a full disk while they are written; a damaged file is kept aside.
+- A setup that was cut off (window closed, crash, power cut) is finished by the next one. Before, a half-copied game file could pass as complete, and "Setup complete" was shown with a damaged map.
+- Setup checks the free space before it copies, and waits for Steam to finish an install.
 - A start and a stop from two programs at once no longer leave a server running.
 
 **Fixed**
@@ -24,6 +27,7 @@
 - Invites no longer name the address of a virtual adapter (WSL, Hyper-V, VMware, VirtualBox, Docker).
 - The status line and the map picture stay inside a narrow window.
 - Only the newest 30 server logs are kept.
+- A website that stops answering no longer holds up setup or "Go public" for ever.
 - A port that another program holds on 127.0.0.1 only counts as taken; before, the server could stay at "loading the map".
 - "Check network" no longer tells you to go public when the server is public already.
 

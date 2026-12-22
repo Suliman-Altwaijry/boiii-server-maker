@@ -3,12 +3,16 @@
 
 use crate::error::{io_ctx, Error, Result};
 use serde::de::DeserializeOwned;
+use std::ffi::c_void;
 use std::fs;
-use std::io::{ErrorKind, Read, Seek, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
+use windows_sys::Win32::Foundation::HANDLE;
+use windows_sys::Win32::Storage::FileSystem::{CopyFileExW, GetDiskFreeSpaceExW};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
@@ -186,21 +190,132 @@ pub fn looks_zeroed(path: &Path) -> bool {
     }
 }
 
+/// True if the last part of two files of the same size is the same. A copy
+/// that was cut off can have the right size and end in zeros, because Windows
+/// reserves the space first. This finds it without reading all of the file.
+fn same_end(a: &Path, b: &Path) -> bool {
+    const PART: u64 = 64 * 1024;
+    let end = |path: &Path| -> std::io::Result<Vec<u8>> {
+        let mut f = fs::File::open(path)?;
+        let len = f.metadata()?.len();
+        f.seek(SeekFrom::Start(len.saturating_sub(PART)))?;
+        let mut last = Vec::new();
+        f.take(PART).read_to_end(&mut last)?;
+        Ok(last)
+    };
+    matches!((end(a), end(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Copies one file. It gets its name only when all of it is there and on the
+/// disk, so a copy that was cut off is never taken for a finished one.
+/// `progress` is told how many bytes were copied since the last time.
+pub fn copy_file(from: &Path, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
+    let mut part = to.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    let _ = fs::remove_file(&part);
+    let copied = windows_copy(from, &part, progress).and_then(|()| {
+        flush_to_disk(&part);
+        replace(&part, to)
+    });
+    if copied.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    io_ctx(copied, "copy to", to)
+}
+
+fn wide(path: &Path) -> Vec<u16> {
+    path.as_os_str().encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Windows' own copy, which also keeps the mark of files from the internet.
+fn windows_copy(from: &Path, to: &Path, progress: &mut dyn FnMut(u64)) -> std::io::Result<()> {
+    struct Told<'a> {
+        progress: &'a mut dyn FnMut(u64),
+        so_far: u64,
+    }
+    unsafe extern "system" fn step(
+        _size: i64,
+        copied: i64,
+        _stream_size: i64,
+        _stream_copied: i64,
+        _stream: u32,
+        _reason: u32,
+        _from: HANDLE,
+        _to: HANDLE,
+        told: *const c_void,
+    ) -> u32 {
+        const PROGRESS_CONTINUE: u32 = 0;
+        // SAFETY: `told` is the value below, which outlives the copy and is
+        // used by nothing else meanwhile.
+        let told = unsafe { &mut *(told as *mut Told) };
+        let copied = copied.max(0) as u64;
+        (told.progress)(copied.saturating_sub(told.so_far));
+        told.so_far = copied;
+        PROGRESS_CONTINUE
+    }
+    let mut told = Told { progress, so_far: 0 };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both names end in a zero and live until the call returns.
+    let ok = unsafe {
+        let told = std::ptr::addr_of_mut!(told) as *const c_void;
+        CopyFileExW(from.as_ptr(), to.as_ptr(), Some(step), told, std::ptr::null_mut(), 0)
+    };
+    if ok == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Bytes this user can still write to the drive `path` is on, or will be on.
+pub fn free_space(path: &Path) -> Option<u64> {
+    let folder = wide(path.ancestors().find(|p| p.is_dir())?);
+    let mut free = 0;
+    // SAFETY: the name ends in a zero, and `free` lives until the call returns.
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(folder.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(free)
+}
+
+/// Bytes still to copy for a file: all of it, or nothing.
+pub fn bytes_missing(from: &Path, to: &Path) -> u64 {
+    let len = |p: &Path| fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+    len(from).filter(|size| len(to) != Some(*size)).unwrap_or(0)
+}
+
+/// The same for everything [`copy_tree`] would copy.
+pub fn tree_bytes_missing(src: &Path, dst: &Path) -> u64 {
+    let entries = fs::read_dir(src).into_iter().flatten().flatten();
+    entries
+        .map(|e| {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            match e.file_type() {
+                Ok(kind) if kind.is_dir() && !is_reparse_point(&from) => tree_bytes_missing(&from, &to),
+                Ok(_) => bytes_missing(&from, &to),
+                Err(_) => 0,
+            }
+        })
+        .sum()
+}
+
 /// Copies `src` into `dst`.
 ///
 /// * Linked folders (junctions, directory symlinks) are **not** followed. A
 ///   link to the same target is created instead, so linked workshop content
 ///   is not duplicated (on the reference PC that would have been ~65 GB).
-/// * Files already present with the same size are skipped, so an interrupted
-///   copy can simply be run again.
+/// * Files already present with the same size and the same end are skipped, so
+///   an interrupted copy can simply be run again. Programs come last in every
+///   folder: where the program is, the rest is there too.
 /// * `verify`: for source files it returns true for, the content is compared
 ///   as well and a file that differs is copied again (repair).
-/// * `progress` is called with each file about to be copied or compared.
+/// * `progress` is called with each file about to be copied or compared, and
+///   then with the bytes copied since the last call.
 pub fn copy_tree(
     src: &Path,
     dst: &Path,
     verify: Option<&dyn Fn(&Path) -> bool>,
-    progress: &mut dyn FnMut(&Path),
+    progress: &mut dyn FnMut(&Path, u64),
 ) -> Result<CopyStats> {
     let mut stats = CopyStats::default();
     copy_dir(src, dst, verify, progress, &mut stats)?;
@@ -211,12 +326,14 @@ fn copy_dir(
     src: &Path,
     dst: &Path,
     verify: Option<&dyn Fn(&Path) -> bool>,
-    progress: &mut dyn FnMut(&Path),
+    progress: &mut dyn FnMut(&Path, u64),
     stats: &mut CopyStats,
 ) -> Result<()> {
     io_ctx(fs::create_dir_all(dst), "create", dst)?;
-    for entry in io_ctx(fs::read_dir(src), "read", src)? {
-        let entry = io_ctx(entry, "read", src)?;
+    let entries: std::io::Result<Vec<fs::DirEntry>> = io_ctx(fs::read_dir(src), "read", src)?.collect();
+    let mut entries = io_ctx(entries, "read", src)?;
+    entries.sort_by_key(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")));
+    for entry in entries {
         let from = entry.path();
         let to = dst.join(entry.file_name());
         let meta = io_ctx(fs::symlink_metadata(&from), "inspect", &from)?;
@@ -247,8 +364,7 @@ fn copy_dir(
             let len = fs::metadata(&from).map(|m| m.len()).unwrap_or(meta.len());
             let existing = fs::metadata(&to).ok().filter(|m| m.is_file()).map(|m| m.len());
             match (existing, verify) {
-                // Plain copy: a file of the right size is taken as done.
-                (Some(have), None) if have == len => {
+                (Some(have), None) if have == len && same_end(&from, &to) => {
                     stats.files_skipped += 1;
                     continue;
                 }
@@ -259,17 +375,16 @@ fn copy_dir(
                     continue;
                 }
                 (Some(have), Some(_)) => {
-                    progress(&from);
+                    progress(&from, 0);
                     if have == len && files_equal(&from, &to).unwrap_or(false) {
                         stats.files_skipped += 1;
                         continue;
                     }
                     stats.files_repaired += 1;
                 }
-                _ => progress(&from),
+                _ => progress(&from, 0),
             }
-            io_ctx(fs::copy(&from, &to), "copy to", &to)?;
-            flush_to_disk(&to);
+            copy_file(&from, &to, &mut |bytes| progress(&from, bytes))?;
             stats.files_copied += 1;
             stats.bytes_copied += len;
         }
@@ -277,19 +392,23 @@ fn copy_dir(
     Ok(())
 }
 
-/// Copies one file if the destination is missing or has a different size
-/// or, with `verify`, different content. Returns true when a copy was made.
-pub fn copy_if_different(from: &Path, to: &Path, verify: bool) -> Result<bool> {
+/// Copies one file if the destination is missing or has a different size or
+/// end or, with `verify`, different content. Returns true when a copy was made.
+pub fn copy_if_different(
+    from: &Path,
+    to: &Path,
+    verify: bool,
+    progress: &mut dyn FnMut(u64),
+) -> Result<bool> {
     let len = io_ctx(fs::metadata(from), "inspect", from)?.len();
     let same_size = fs::metadata(to).map(|m| m.is_file() && m.len() == len).unwrap_or(false);
-    if same_size && (!verify || files_equal(from, to).unwrap_or(false)) {
+    if same_size && same_end(from, to) && (!verify || files_equal(from, to).unwrap_or(false)) {
         return Ok(false);
     }
     if let Some(parent) = to.parent() {
         io_ctx(fs::create_dir_all(parent), "create", parent)?;
     }
-    io_ctx(fs::copy(from, to), "copy to", to)?;
-    flush_to_disk(to);
+    copy_file(from, to, progress)?;
     Ok(true)
 }
 
@@ -387,7 +506,7 @@ mod tests {
 
         let dst = tmp.path().join("dst");
         let mut seen = Vec::new();
-        let stats = copy_tree(&src, &dst, None, &mut |p| seen.push(p.to_path_buf())).unwrap();
+        let stats = copy_tree(&src, &dst, None, &mut |p, _| seen.push(p.to_path_buf())).unwrap();
 
         assert_eq!(stats.files_copied, 2);
         assert_eq!(stats.bytes_copied, 7, "linked content must not be counted or copied");
@@ -400,7 +519,7 @@ mod tests {
         assert!(!seen.iter().any(|p| p.ends_with("huge.ff")));
 
         // Second run copies nothing.
-        let again = copy_tree(&src, &dst, None, &mut |_| {}).unwrap();
+        let again = copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
         assert_eq!((again.files_copied, again.junctions_created), (0, 0));
         assert_eq!(again.files_skipped, 3);
     }
@@ -415,7 +534,7 @@ mod tests {
         fs::write(src.join("zone").join("map.ff"), &big).unwrap();
         fs::write(src.join("zone").join("other.ff"), b"other").unwrap();
         fs::write(src.join("notes.log"), b"source log").unwrap();
-        copy_tree(&src, &dst, None, &mut |_| {}).unwrap();
+        copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
 
         // Same size, content gone; and a log the server has rewritten since.
         fs::write(dst.join("zone").join("map.ff"), vec![0u8; big.len()]).unwrap();
@@ -425,13 +544,18 @@ mod tests {
         assert!(!looks_zeroed(&dst.join("missing")));
         assert!(!files_equal(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff")).unwrap());
 
-        // The normal run only looks at sizes and sees nothing wrong.
-        let plain = copy_tree(&src, &dst, None, &mut |_| {}).unwrap();
+        // The normal run looks at sizes and ends. Damage in the middle is not seen.
+        let mut middle = big.clone();
+        middle[1_000_000] ^= 0xFF;
+        fs::write(dst.join("zone").join("map.ff"), &middle).unwrap();
+        fs::write(dst.join("notes.log"), b"source log").unwrap();
+        let plain = copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
         assert_eq!((plain.files_copied, plain.files_repaired), (0, 0));
+        fs::write(dst.join("notes.log"), b"server log").unwrap();
 
         // Repair compares the game files and leaves the log alone.
         let only_ff = |p: &Path| p.extension().map(|e| e == "ff").unwrap_or(false);
-        let fixed = copy_tree(&src, &dst, Some(&only_ff), &mut |_| {}).unwrap();
+        let fixed = copy_tree(&src, &dst, Some(&only_ff), &mut |_, _| {}).unwrap();
         assert_eq!((fixed.files_copied, fixed.files_repaired, fixed.files_skipped), (1, 1, 2));
         assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
         assert_eq!(fs::read(dst.join("notes.log")).unwrap(), b"server log");
@@ -440,11 +564,77 @@ mod tests {
         let mut tail = big.clone();
         *tail.last_mut().unwrap() ^= 0xFF;
         fs::write(dst.join("zone").join("map.ff"), &tail).unwrap();
-        assert!(copy_if_different(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff"), true)
-            .unwrap());
-        assert!(!copy_if_different(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff"), true)
-            .unwrap());
+        let again = || {
+            copy_if_different(
+                &src.join("zone").join("map.ff"),
+                &dst.join("zone").join("map.ff"),
+                true,
+                &mut |_| {},
+            )
+        };
+        assert!(again().unwrap());
+        assert!(!again().unwrap());
         assert!(files_equal(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff")).unwrap());
+    }
+
+    #[test]
+    fn a_copy_that_was_cut_off_is_noticed_and_made_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        fs::create_dir_all(src.join("zone")).unwrap();
+        fs::create_dir_all(dst.join("zone")).unwrap();
+        let big: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8 + 1).collect();
+        fs::write(src.join("a server.EXE"), b"MZ").unwrap();
+        fs::write(src.join("zone").join("map.ff"), &big).unwrap();
+        // What Windows leaves: the full size, the start of the content, zeros.
+        let mut cut = big.clone();
+        cut[1_000_000..].fill(0);
+        fs::write(dst.join("zone").join("map.ff"), &cut).unwrap();
+        fs::write(dst.join("zone").join("map.ff.part"), b"left behind").unwrap();
+        assert!(!same_end(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff")));
+
+        let (mut order, mut bytes) = (Vec::new(), 0);
+        let stats = copy_tree(&src, &dst, None, &mut |p, n| {
+            if n == 0 && order.last().map(PathBuf::as_path) != Some(p) {
+                order.push(p.to_path_buf());
+            }
+            bytes += n;
+        })
+        .unwrap();
+        assert_eq!((stats.files_copied, bytes), (2, big.len() as u64 + 2));
+        assert!(order.last().unwrap().ends_with("a server.EXE"), "the program shows that all is there");
+        assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
+        assert_eq!(fs::read_dir(dst.join("zone")).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_the_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old = tmp.path().join("old");
+        fs::write(&old, b"old").unwrap();
+        assert!(copy_file(&tmp.path().join("missing"), &old, &mut |_| {}).is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"old");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn counts_what_is_still_to_copy() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("src"), tmp.path().join("dst"));
+        let elsewhere = tmp.path().join("elsewhere");
+        for dir in [&src.join("zone"), &dst, &elsewhere] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(elsewhere.join("huge.ff"), [1; 5000]).unwrap();
+        make_junction(&elsewhere, &src.join("linked")).unwrap();
+        fs::write(src.join("a"), [1; 100]).unwrap();
+        fs::write(src.join("zone").join("b"), [1; 20]).unwrap();
+        assert_eq!(tree_bytes_missing(&src, &dst), 120, "linked folders are not copied");
+        fs::write(dst.join("a"), [1; 100]).unwrap();
+        assert_eq!(tree_bytes_missing(&src, &dst), 20);
+
+        let not_there_yet = dst.join("some").join("new folder");
+        assert!(free_space(&not_there_yet).unwrap() > 0);
     }
 
     #[test]
@@ -455,7 +645,7 @@ mod tests {
         let src = tmp.path().join("src");
         make_junction(&target, &src.join("link")).unwrap();
         fs::remove_dir(&target).unwrap();
-        let stats = copy_tree(&src, &tmp.path().join("dst"), None, &mut |_| {}).unwrap();
+        let stats = copy_tree(&src, &tmp.path().join("dst"), None, &mut |_, _| {}).unwrap();
         assert_eq!(stats.warnings.len(), 1);
         assert!(!tmp.path().join("dst").join("link").exists());
 

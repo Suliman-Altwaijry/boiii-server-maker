@@ -80,6 +80,55 @@ fn no_download() -> SetupOptions {
 }
 
 #[test]
+fn a_setup_that_was_cut_off_is_finished_by_the_next_one() {
+    let f = fake(true, true, true);
+    let big: Vec<u8> = (0..900_000u32).map(|i| (i % 251) as u8 + 1).collect();
+    let mut cut = big.clone();
+    cut[300_000..].fill(0);
+    fs::write(f.game.join("zone").join("zm_zod.ff"), &big).unwrap();
+    fs::write(f.steam_server.join("zone").join("core_common.ff"), &big).unwrap();
+    let env = env_of(&f, Settings::default());
+    // The right size, but only the start of the content, and no program yet.
+    fs::create_dir_all(env.zone_dir()).unwrap();
+    fs::write(env.zone_dir().join("zm_zod.ff"), &cut).unwrap();
+    fs::write(env.zone_dir().join("core_common.ff"), &cut).unwrap();
+    assert!(!env.has_server_files());
+
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+    assert!(env.has_server_files());
+    assert_eq!(fs::read(env.zone_dir().join("zm_zod.ff")).unwrap(), big);
+    assert_eq!(fs::read(env.zone_dir().join("core_common.ff")).unwrap(), big);
+}
+
+#[test]
+fn a_full_drive_is_reported_before_the_copy() {
+    const GB: u64 = 1024 * 1024 * 1024;
+    let folder = Path::new(r"C:\server");
+    let error = need_room(folder, 5 * GB, Some(2 * GB)).unwrap_err().to_string();
+    assert!(error.contains("5.5 GB are needed") && error.contains("2.0 GB are free"), "{error}");
+    assert!(need_room(folder, 5 * GB, Some(6 * GB)).is_ok());
+    assert!(need_room(folder, 0, Some(0)).is_ok(), "nothing to copy");
+    assert!(need_room(folder, 5 * GB, None).is_ok(), "not known");
+}
+
+#[test]
+fn an_unfinished_steam_install_is_waited_for() {
+    let f = fake(true, true, true);
+    let manifest = f.libs[0].join("steamapps").join("appmanifest_545990.acf");
+    let text = fs::read_to_string(&manifest).unwrap();
+    let downloading = text.replace("\"installdir\"", "\"StateFlags\" \"1026\"\n\"installdir\"");
+    fs::write(&manifest, downloading).unwrap();
+    let env = env_of(&f, Settings::default());
+    let error = run_setup(&env, no_download(), &|_| {}).unwrap_err().to_string();
+    assert!(error.contains("Steam has not finished"), "{error}");
+    assert!(format_checks(&checks(&env)).contains("Steam has not finished"));
+    assert!(!env.has_server_files());
+
+    fs::write(&manifest, text).unwrap();
+    run_setup(&env, no_download(), &|_| {}).unwrap();
+}
+
+#[test]
 fn power_loss_damage_is_noticed_and_repaired() {
     let f = fake(true, true, true);
     // Give the fake files real-looking content (the helper writes short text).

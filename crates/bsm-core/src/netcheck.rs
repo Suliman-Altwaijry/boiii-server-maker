@@ -50,7 +50,7 @@ pub fn normalize_tunnel(address: &str) -> Option<String> {
 /// This PC's public IPv4 address as an outside service sees it.
 pub fn public_ip(work_dir: &Path) -> Option<Ipv4Addr> {
     let file = work_dir.join("public-ip.txt");
-    crate::download::download(PUBLIC_IP_URL, &file).ok()?;
+    crate::download::download_within(PUBLIC_IP_URL, &file, Duration::from_secs(8)).ok()?;
     let text = std::fs::read_to_string(&file).ok()?;
     let _ = std::fs::remove_file(&file);
     text.trim().parse().ok()

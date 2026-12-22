@@ -86,6 +86,12 @@ pub fn checks(env: &Env) -> Vec<Check> {
 
     out.push(if env.has_server_files() {
         Check { name: "Server files", state: Ok, detail: env.server_dir.display().to_string() }
+    } else if steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER).is_some() {
+        Check {
+            name: "Server files",
+            state: Todo,
+            detail: "Steam has not finished installing them yet (see Downloads in Steam)".into(),
+        }
     } else if let Some(s) = &env.steam_server_dir {
         Check {
             name: "Server files",

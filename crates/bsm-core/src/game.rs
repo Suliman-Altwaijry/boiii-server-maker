@@ -74,7 +74,7 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
         if exe.exists() {
             io_ctx(std::fs::remove_file(&exe), "replace", &exe)?;
         }
-        fsutil::copy_if_different(&source, &exe, false)?;
+        fsutil::copy_file(&source, &exe, &mut |_| {})?;
     }
 
     let status = server::status(env);

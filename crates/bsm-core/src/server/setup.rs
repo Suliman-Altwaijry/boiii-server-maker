@@ -56,8 +56,71 @@ pub fn map_file(env: &Env, sel: &Selection) -> PathBuf {
     }
 }
 
-pub(super) fn mb(bytes: u64) -> String {
-    format!("{:.0} MB", bytes as f64 / 1_048_576.0)
+pub(super) fn size_text(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.0;
+    if mb < 1000.0 {
+        format!("{mb:.0} MB")
+    } else {
+        format!("{:.1} GB", mb / 1024.0)
+    }
+}
+
+/// Says in the log how far a long copy is, every few seconds.
+struct Progress<'a> {
+    log: &'a dyn Fn(&str),
+    /// Bytes to copy; 0 if that is not known.
+    total: u64,
+    copied: u64,
+    files: u64,
+    last: Instant,
+}
+
+impl<'a> Progress<'a> {
+    fn new(total: u64, log: &'a dyn Fn(&str)) -> Progress<'a> {
+        Progress { log, total, copied: 0, files: 0, last: Instant::now() }
+    }
+
+    fn step(&mut self, file: &Path, bytes: u64) {
+        self.copied += bytes;
+        self.files += u64::from(bytes == 0);
+        if self.last.elapsed() < Duration::from_secs(3) {
+            return;
+        }
+        self.last = Instant::now();
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let how_far = match self.total {
+            0 => format!("{} files", self.files),
+            total => format!("{} of {}", size_text(self.copied.min(total)), size_text(total)),
+        };
+        (self.log)(&format!("  ... {how_far}, now {name}"));
+    }
+}
+
+/// The Zombies files of the game, as (in the game, in the server folder).
+fn zombies_files(env: &Env) -> Vec<(PathBuf, PathBuf)> {
+    let Some(game_zone) = env.game_dir.as_ref().map(|g| g.join("zone")) else { return Vec::new() };
+    let names = list_zm_files(&game_zone);
+    names.iter().map(|n| (game_zone.join(n), env.zone_dir().join(n))).collect()
+}
+
+fn zombies_bytes_missing(env: &Env) -> u64 {
+    zombies_files(env).iter().map(|(from, to)| fsutil::bytes_missing(from, to)).sum()
+}
+
+/// Says so before a copy that would fill the drive.
+pub(super) fn need_room(folder: &Path, needed: u64, free: Option<u64>) -> Result<()> {
+    /// Windows itself and the server's logs need some too.
+    const RESERVE: u64 = 500 * 1024 * 1024;
+    match free {
+        Some(free) if needed > 0 && free < needed + RESERVE => Err(Error::Other(format!(
+            "There is not enough room on the drive of the server folder ({}): {} are needed and {} are free. \
+             Make room there, or choose a server folder on another drive, then try again.",
+            folder.display(),
+            size_text(needed + RESERVE),
+            size_text(free)
+        ))),
+        _ => Ok(()),
+    }
 }
 
 /// Step 1: the dedicated server files.
@@ -70,6 +133,15 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
     if env.has_server_files() && !opts.repair {
         log(&format!("Server files present: {}", env.server_dir.display()));
         return Ok(());
+    }
+    if let Some(unfinished) = steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER) {
+        let in_there = |src: &PathBuf| norm(src).starts_with(&norm(&unfinished));
+        if !env.has_server_files() && env.steam_server_dir.as_ref().is_none_or(in_there) {
+            return Err(Error::Other(
+                "Steam has not finished installing the dedicated server yet. Look at Downloads in Steam, wait until it is done, then try again."
+                    .into(),
+            ));
+        }
     }
     let Some(src) = &env.steam_server_dir else {
         if env.has_server_files() {
@@ -93,19 +165,14 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
         log(&format!("Copying server files from the Steam install: {}", src.display()));
         log("Linked folders (workshop content, sounds) are linked again, not duplicated.");
     }
-    let mut last = Instant::now();
-    let mut count = 0u64;
+    let server_bytes = if repairing { 0 } else { fsutil::tree_bytes_missing(src, &env.server_dir) };
+    if !repairing {
+        let needed = server_bytes + zombies_bytes_missing(env);
+        need_room(&env.server_dir, needed, fsutil::free_space(&env.server_dir))?;
+    }
+    let mut progress = Progress::new(server_bytes, log);
     let verify: Option<&dyn Fn(&Path) -> bool> = if opts.repair { Some(&is_static_game_file) } else { None };
-    let stats = fsutil::copy_tree(src, &env.server_dir, verify, &mut |p| {
-        count += 1;
-        if last.elapsed() > Duration::from_secs(2) {
-            last = Instant::now();
-            log(&format!(
-                "  ... {count} files, now {}",
-                p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
-            ));
-        }
-    })?;
+    let stats = fsutil::copy_tree(src, &env.server_dir, verify, &mut |p, bytes| progress.step(p, bytes))?;
     for w in &stats.warnings {
         log(&format!("  note: {w}"));
     }
@@ -116,13 +183,13 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
             if stats.files_repaired == 1 { "" } else { "s" },
             stats.files_copied - stats.files_repaired,
             if stats.files_copied - stats.files_repaired == 1 { "" } else { "s" },
-            mb(stats.bytes_copied)
+            size_text(stats.bytes_copied)
         ));
     } else {
         log(&format!(
             "Copied {} files ({}), {} already there, {} linked folders.",
             stats.files_copied,
-            mb(stats.bytes_copied),
+            size_text(stats.bytes_copied),
             stats.files_skipped,
             stats.junctions_created
         ));
@@ -152,7 +219,7 @@ pub fn ensure_client(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Resul
     }
     if let Some(src) = client_source(env).filter(|p| !fsutil::looks_zeroed(p)) {
         log(&format!("Copying the BOIII client from {}", src.display()));
-        fsutil::copy_if_different(&src, &dest, false)?;
+        fsutil::copy_file(&src, &dest, &mut |_| {})?;
         return Ok(());
     }
     if !opts.download_client {
@@ -175,26 +242,28 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
     match &env.game_dir {
         Some(game) => {
             let game_zone = game.join("zone");
-            let names = list_zm_files(&game_zone);
-            if names.is_empty() {
+            let files = zombies_files(env);
+            if files.is_empty() {
                 log(&format!(
                     "No Zombies files in {}. Is the Zombies content installed in Steam?",
                     game_zone.display()
                 ));
             }
             let (mut copied, mut bytes) = (0u32, 0u64);
-            for name in &names {
-                let from = game_zone.join(name);
-                let to = zone.join(name);
-                let len = fs::metadata(&from).map(|m| m.len()).unwrap_or(0);
-                let present = fs::metadata(&to).map(|m| m.is_file() && m.len() == len).unwrap_or(false);
+            let missing = zombies_bytes_missing(env);
+            need_room(&zone, missing, fsutil::free_space(&zone))?;
+            let mut progress = Progress::new(missing, log);
+            for (from, to) in &files {
+                let name = from.file_name().unwrap_or_default().to_string_lossy();
+                let len = fs::metadata(from).map(|m| m.len()).unwrap_or(0);
+                let present = fs::metadata(to).map(|m| m.is_file() && m.len() == len).unwrap_or(false);
                 // A file that starts with zeros is damaged whatever its size says.
-                let check_content = opts.repair || (present && fsutil::looks_zeroed(&to));
-                if fsutil::copy_if_different(&from, &to, check_content)? {
+                let check_content = opts.repair || (present && fsutil::looks_zeroed(to));
+                if fsutil::copy_if_different(from, to, check_content, &mut |n| progress.step(from, n))? {
                     log(&format!(
                         "  {} {name} ({})",
                         if present { "replaced damaged" } else { "copied" },
-                        mb(len)
+                        size_text(len)
                     ));
                     copied += 1;
                     bytes += len;
@@ -202,8 +271,8 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
             }
             log(&format!(
                 "Zombies files: {} found in the game, {copied} copied ({}).",
-                names.len(),
-                mb(bytes)
+                files.len(),
+                size_text(bytes)
             ));
 
             let snd_src = game_zone.join("snd");
@@ -227,6 +296,7 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
     if !missing.is_empty() {
         let msg = format!("Zombies files missing in the server folder: {}.", missing.join(", "));
         return Err(match env.game_dir {
+            Some(_) if steam::unfinished_app(&env.libraries, steam::APP_BO3).is_some() => Error::Other(format!("{msg} Steam has not finished installing Black Ops III yet. Look at Downloads in Steam, wait until it is done, then try again.")),
             Some(_) => Error::Other(format!("{msg} Verify the Black Ops III files in Steam (Properties > Installed Files) and make sure Zombies is installed.")),
             None => Error::NeedGame(format!("{msg} Black Ops III was not found on this PC: install it in Steam or choose its folder.")),
         });
@@ -353,7 +423,7 @@ pub fn import_boiii_data(zip_path: &Path, boiii_dir: &Path, work_dir: &Path) -> 
         let _ = fs::remove_dir_all(&tmp);
         return Err(Error::Other("This archive does not contain a BOIII \"data\" folder.".into()));
     };
-    let stats = fsutil::copy_tree(&root, boiii_dir, None, &mut |_| {})?;
+    let stats = fsutil::copy_tree(&root, boiii_dir, None, &mut |_, _| {})?;
     let _ = fs::remove_dir_all(&tmp);
     Ok(stats.files_copied)
 }
