@@ -142,7 +142,9 @@ More than 4 players
 The game is made for four. Choose 5 to 8 under "Room for" (Host page), and a
 script on the server makes room; players need no mod. Players 5 to 8 look
 like one of the map's four characters, and see their points in a line of
-their own.
+their own. The original maps are adapted where they count on four players,
+such as the teleporter of Kino der Toten and Pack-a-Punch on Shangri-La.
+Workshop maps can have limits of their own.
 
 Game rules
 ----------

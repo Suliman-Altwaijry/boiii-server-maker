@@ -10,9 +10,16 @@
 //     player who goes down would never bleed out.
 //   * It has start positions for four and puts everybody else onto the first.
 //   * The points at the edge of the screen are shown for the players 1 to 4.
+//   * It looks up the pause between two zombies, the size of some fights and
+//     the places of teleporters in lists that end after the fourth player.
+//
+// Functions of single maps with the same trouble are replaced in
+// servermaker_players_maps.gsc and in the folder of the map.
 //
 // Players 5 to 8 look like one of the four characters of the map.
+#using scripts\codescripts\struct;
 #using scripts\shared\clientfield_shared;
+#using scripts\shared\flag_shared;
 #using scripts\zm\_zm;
 #using scripts\zm\_zm_score;
 
@@ -41,6 +48,7 @@ autoexec function main()
 
     level thread bsm_keep_check_off();
     level thread bsm_on_connect();
+    level thread bsm_when_rounds_start();
 
     // Lets the host tool confirm that this script was compiled and started.
     SetDvar("bsm_loaded_players", "1");
@@ -107,6 +115,208 @@ bsm_field_increment(field, count)
         {
             CodeIncrementClientField(self, field);
         }
+    }
+}
+
+// What the game and the maps have set up by the time the first round starts.
+bsm_when_rounds_start()
+{
+    while (!level flag::exists("start_zombie_round_logic"))
+    {
+        wait 0.05;
+    }
+    level flag::wait_till("start_zombie_round_logic");
+    // After everything else that waited for the same moment.
+    waittillframeend;
+
+    // Maps can bring their own function for this pause; it stays in use for up
+    // to four players.
+    level.bsm_game_spawn_delay = level.func_get_zombie_spawn_delay;
+    if (isdefined(level.bsm_game_spawn_delay))
+    {
+        level.func_get_zombie_spawn_delay = &bsm_spawn_delay;
+    }
+    // The first power-up for points comes after 500 points for each of up to
+    // four players, but after 3000 for each of five.
+    for (n = 5; n <= 8; n++)
+    {
+        level.zombie_vars["zombie_score_start_" + n + "p"] = level.zombie_vars["zombie_score_start_4p"];
+    }
+
+    switch (level.script)
+    {
+        case "zm_castle":
+            bsm_more_places("teleport_room_pos");
+            bsm_more_places("past_laboratory_telepoints");
+            foreach (pad in GetEntArray("trigger_teleport_pad", "targetname"))
+            {
+                bsm_more_places(pad.target);
+            }
+            break;
+        case "zm_genesis":
+            bsm_more_places("teleport_room_pos");
+            bsm_more_places("dark_arena_teleport_hijack");
+            foreach (pad in GetEntArray("t_teleport_pad_ee", "targetname"))
+            {
+                bsm_more_places(pad.target);
+            }
+            level.var_557b53fd = bsm_go_on(level.var_557b53fd, 5);
+            break;
+        case "zm_stalingrad":
+            bsm_more_places("s_dragon_boss_debug_player");
+            bsm_more_places("s_nikolai_debug_player");
+            bsm_more_places("boss_complete_return_point");
+            bsm_boss_lists();
+            break;
+        case "zm_zod":
+            bsm_more_places("margwa_shiny");
+            for (n = 4; n < 8; n++)
+            {
+                bsm_copy_place("ending_igc_exit_" + (n - 4), "ending_igc_exit_" + n);
+            }
+            break;
+        case "zm_theater":
+            for (n = 5; n <= 8; n++)
+            {
+                bsm_copy_place("teleport_room_fx_" + (n - 4), "teleport_room_fx_" + n);
+            }
+            break;
+        case "zm_cosmodrome":
+            bsm_lander();
+            break;
+        default:
+            break;
+    }
+}
+
+// The pause between two zombies in seconds. The game's own function knows one
+// to four players and has no value for more.
+bsm_spawn_delay(round)
+{
+    players = level.players.size;
+    // Shadows of Evil starts slowly on purpose, for any number of players.
+    if (players <= 4 || (level.script == "zm_zod" && round < 5))
+    {
+        return [[level.bsm_game_spawn_delay]](round);
+    }
+    // Four players start with 0.67 seconds; the pause gets shorter each round.
+    delay = 2.68 / players;
+    for (n = 1; n < round && delay > 0.1; n++)
+    {
+        delay = delay * 0.95;
+    }
+    if (delay < 0.1)
+    {
+        delay = 0.1;
+    }
+    return delay;
+}
+
+// Gives players 5 to 8 what a list of the game says for the fourth player.
+bsm_go_on(list, first)
+{
+    if (isdefined(list) && isdefined(list[first - 1]) && !isdefined(list[first]))
+    {
+        for (n = first; n < first + 4; n++)
+        {
+            list[n] = list[first - 1];
+        }
+    }
+    return list;
+}
+
+// The fights of Gorod Krovi: the numbers of zombies for the dragon and for
+// Nikolai, who gets his lists just before his fight.
+bsm_boss_lists()
+{
+    level.var_e66ebd0c = bsm_go_on(level.var_e66ebd0c, 4);
+    level.var_8447be11 = bsm_go_on(level.var_8447be11, 4);
+    level.var_ce49fa61 = bsm_go_on(level.var_ce49fa61, 4);
+    for (;;)
+    {
+        boss = level.var_cf6e9729;
+        if (isdefined(boss))
+        {
+            boss.var_36fb48d9 = bsm_go_on(boss.var_36fb48d9, 5);
+            boss.var_5b7a19fe = bsm_go_on(boss.var_5b7a19fe, 5);
+            boss.var_4266e1d4 = bsm_go_on(boss.var_4266e1d4, 5);
+            boss.var_ea7d582d = bsm_go_on(boss.var_ea7d582d, 5);
+        }
+        wait 0.05;
+    }
+}
+
+// Maps have four places for each thing that moves all players somewhere. This
+// adds copies until there are eight. A list can hold places of several kinds.
+bsm_more_places(name)
+{
+    if (!isdefined(name))
+    {
+        return;
+    }
+    kinds = [];
+    foreach (place in struct::get_array(name, "targetname"))
+    {
+        kind = "none";
+        if (isdefined(place.script_noteworthy))
+        {
+            kind = place.script_noteworthy;
+        }
+        if (!isdefined(kinds[kind]))
+        {
+            kinds[kind] = [];
+        }
+        kinds[kind][kinds[kind].size] = place;
+    }
+    foreach (places in kinds)
+    {
+        for (n = places.size; n < 8; n++)
+        {
+            bsm_add_place(places[n % places.size], name);
+        }
+    }
+}
+
+bsm_copy_place(from, name)
+{
+    place = struct::get(from, "targetname");
+    if (isdefined(place))
+    {
+        bsm_add_place(place, name);
+    }
+}
+
+// A little to the side, as the game does it when somebody stands there.
+bsm_add_place(from, name)
+{
+    place = struct::spawn(from.origin + (16, 16, 0), from.angles);
+    place.targetname = name;
+    place.script_noteworthy = from.script_noteworthy;
+    place struct::init();
+}
+
+// The lander of Ascension has four seats and leaves everybody else behind
+// while they cannot be hurt. They share a seat instead.
+bsm_lander()
+{
+    seats = GetEntArray("zipline_spots", "script_noteworthy");
+    for (;;)
+    {
+        foreach (player in level.players)
+        {
+            riding = isdefined(player.lander) && player.lander && player.sessionstate == "playing";
+            if (riding && seats.size > 0 && !isdefined(player GetLinkedEnt()))
+            {
+                player.lander_link_spot = seats[player GetEntityNumber() % seats.size];
+                player PlayerLinkToDelta(player.lander_link_spot, undefined, 1, 180, 180, 180, 180, 1);
+            }
+            if (!riding && isdefined(player.bsm_rode) && player.bsm_rode)
+            {
+                player bsm_make_room();
+            }
+            player.bsm_rode = riding;
+        }
+        wait 0.1;
     }
 }
 

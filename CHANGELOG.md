@@ -4,11 +4,11 @@
 
 **New**
 
-- **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for".
+- **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for". The original maps are adapted where they count on four: the teleporter of Kino der Toten, Pack-a-Punch on Shangri-La, the lander of Ascension, and the fights and teleporters of the newer maps.
 - **Game rules** page, on the server only: weapon sets (assault rifles, snipers, lucky dip, roulette, gun game and others, all with the weapons of the map), what comes out of the mystery box and what it costs, no perk limit, the start round, a zombie counter, joining a running game at once, points for late players, chat commands (`!help`), a new game when everybody has left, removing players who are away, and a welcome text. Also `bsm rules`.
 - **Script mods**: take in `.gsc` files, folders or `.zip` archives, switch on as many as you like, and they run together. Players download nothing. The page names mods that change the same thing, and shows a mistake in a script with its line. Also `bsm scripts`.
 - **Mod menu**: weapon sets, camos, GobbleGums, places to go to, mystery box, a round picker, only headshots, game speed, no perk limit, a line that explains each entry, "Again" for what you did last, and letting single players into the menu.
-- **Automation** page: restart every day while nobody plays, stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
+- **Automation** page: restart every day while nobody plays (tried again if the server does not come back), stop when empty, messages in the game that take turns, and a Discord message that shows whether the server is online, the map and the players.
 - **Go public**: one click starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says why when players on the internet cannot get in. Also `bsm public`, and in the classic window.
 - A public server is started again when it crashes or stops answering, from the last autosave when there is one. The router is asked again after it restarted, and the PC stays awake. Needs an open window of this program, or `bsm watch`.
 - **Start with Windows** (off by default): the server comes back after a reboot.
@@ -24,6 +24,7 @@
 
 - Presets also remember the game rules and the script mods.
 - "Mods" and "Game rules" have pages of their own; "Cheats" is called "Mod menu".
+- The window needs half the memory (about 180 MB instead of 360 on a laptop with two graphics cards), and leaves the faster card to the game.
 
 **Safer**
 
@@ -48,7 +49,10 @@
 - Only the newest 30 server logs are kept.
 - A website that stops answering no longer holds up setup or "Go public" for ever.
 - A port that another program holds on 127.0.0.1 only counts as taken; before, the server could stay at "loading the map".
+- The window no longer needs a graphics driver with Vulkan or OpenGL: it is drawn with DirectX 12, which is part of Windows and was missing by mistake.
 - "Check network" no longer tells you to go public when the server is public already.
+- Loading a saved game gives back all three weapons of a player with Mule Kick; before, one was lost. A save with weapons of a mod that is switched off no longer leaves the player without a weapon.
+- "Drop current weapon" in the mod menu keeps the player's only weapon. Some mods end the game for a player without one.
 
 ## 0.51.0
 

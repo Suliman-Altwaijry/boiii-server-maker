@@ -696,11 +696,19 @@ fn arguments_of(call: &str) -> Vec<String> {
 /// BOIII refuses a script with a mistake in it, and nobody on the server sees why.
 #[test]
 fn our_scripts_are_well_formed() {
-    let scripts = [MENU_SCRIPT, RULES_SCRIPT, PLAYERS_SCRIPT];
-    for (script, loaded) in scripts.iter().zip(["bsm_loaded", "bsm_loaded_rules", "bsm_loaded_players"]) {
+    // These two only bring functions that take the place of others.
+    let only_functions = ["players_maps", "players_temple"];
+    for (script, loaded) in [
+        (MENU_SCRIPT, "bsm_loaded"),
+        (RULES_SCRIPT, "bsm_loaded_rules"),
+        (PLAYERS_SCRIPT, "bsm_loaded_players"),
+        (PLAYERS_MAPS_SCRIPT, only_functions[0]),
+        (PLAYERS_TEMPLE_SCRIPT, only_functions[1]),
+    ] {
         assert!(script.is_ascii());
-        assert!(script.contains(&format!("SetDvar(\"{loaded}\"")), "{loaded}");
-        assert_eq!(script.matches("autoexec function ").count(), 1);
+        let starts = !only_functions.contains(&loaded);
+        assert_eq!(script.contains(&format!("SetDvar(\"{loaded}\"")), starts, "{loaded}");
+        assert_eq!(script.matches("autoexec function ").count(), usize::from(starts), "{loaded}");
         let mut open = Vec::new();
         for (number, line) in script.lines().enumerate() {
             let (mut quoted, mut last) = (false, ' ');
@@ -727,6 +735,33 @@ fn our_scripts_are_well_formed() {
     }
 }
 
+/// BOIII binds these to the map that has them. An import would do the opposite:
+/// a script that needs a file the map lacks is not loaded at all.
+#[test]
+fn scripts_for_single_maps_need_nothing_of_other_maps() {
+    let uses =
+        |script: &'static str| script.lines().filter_map(|l| l.strip_prefix("#using ")).collect::<Vec<_>>();
+    assert!(uses(PLAYERS_MAPS_SCRIPT).is_empty());
+    let calls = |line: &&str| line.contains("::") && !line.starts_with("detour ") && !line.starts_with("//");
+    assert_eq!(PLAYERS_MAPS_SCRIPT.lines().find(calls), None);
+    for script in uses(PLAYERS_SCRIPT) {
+        assert!(!script.contains(r"\zm\zm_"), "only on one map: {script}");
+    }
+    // The one that does belong to a map lies in the folder of that map.
+    assert!(uses(PLAYERS_TEMPLE_SCRIPT).contains(&r"scripts\zm\zm_temple_pack_a_punch;"));
+    assert!(PLAYERS_TEMPLE_SCRIPT_REL.contains(r"\custom_scripts\zm_temple\"));
+
+    // Two replacements with one name in a file: BOIII would use the first for both.
+    let mut names: Vec<&str> = PLAYERS_MAPS_SCRIPT
+        .lines()
+        .filter_map(|l| l.strip_prefix("detour ")?.split("::").nth(1)?.split('(').next())
+        .collect();
+    let all = names.len();
+    names.sort();
+    names.dedup();
+    assert_eq!((all, names.len()), (8, 8));
+}
+
 #[test]
 fn room_for_more_players_and_house_rules_come_and_go() {
     let f = fake(true, true, true);
@@ -745,6 +780,8 @@ fn room_for_more_players_and_house_rules_come_and_go() {
     let hud = srv.join(r"boiii\custom_scripts\zm\hud.gsc");
     assert_eq!(fs::read_to_string(srv.join(RULES_SCRIPT_REL)).unwrap(), RULES_SCRIPT);
     assert_eq!(fs::read_to_string(srv.join(PLAYERS_SCRIPT_REL)).unwrap(), PLAYERS_SCRIPT);
+    assert_eq!(fs::read_to_string(srv.join(PLAYERS_MAPS_SCRIPT_REL)).unwrap(), PLAYERS_MAPS_SCRIPT);
+    assert_eq!(fs::read_to_string(srv.join(PLAYERS_TEMPLE_SCRIPT_REL)).unwrap(), PLAYERS_TEMPLE_SCRIPT);
     assert!(hud.is_file());
     let cfg = fs::read_to_string(env.cfg_path()).unwrap();
     for line in ["set com_maxclients \"8\"", "set bsm_set \"smg\"", "set bsm_welcome \"Welcome!\""] {
@@ -757,9 +794,11 @@ fn room_for_more_players_and_house_rules_come_and_go() {
 
     let env = env_of(&f, plain());
     run_setup(&env, no_download(), &|_| {}).unwrap();
-    for gone in [&srv.join(RULES_SCRIPT_REL), &srv.join(PLAYERS_SCRIPT_REL), &hud] {
-        assert!(!gone.exists(), "{}", gone.display());
+    for gone in [RULES_SCRIPT_REL, PLAYERS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT_REL] {
+        assert!(!srv.join(gone).exists(), "{gone}");
     }
+    assert!(!hud.exists());
+    assert!(!srv.join(r"boiii\custom_scripts\zm_temple").exists());
 }
 
 fn official(map: &str) -> Selection {

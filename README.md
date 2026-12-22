@@ -81,7 +81,7 @@ Before you open a server to strangers, set a password or leave the mod menu off:
 
 All of this happens on the server, so nobody who joins has to install anything:
 
-- **Room for 5 to 8 players** (Host page). Players 5 to 8 look like one of the map's four characters, and their points are shown in a line of their own, because the game's own display has four places.
+- **Room for 5 to 8 players** (Host page). Players 5 to 8 look like one of the map's four characters, and their points are shown in a line of their own, because the game's own display has four places. Parts of the original maps are made for exactly four, so they are adapted while there is room for more: the teleporter of Kino der Toten, the way to Pack-a-Punch on Shangri-La (four players on the stones are enough), the lander of Ascension, and the teleporters and fights of the newer maps. On The Giant, a teleporter takes four players at a time. Workshop maps can have limits of their own.
 - **Game rules.** Weapon sets use the weapons of the map that is played. New weapon models are files that every player needs, so they only come with a Workshop mod.
 - **Script mods** (Mods page). Drop `.gsc` files, folders or `.zip` archives on the window. Mods with their own folders (`custom_scripts\zm\...`, `scripts\...`) keep them. All that are switched on run together; when two of them change the same function, the page says so. A script can do everything the server can, so only add scripts from people you trust.
 

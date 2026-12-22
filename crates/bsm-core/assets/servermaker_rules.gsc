@@ -313,6 +313,7 @@ bsm_roulette()
 }
 
 // Gun game: the next weapon after every 15 kills, the same way for everybody.
+// Who is through with all of them keeps the last one, Pack-a-Punched.
 bsm_gun_order()
 {
     if (level.bsm_order.size == 0)
@@ -341,12 +342,19 @@ bsm_gun_step()
     all = step >= order.size;
     if (all)
     {
-        step = order.size - 1;
+        step = order.size;
     }
     self.bsm_step = step;
     one = [];
+    if (all)
+    {
+        one[0] = order[order.size - 1];
+        self bsm_hand_out(one, 1, true);
+        self iprintlnbold("Gun game: ^3all " + order.size + " weapons done!");
+        return;
+    }
     one[0] = order[step];
-    self bsm_hand_out(one, 1, level.bsm_set_upgraded || all);
+    self bsm_hand_out(one, 1, level.bsm_set_upgraded);
     self iprintlnbold("Gun game: weapon " + (step + 1) + " of " + order.size);
 }
 
@@ -361,7 +369,7 @@ bsm_gun_watch()
             continue;
         }
         step = Int(bsm_number(self.kills) / 15);
-        if (step > self.bsm_step && self.bsm_step < bsm_gun_order().size - 1)
+        if (step > self.bsm_step && self.bsm_step < bsm_gun_order().size)
         {
             self bsm_gun_step();
         }

@@ -159,10 +159,13 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         log("Lobby script added (lets the server load the chosen map directly).");
     }
     let s = &env.settings;
+    let more_players = s.max_players > 4;
     let own = [
         ("Mod menu script", MENU_SCRIPT_REL, MENU_SCRIPT, s.any_script_option()),
         ("House rules script", RULES_SCRIPT_REL, RULES_SCRIPT, s.rules.any()),
-        ("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, s.max_players > 4),
+        ("Script for more than 4 players", PLAYERS_SCRIPT_REL, PLAYERS_SCRIPT, more_players),
+        ("The same for single maps", PLAYERS_MAPS_SCRIPT_REL, PLAYERS_MAPS_SCRIPT, more_players),
+        ("The same for Shangri-La", PLAYERS_TEMPLE_SCRIPT_REL, PLAYERS_TEMPLE_SCRIPT, more_players),
     ];
     for (name, rel, text, wanted) in own {
         let path = env.server_dir.join(rel);
@@ -176,6 +179,10 @@ pub fn install_scripts(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
             log(&format!("{name} in place: {}", path.display()));
         } else if path.exists() {
             io_ctx(fs::remove_file(&path), "remove", &path)?;
+            // The folder of the map, if nothing else is in it.
+            if let Some(parent) = path.parent() {
+                let _ = fs::remove_dir(parent);
+            }
             log(&format!("{name} removed (nothing needs it)."));
         }
     }

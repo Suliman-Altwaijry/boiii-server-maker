@@ -1386,7 +1386,14 @@ bsm_run(action, arg)
                 }
             }
             break;
+        // Never leave a player with no weapon at all: some mods end the game
+        // for a player in that state.
         case "drop":
+            if (self GetWeaponsListPrimaries().size < 2)
+            {
+                self iprintlnbold("This is your only weapon");
+                break;
+            }
             weapon = self GetCurrentWeapon();
             if (isdefined(weapon) && weapon != level.weaponNone)
             {
@@ -1394,8 +1401,6 @@ bsm_run(action, arg)
             }
             break;
         case "takeall":
-            // Never leave a player with no weapon at all: some mods end the
-            // game for a player in that state.
             weapons = self GetWeaponsListPrimaries();
             foreach (weapon in weapons)
             {
@@ -2118,6 +2123,7 @@ bsm_noclip_think()
     self endon("disconnect");
     self endon("bsm_noclip_off");
     anchor = Spawn("script_origin", self.origin);
+    anchor thread bsm_anchor_clean(self);
     self.bsm_anchor = anchor;
     self PlayerLinkTo(anchor);
     for (;;)
@@ -2128,6 +2134,14 @@ bsm_noclip_think()
             anchor.origin = anchor.origin + VectorScale(AnglesToForward(self GetPlayerAngles()), 40);
         }
     }
+}
+
+// Who leaves the server while flying leaves nothing behind.
+bsm_anchor_clean(player)
+{
+    self endon("death");
+    player waittill("disconnect");
+    self Delete();
 }
 
 // ------------------------------------------------------------------ save / load
@@ -2266,6 +2280,10 @@ bsm_read_save(slot)
             save.players[save.players.size] = p;
         }
     }
+    if (save.round < 1)
+    {
+        save.round = 1;
+    }
     return save;
 }
 
@@ -2346,6 +2364,11 @@ bsm_autoload(slot)
 bsm_autosave_watch()
 {
     level endon("end_game");
+    // This starts before the game has a round.
+    while (!isdefined(level.round_number))
+    {
+        wait 1;
+    }
     last = level.round_number;
     for (;;)
     {
@@ -2415,37 +2438,7 @@ bsm_restore_player(p)
         self zm_score::minus_to_player_score(self.score - p.score);
     }
 
-    if (p.weapons != "-")
-    {
-        held = self GetWeaponsListPrimaries();
-        foreach (h in held)
-        {
-            self TakeWeapon(h);
-        }
-        items = StrTok(p.weapons, ",");
-        last = undefined;
-        foreach (item in items)
-        {
-            parts = StrTok(item, ":");
-            weapon = bsm_weapon_from_name(parts[0]);
-            if (!isdefined(weapon) || weapon == level.weaponNone)
-            {
-                continue;
-            }
-            given = self bsm_give_weapon(weapon);
-            if (parts.size >= 3)
-            {
-                self SetWeaponAmmoClip(given, Int(parts[1]));
-                self SetWeaponAmmoStock(given, Int(parts[2]));
-            }
-            last = given;
-        }
-        if (isdefined(last))
-        {
-            self SwitchToWeapon(last);
-        }
-    }
-
+    // Perks before weapons: only Mule Kick makes room for a third one.
     if (p.perks != "-")
     {
         perks = StrTok(p.perks, ",");
@@ -2456,5 +2449,42 @@ bsm_restore_player(p)
                 self zm_perks::give_perk(perk, false);
             }
         }
+    }
+
+    // The saved weapons the server still has (one may be from a mod that is
+    // switched off now). If there is none, the player keeps what they hold.
+    weapons = [];
+    clips = [];
+    stocks = [];
+    if (p.weapons != "-")
+    {
+        items = StrTok(p.weapons, ",");
+        foreach (item in items)
+        {
+            parts = StrTok(item, ":");
+            weapon = bsm_weapon_from_name(parts[0]);
+            if (!isdefined(weapon) || weapon == level.weaponNone || parts.size < 3)
+            {
+                continue;
+            }
+            clips[weapons.size] = Int(parts[1]);
+            stocks[weapons.size] = Int(parts[2]);
+            weapons[weapons.size] = weapon;
+        }
+    }
+    if (weapons.size == 0)
+    {
+        return;
+    }
+    held = self GetWeaponsListPrimaries();
+    foreach (h in held)
+    {
+        self TakeWeapon(h);
+    }
+    for (i = 0; i < weapons.size; i++)
+    {
+        given = self bsm_give_weapon(weapons[i]);
+        self SetWeaponAmmoClip(given, clips[i]);
+        self SetWeaponAmmoStock(given, stocks[i]);
     }
 }

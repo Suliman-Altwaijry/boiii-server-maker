@@ -47,6 +47,13 @@ pub const RULES_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_rules.g
 /// room for that many.
 pub const PLAYERS_SCRIPT: &str = include_str!("../../assets/servermaker_players.gsc");
 pub const PLAYERS_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_players.gsc";
+/// The same for functions that only one map has; other maps go on without them.
+pub const PLAYERS_MAPS_SCRIPT: &str = include_str!("../../assets/servermaker_players_maps.gsc");
+pub const PLAYERS_MAPS_SCRIPT_REL: &str = r"boiii\custom_scripts\zm\servermaker_players_maps.gsc";
+/// It calls functions of Shangri-La, so it lies in the folder of that map: on
+/// any other map BOIII could not load it.
+pub const PLAYERS_TEMPLE_SCRIPT: &str = include_str!("../../assets/servermaker_players_temple.gsc");
+pub const PLAYERS_TEMPLE_SCRIPT_REL: &str = r"boiii\custom_scripts\zm_temple\servermaker_players_temple.gsc";
 /// Community lobby script from the BOIII server configuration: it makes
 /// `sv_skip_lobby` load the map from `sv_maprotation`. Written only if the
 /// server folder has none.
