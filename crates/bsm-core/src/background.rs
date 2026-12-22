@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 pub const PROGRAM: &str = "bsm.exe";
 /// What [`start`] calls it with, after `watch`.
 pub const UNSEEN: &str = "--unseen";
+/// For [`resume`]: start the server first.
+pub const RESUME: &str = "--resume";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// How long one waits for another that has been asked to end. That one may be
 /// in the middle of starting a crashed server.
@@ -38,13 +40,26 @@ fn notes(data_dir: &Path) -> PathBuf {
 
 /// Starts it. `programs` is the folder of this program.
 pub fn start(programs: &Path, data_dir: &Path) -> Result<()> {
+    begin(programs, data_dir, &["watch", UNSEEN])
+}
+
+/// The same after Windows was started: it brings the server back first, see
+/// [`crate::autostart::resume`].
+pub fn resume(programs: &Path, data_dir: &Path) -> Result<()> {
+    if is_looked_after(data_dir) {
+        return Err(Error::other("The server is looked after already."));
+    }
+    begin(programs, data_dir, &["watch", UNSEEN, RESUME])
+}
+
+fn begin(programs: &Path, data_dir: &Path, how: &[&str]) -> Result<()> {
     let program = programs.join(PROGRAM);
     if !program.is_file() {
         return Err(Error::Other(format!("{} is missing, which looks after the server.", program.display())));
     }
     let mut watch = Command::new(&program);
     // Not in the program folder, or that could not be removed.
-    watch.args(["watch", UNSEEN]).current_dir(data_dir).creation_flags(CREATE_NO_WINDOW);
+    watch.args(how).current_dir(data_dir).creation_flags(CREATE_NO_WINDOW);
     watch.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // Or whoever reads what this program writes waits until the server stops.
     proc::keep_std_handles_private();
@@ -194,6 +209,8 @@ mod tests {
         assert!(unseen.in_charge(data) && is_on(data) && !is_on(&data.join("other")));
         note(data, "The server stopped\r\nunexpectedly.");
         assert!(who(data).contains("background"));
+        let twice = resume(data, data).unwrap_err().to_string();
+        assert!(twice.contains("looked after already"), "{twice}");
 
         let lines = RefCell::new(Vec::new());
         let log = |line: &str| lines.borrow_mut().push(line.to_string());

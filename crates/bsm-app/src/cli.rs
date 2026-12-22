@@ -37,8 +37,8 @@ Boiii Server Maker - command line
                              and so does bsm public.
                              --background: go on without this terminal
   bsm autostart [on|off]     Start the server again after a restart of Windows: once you
-                             sign in, the window app opens and does it, public if the
-                             server was public. The same switch is in the window
+                             sign in, in the background, public if the server was
+                             public. The same switch is in the window
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -113,6 +113,7 @@ struct Args {
     follow: bool,
     background: bool,
     unseen: bool,
+    resume: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
@@ -135,6 +136,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         follow: false,
         background: false,
         unseen: false,
+        resume: false,
         steam_user: None,
         no_download: false,
         repair: false,
@@ -226,6 +228,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--follow" => a.follow = true,
             "--background" => a.background = true,
             background::UNSEEN => a.unseen = true,
+            background::RESUME => a.resume = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
@@ -665,7 +668,7 @@ fn run() -> Result<i32, Error> {
             alone();
             Ok(0)
         }
-        "watch" if args.unseen => unseen::watch(&data, window_app()),
+        "watch" if args.unseen => unseen::watch(&data, window_app(), args.resume),
         "watch" if args.background => {
             if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
                 return Err(Error::other(NOTHING_TO_WATCH));

@@ -6,7 +6,7 @@ use bsm_core::caretaker::{self, count_players, Caretaker};
 use bsm_core::server::{self, Env, State, Status};
 use bsm_core::settings::Settings;
 use bsm_core::tray::{self, Tray, Voice, Wish};
-use bsm_core::{background, net, public, scores, sent_invite, visits, Error, APP_TITLE};
+use bsm_core::{autostart, background, crash, net, public, scores, sent_invite, visits, Error, APP_TITLE};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,8 +15,9 @@ fn load(data: &Path) -> Env {
     Env::new(Settings::load(data), data.to_path_buf(), Vec::new())
 }
 
-/// Until the server is stopped or a window opens again.
-pub fn watch(data: &Path, window_app: PathBuf) -> Result<i32, Error> {
+/// Until the server is stopped or a window opens again. `resume`: Windows was
+/// started, and the server has to be started again first.
+pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Error> {
     let Some(duty) = background::on_duty(data) else { return Ok(1) };
     let errors = RefCell::new(Vec::new());
     let note = |line: &str| {
@@ -28,7 +29,31 @@ pub fn watch(data: &Path, window_app: PathBuf) -> Result<i32, Error> {
     let mut care = Caretaker::default();
     let (mut last, mut gone) = (None, 0);
     let mut game_log = scores::Follower::default();
+    let show = |state: &str| {
+        let (data, window_app) = (data.to_path_buf(), window_app.clone());
+        Tray::show(state, move |wish, voice| fulfil(wish, voice, &data, &window_app))
+    };
     let mut icon: Option<Tray> = None;
+    if resume {
+        // A window that opens meanwhile waits, and then reads how it went.
+        care.in_charge(data);
+        icon = show("The server is starting");
+        note("--- Windows was started: starting the server ---");
+        if let Err(e) = bring_back(data, &note) {
+            note(&format!("ERROR: {e}"));
+            // It tries once more, and says what is wrong. One that is open
+            // already shows the line above.
+            if !duty.is_touched() {
+                Command::new(&window_app).args(["--do", autostart::IN_THE_WINDOW]).spawn()?;
+            }
+            return Ok(1);
+        }
+        // Or somebody has stopped it in the meantime.
+        let runs = server::status(&load(data)).state == State::Running;
+        if let Some(Tray { voice, .. }) = icon.as_ref().filter(|_| runs) {
+            voice.tell("Your server is running", "It was started again after you signed in to Windows.");
+        }
+    }
     let mut map = (String::new(), String::new());
     let mut mended = server::load_run(&load(data)).and_then(|run| run.mended);
     caretaker::keep_looking(note, || {
@@ -53,8 +78,7 @@ pub fn watch(data: &Path, window_app: PathBuf) -> Result<i32, Error> {
 
         let state = state(&env, &status, &mut map);
         if icon.is_none() {
-            let (data, window_app) = (data.to_path_buf(), window_app.clone());
-            icon = Tray::show(&state, move |wish, voice| fulfil(wish, voice, &data, &window_app));
+            icon = show(&state);
         }
         let Some(Tray { voice, .. }) = &icon else { return true };
         voice.say(&state);
@@ -73,6 +97,12 @@ pub fn watch(data: &Path, window_app: PathBuf) -> Result<i32, Error> {
         true
     });
     Ok(0)
+}
+
+fn bring_back(data: &Path, note: &dyn Fn(&str)) -> Result<(), Error> {
+    let settings = Settings::load(data);
+    server::validate_settings(&settings)?;
+    crash::contained(|| autostart::resume(&Env::discover(settings), note))?
 }
 
 /// `Shadows of Evil, 2 of 4 players`. `map`: the last one and its title.

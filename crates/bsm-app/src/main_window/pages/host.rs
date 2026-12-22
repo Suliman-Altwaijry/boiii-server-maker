@@ -25,8 +25,9 @@ const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots
     the start of every round. A save keeps the round, the power, and each player's points, weapons with \
     ammo, and perks. Doors, buildables and easter-egg progress are not saved.";
 
-const START_HINT: &str = "After you sign in, this window opens and starts the server. If it was public when \
-    the PC went off, it is public again.";
+const START_HINT: &str =
+    "After you sign in, the server is started again in the background, public if it was \
+    public. An icon near the clock shows that it runs; this window opens only if something is wrong.";
 
 const MORE_PLAYERS_HINT: &str = "More than 4: a script on the server makes room, and players need no mod. \
     Players 5 to 8 look like one of the four characters, and see their points in a line of their own.";

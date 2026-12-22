@@ -68,9 +68,11 @@ stopped or you open the window again. The Log page then shows what happened
 meanwhile.
 
 "Start with Windows" (Host page, off until you switch it on): after a reboot
-the window opens and starts the server again, as soon as you have signed in
-to Windows. If it was public, it is public again. Uninstalling this program
-takes the entry out of the startup apps. In a terminal: bsm autostart on
+the server is started again in the background, as soon as you have signed in
+to Windows. If it was public, it is public again. An icon near the clock
+shows that it runs; the window opens only if the server does not start.
+Uninstalling this program takes the entry out of the startup apps. In a
+terminal: bsm autostart on
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's

@@ -1,5 +1,7 @@
-//! "Start with Windows": after the user signs in, the main window opens and
-//! starts the server again, public if it was public.
+//! "Start with Windows": after the user signs in, the server is started again,
+//! public if it was public. Windows opens the main window's program for that,
+//! which hands it on to the part in the background: no window appears. Only
+//! when the server does not start, the window opens and says why.
 //!
 //! This is one entry in the user's own list of startup apps, the one that
 //! Windows shows under Settings > Apps > Startup.
@@ -21,12 +23,14 @@ const MARKS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Sta
 const NAME: &str = "BoiiiServerMaker";
 
 const ON: &str =
-    "Start with Windows is on: after you sign in to Windows, the window app opens and starts the server \
-                  again, public if it was public.";
+    "Start with Windows is on: after you sign in to Windows, the server is started again in the background, \
+                  public if it was public.";
 const OFF: &str = "Start with Windows is off: after a restart of Windows the server stays down.";
 
-/// The action the main window carries out when Windows opens it (`--do resume`).
+/// The action the main window's program carries out when Windows opens it (`--do resume`).
 pub const ACTION: &str = "resume";
+/// The same in the window itself, after it did not work in the background.
+pub const IN_THE_WINDOW: &str = "resume-here";
 
 /// True if Windows opens this program (`exe`, the main window) at sign-in.
 pub fn is_on(exe: &Path) -> bool {

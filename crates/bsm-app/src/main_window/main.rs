@@ -584,7 +584,7 @@ impl App {
             "public" => Action::GoPublic,
             "stop" => Action::Stop,
             STOP_AND_CLOSE => Action::StopAndClose,
-            autostart::ACTION => Action::Resume,
+            autostart::ACTION | autostart::IN_THE_WINDOW => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
             "favorite" => Action::Favorite,
@@ -712,8 +712,13 @@ fn main() {
         fall_back_to_classic();
         return;
     }
-    // If none of the ways to draw it works, the classic window opens.
     crash::write_down(paths::data_dir());
+    // Windows has started: the server comes back without a window.
+    let to_resume = std::env::args().skip(1).eq(["--do", autostart::ACTION].map(String::from));
+    if to_resume && bsm_core::background::resume(&paths::exe_dir(), &paths::data_dir()).is_ok() {
+        return;
+    }
+    // If none of the ways to draw it works, the classic window opens.
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
         let viewport = egui::ViewportBuilder::default()
