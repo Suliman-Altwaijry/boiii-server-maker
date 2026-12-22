@@ -188,8 +188,12 @@ struct App {
     window: HWND,
     /// Settings as edited in the window.
     settings: Settings,
-    /// Settings as last written to disk; compared with `settings` to autosave.
+    /// `settings` as they were when they were last saved; compared with them to autosave.
     saved: Settings,
+    /// What the settings file had in it when this window last wrote or read it.
+    on_disk: Settings,
+    /// The settings were changed elsewhere, so the maps and mods may be others.
+    look_again: bool,
     /// Why the edited settings cannot be saved yet, shown under the page.
     settings_error: Option<String>,
 
@@ -314,6 +318,8 @@ impl App {
         }
         let mut app = App {
             window,
+            on_disk: settings.clone(),
+            look_again: false,
             saved: settings.clone(),
             settings,
             tab,
@@ -527,7 +533,11 @@ impl App {
         match server::validate_settings(&s) {
             Ok(()) => {
                 self.settings_error = None;
+                self.follow_file();
+                let mut s = self.settings.clone();
+                s.sanitize();
                 if s.save(&paths::data_dir()).is_ok() {
+                    self.on_disk = s;
                     self.saved = self.settings.clone();
                 }
             }
@@ -615,9 +625,16 @@ impl eframe::App for App {
         }
         self.run_queued_action(ctx);
         self.autosave();
+        if self.look_again && self.busy.is_none() && self.settings_error.is_none() {
+            self.refresh(ctx);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.settings == self.saved {
+            return;
+        }
+        self.follow_file();
         let mut s = self.settings.clone();
         s.sanitize();
         if server::validate_settings(&s).is_ok() {

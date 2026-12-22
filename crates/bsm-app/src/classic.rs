@@ -54,8 +54,8 @@ enum Msg {
     AskYesNo(String, String, Sender<bool>),
     /// Put this text on the clipboard.
     Clipboard(String),
-    /// The server moved to this UDP port because its own was taken.
-    Port(u16),
+    /// The settings file is not what it was: this window wrote it, or somebody else.
+    SettingsFile,
     Done,
     /// Close the window; the server is stopped.
     Close,
@@ -112,6 +112,8 @@ struct App {
     /// Folders the user picked by hand (None = automatic).
     server_override: RefCell<Option<PathBuf>>,
     game_override: RefCell<Option<PathBuf>>,
+    /// What the settings file had in it when this window last wrote or read it.
+    on_disk: RefCell<Settings>,
     last_port: Cell<u16>,
     last_state: Cell<Option<State>>,
     /// A server that this program started is running.
@@ -156,6 +158,29 @@ fn open_url(url: &str) {
         .spawn();
 }
 
+/// Selects the entry that `is_it` finds, or adds one.
+fn select(list: &nwg::ComboBox<String>, is_it: impl Fn(&str) -> bool, or: String) {
+    let place = |list: &nwg::ComboBox<String>| list.collection().iter().position(|entry| is_it(entry));
+    let found = place(list).or_else(|| {
+        list.push(or);
+        list.len().checked_sub(1)
+    });
+    if list.selection() != found {
+        list.set_selection(found);
+    }
+}
+
+/// Without moving the cursor in a box that says the same.
+fn put(input: &nwg::TextInput, text: &str) {
+    if input.text().trim() != text {
+        input.set_text(text);
+    }
+}
+
+fn set_checked(c: &nwg::CheckBox, on: bool) {
+    c.set_check_state(if on { nwg::CheckBoxState::Checked } else { nwg::CheckBoxState::Unchecked });
+}
+
 impl App {
     fn tx(&self) -> Sender<Msg> {
         self.tx.as_ref().expect("channel").clone()
@@ -171,7 +196,72 @@ impl App {
 
     /// Settings as currently shown in the window.
     fn collect(&self) -> Result<Settings, String> {
+        self.follow_file();
         let mut s = Settings::load(&paths::data_dir());
+        self.fill(&mut s)?;
+        // This window has no rotation controls: the map picked here is the map played.
+        let picked = self.picked_map().unwrap_or_else(|| s.map.clone());
+        if s.choose_map(&picked) {
+            self.append_log(&format!(
+                "The map rotation was switched off: {picked} is played. Set up a rotation in the main window."
+            ));
+        }
+        s.sanitize();
+        server::validate_settings(&s).map_err(|e| e.to_string())?;
+        Ok(s)
+    }
+
+    /// Takes over what others have written into the settings file, such as `bsm`
+    /// in a terminal. What was changed here and is not saved yet stays. Returns
+    /// true if there is something new.
+    fn follow_file(&self) -> bool {
+        let before = self.on_disk.borrow().clone();
+        let Some(now) = Settings::read(&paths::data_dir()).filter(|now| *now != before) else { return false };
+        let mut shown = before.clone();
+        if self.fill(&mut shown).is_err() {
+            return false; // later, when the number in one of the boxes is complete
+        }
+        shown.map = self.picked_map().unwrap_or(shown.map);
+        shown.take_over(&before, &before, &now);
+        self.show(&shown);
+        *self.on_disk.borrow_mut() = now.clone();
+        // Those two are changed by a start of the server.
+        let started = Settings { port: now.port, continue_save: now.continue_save.clone(), ..before };
+        if started != now {
+            self.append_log("The settings were changed outside this window, and are used here too.");
+        }
+        started != now
+    }
+
+    fn show(&self, s: &Settings) {
+        put(&self.port, &s.port.to_string());
+        put(&self.players, &s.max_players.to_string());
+        put(&self.name, &s.server_name);
+        put(&self.password, &s.password);
+        put(&self.steam_user, &s.steam_user);
+        put(&self.menu_players, &s.menu_players);
+        put(&self.start_points, &s.start_points.to_string());
+        for (choice, on) in [
+            (&self.menu, s.menu),
+            (&self.god, s.god_all),
+            (&self.ammo, s.ammo_all),
+            (&self.perks, s.start_perks),
+        ] {
+            set_checked(choice, on);
+        }
+        select(&self.map, |label| map_name(label) == s.map, s.map.clone());
+        let label = if s.mod_id.is_empty() { NO_MOD.to_string() } else { format!("mod [{}]", s.mod_id) };
+        select(&self.mod_box, |label| mod_id(label) == s.mod_id, label);
+        *self.server_override.borrow_mut() = s.server_dir.clone();
+        *self.game_override.borrow_mut() = s.game_dir.clone();
+    }
+
+    fn picked_map(&self) -> Option<String> {
+        self.map.selection_string().map(|label| map_name(&label))
+    }
+
+    /// Puts what the boxes say into `s`, but for the map.
+    fn fill(&self, s: &mut Settings) -> Result<(), String> {
         s.port = self
             .port
             .text()
@@ -188,13 +278,6 @@ impl App {
             .ok()
             .filter(|p| (1..=8).contains(p))
             .ok_or("Players must be a number from 1 to 8.")?;
-        // This window has no rotation controls: the map picked here is the map played.
-        let picked = map_name(&self.map.selection_string().unwrap_or_else(|| s.map.clone()));
-        if s.choose_map(&picked) {
-            self.append_log(&format!(
-                "The map rotation was switched off: {picked} is played. Set up a rotation in the main window."
-            ));
-        }
         s.server_name = self.name.text().trim().to_string();
         s.password = self.password.text().trim().to_string();
         s.steam_user = self.steam_user.text().trim().to_string();
@@ -215,9 +298,7 @@ impl App {
                 .parse::<u32>()
                 .map_err(|_| "Start points must be a whole number (0 = normal start).")?
         };
-        s.sanitize();
-        server::validate_settings(&s).map_err(|e| e.to_string())?;
-        Ok(s)
+        Ok(())
     }
 
     fn may_close(&self) -> bool {
@@ -306,6 +387,8 @@ impl App {
             nwg::modal_error_message(&self.window, APP_TITLE, &e.to_string());
             return;
         }
+        self.show(&settings);
+        *self.on_disk.borrow_mut() = settings.clone();
         self.set_busy(true);
         self.append_log(&format!("--- {title} ---"));
         let tx = self.tx();
@@ -320,10 +403,7 @@ impl App {
             if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
                 let _ = tx.send(Msg::Error(e.to_string()));
             }
-            let port = Settings::load(&env.data_dir).port;
-            if port != settings.port {
-                let _ = tx.send(Msg::Port(port));
-            }
+            let _ = tx.send(Msg::SettingsFile);
             if let Ok(found) = crash::contained(|| refresh_msg(settings)) {
                 let _ = tx.send(found);
             }
@@ -697,7 +777,11 @@ impl App {
                     let _ = reply.send(nwg::modal_message(&self.window, &params) == nwg::MessageChoice::Yes);
                 }
                 Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
-                Msg::Port(port) => self.port.set_text(&port.to_string()),
+                Msg::SettingsFile => {
+                    if self.follow_file() {
+                        self.refresh();
+                    }
+                }
                 Msg::AskRetry(why, reply) => {
                     let why = why.replace('\n', "\r\n");
                     let params = nwg::MessageParams {
@@ -740,6 +824,7 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     app.tx = Some(tx);
     app.rx = Some(rx);
     app.last_port.set(settings.port);
+    *app.on_disk.borrow_mut() = settings.clone();
     *app.server_override.borrow_mut() = settings.server_dir.clone();
     *app.game_override.borrow_mut() = settings.game_dir.clone();
 
@@ -909,6 +994,7 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         bell.notice();
     };
     let mut seen = None;
+    let mut last_file = None;
     let look = move || {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
@@ -933,6 +1019,12 @@ fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
         };
         take_over.look(&mut care, &env.data_dir, &log);
         care.look(&env, &st, public.as_ref(), false, &log);
+        let file = Settings::read(&env.data_dir);
+        if file.is_some() && file != last_file {
+            let _ = tx.send(Msg::SettingsFile);
+            wake.notice();
+            last_file = file;
+        }
         true
     };
     std::thread::spawn(move || caretaker::keep_looking(say, look));

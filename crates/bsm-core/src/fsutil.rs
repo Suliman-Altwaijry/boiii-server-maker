@@ -121,14 +121,18 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> T {
     let Ok(bytes) = read(path) else {
         return T::default();
     };
-    // Some editors put an invisible mark in front of the text.
-    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    serde_json::from_slice(text).unwrap_or_else(|_| {
+    parse_json(&bytes).unwrap_or_else(|| {
         let mut kept = path.as_os_str().to_os_string();
         kept.push(".corrupt");
         let _ = fs::copy(path, kept);
         T::default()
     })
+}
+
+pub fn parse_json<T: DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    // Some editors put an invisible mark in front of the text.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    serde_json::from_slice(text).ok()
 }
 
 /// True for junctions and symbolic links (the entry itself, not its target).
