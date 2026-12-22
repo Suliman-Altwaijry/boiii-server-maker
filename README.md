@@ -82,7 +82,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 - asks for the port again every 10 minutes, and as soon as the network is back (a router forgets it when it restarts);
 - says when your internet address has changed and friends need a new invite.
 
-**You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm watch` does the same, or `bsm watch --background`.
+**You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm public` starts that program by itself. For a server that you started with `bsm start`, use `bsm watch --background`, or `bsm watch` to see what it does.
 
 **For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
 
@@ -115,7 +115,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe maps                                      # maps this PC can host
 .\bsm.exe setup --map zm_zod --port 27017           # prepare the server
 .\bsm.exe start --wait 180                          # start it, for home
-.\bsm.exe public                                    # start it, open to the internet
+.\bsm.exe public                                    # start it, open to the internet, and look after it
 .\bsm.exe firewall                                  # let friends at home through the Windows Firewall
 .\bsm.exe join                                      # the invite, and help if a friend cannot get in
 .\bsm.exe watch --background                        # start it again after a crash, without a window

@@ -22,6 +22,7 @@ Boiii Server Maker - command line
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
+                             It is looked after in the background until bsm stop
   bsm firewall               Let players through the Windows Firewall, for a server at
                              home too (bsm public does it as well). Windows asks for
                              your permission
@@ -29,7 +30,8 @@ Boiii Server Maker - command line
                              ends this, not the server): start it again after a crash,
                              keep the router port open, change workshop maps, keep
                              banned players out, and do what the Automation page of
-                             the window app says. The window app does the same.
+                             the window app says. The window app does the same,
+                             and so does bsm public.
                              --background: go on without this terminal
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
@@ -328,15 +330,23 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
         Err(e) => return missing_files(e),
     };
     println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
-    let Some(address) = &report.address else { return Ok(3) };
-    println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
-    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch --background.");
-    Ok(0)
+    if let Some(address) = &report.address {
+        println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
+    }
+    // Many routers close the port again after an hour or two when nobody asks.
+    println!();
+    match background::make_sure(&paths::exe_dir(), &env.data_dir) {
+        Ok(()) => {
+            println!("{} You can close this terminal. bsm stop ends it.", background::who(&env.data_dir))
+        }
+        Err(e) => println!("{e}\n{} bsm stop ends the server.", background::who(&env.data_dir)),
+    }
+    Ok(if report.address.is_some() { 0 } else { 3 })
 }
 
-/// Looks after the server until it is stopped on purpose.
 const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm start, or bsm public.";
 
+/// Looks after the server until it is stopped on purpose.
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     let mut care = Caretaker::that_stays_up();
@@ -610,6 +620,13 @@ fn run() -> Result<i32, Error> {
             public::close(&env, &log);
             // Another one if that was taken.
             env.settings.port = server::start(&env, &log)?.port;
+            let alone = || {
+                if !background::is_looked_after(&data) {
+                    println!(
+                        "After a crash it stays down, unless somebody looks after it: bsm watch --background"
+                    );
+                }
+            };
             if let Some(secs) = args.wait {
                 let time = Duration::from_secs(secs);
                 let st = if args.mend {
@@ -627,8 +644,12 @@ fn run() -> Result<i32, Error> {
                     let without = left_out::names(&parts);
                     println!("Start without {without}: bsm start --wait {secs} --mend");
                 }
+                if st.state == State::Running {
+                    alone();
+                }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
+            alone();
             Ok(0)
         }
         "watch" if args.unseen => watch_unseen(&data),
