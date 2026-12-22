@@ -25,7 +25,7 @@ mod thumbs;
 mod widgets;
 
 use actions::Action;
-use background::Message;
+use background::{Message, Seen};
 use bsm_core::content::{Item, Needed};
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -157,6 +157,8 @@ struct App {
     players_error: Option<String>,
     banned: Vec<Banned>,
     vitals: Option<Vitals>,
+    /// The server that this window saw last, until it is stopped on purpose.
+    seen: Option<Seen>,
     /// What the running server read when it was started.
     started_with: Option<Settings>,
     /// Mistakes in game scripts, with the script mod they belong to.
@@ -245,6 +247,7 @@ impl App {
             players_error: None,
             banned: rcon::banned(&data),
             vitals: None,
+            seen: None,
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),

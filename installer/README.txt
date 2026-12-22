@@ -281,6 +281,10 @@ Nobody can join then. The notice in the window says why, as far as BOIII says
 it: a mistake in a script, a crash, too much for the game (a big map with many
 mods), or a damaged file. Its buttons are the way out.
 
+If the server stays at "Starting", or closed by itself, the notice shows what
+BOIII warns about, for example a map or a file that is missing. A large
+Workshop map can take some minutes on a slow PC.
+
 A power cut or a full disk during setup can leave game files in the server
 folder with the right size but damaged content. Stop the server and press
 "Repair files" (command line: bsm setup --repair). It compares every game

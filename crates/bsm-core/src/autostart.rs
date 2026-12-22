@@ -82,10 +82,13 @@ pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
         ));
     }
     let status = server::wait_and_mend(env, server::LOADING_TIME, log)?;
-    match status.stopped_by {
-        Some(_) => Err(Error::Other(status.summary())),
-        None => Ok(()),
+    if status.stopped_by.is_some() {
+        return Err(Error::Other(status.summary()));
     }
+    if let Some(why) = status.closed(true).or(status.trouble(Duration::ZERO)) {
+        log(&why);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

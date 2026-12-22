@@ -496,9 +496,10 @@ fn or_get_server_files<T>(
 }
 
 fn setup_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, repair: bool) -> JobResult {
-    if repair && server::status(env).stopped_by.is_some() {
-        // Nobody can be on it, and it holds the files open. What ended the map
-        // is over then, also if it is gone already.
+    let status = server::status(env);
+    if repair && status.state != State::Running && (status.pid.is_some() || status.log.is_some()) {
+        // It has no map, and it holds the files open. What went wrong is over
+        // then, also if the server is gone already.
         server::stop(env, log)?;
     }
     let options = SetupOptions { repair, ..SetupOptions::default() };

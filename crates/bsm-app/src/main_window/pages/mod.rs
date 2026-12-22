@@ -9,7 +9,7 @@ use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
 use bsm_core::VERSION;
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod automation;
 mod cheats;
@@ -284,7 +284,11 @@ impl App {
                 }
             }
             State::Starting => {
-                let text = "Loading the map. This takes up to a minute.";
+                let text = match self.loading_for().as_secs() / 60 {
+                    0 => "Loading the map. This takes up to a minute.".to_string(),
+                    1 => "Loading the map, for a minute now.".into(),
+                    n => format!("Loading the map, for {n} minutes now."),
+                };
                 ui.add(egui::Label::new(RichText::new(text).color(INK).size(14.0)).truncate());
             }
             State::Stopped => {
@@ -386,6 +390,39 @@ impl App {
         });
     }
 
+    /// How long the server has been without a map, as far as this window saw it.
+    fn loading_for(&self) -> Duration {
+        self.seen.map(|seen| seen.silent.elapsed()).unwrap_or_default()
+    }
+
+    /// Says why the map may never come up, or that the server is gone, although
+    /// no error says so.
+    fn trouble_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        // Not for a server that this window never saw: the PC may have been
+        // switched off with it.
+        let (Some(status), Some(seen)) = (&self.status, self.seen) else { return };
+        let closed = status.closed(!seen.up);
+        let (icon, color, again) = match closed {
+            Some(_) => (icons::ERROR, BAD, "Start again"),
+            None => (icons::WARNING, WARN, "Restart"),
+        };
+        // From one map to the next it is silent as well, and has players.
+        let waited = self.loading_for();
+        let changing = seen.up && waited < Duration::from_secs(60);
+        let trouble = || status.trouble(waited).filter(|_| !changing);
+        let Some(text) = closed.or_else(trouble) else { return };
+        notice(ui, icon, &text, color, |ui| {
+            let idle = self.busy.is_none();
+            let hint = "Stops the server and looks for damaged and missing files.";
+            if button_if(ui, idle, icons::REPAIR, "Repair files").on_hover_text(hint).clicked() {
+                actions.push(Action::Repair);
+            }
+            if button_if(ui, idle, icons::RESTART, again).clicked() {
+                actions.push(Action::Restart);
+            }
+        });
+    }
+
     /// Names what the server goes without, because it ended the map before.
     fn left_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let names = self.left_out.iter().map(LeftOut::what).collect::<Vec<_>>().join(", ");
@@ -439,6 +476,7 @@ impl App {
         if let Some(culprit) = self.culprit() {
             return self.culprit_notice(ui, culprit, actions);
         }
+        self.trouble_notice(ui, actions);
         if !self.left_out.is_empty() {
             self.left_out_notice(ui, actions);
         }

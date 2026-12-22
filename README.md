@@ -133,6 +133,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Mod menu page.
 - **More than 4 players, game rules, script mods:** the scripts were checked with the parser from BOIII's script compiler, but have not run in the game yet. Workshop maps with scripts of their own may behave differently.
 - **"No map" or "Crashed" at the top of the window:** the server runs, but nobody can join. The notice below says why, as far as BOIII says it: a mistake in a script, a crash, too much for the game (a big map with many mods), or a damaged file. Its buttons are the way out.
+- **It stays at "Starting", or "The server closed by itself":** the notice shows what BOIII warns about, for example a map or a file that is missing. "Repair files" stops the server and replaces what is damaged or missing. A large Workshop map can take some minutes on a slow PC.
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
 - **Keyboard and screen readers:** the Tab key reaches everything in the window, and every control has a name for Narrator and other screen readers.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.

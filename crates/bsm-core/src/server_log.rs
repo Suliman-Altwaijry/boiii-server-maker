@@ -16,11 +16,29 @@ const MOST: u64 = 256 * 1024;
 /// that is decided. Only the first line counts: players can write into the log
 /// as well, but not before.
 pub fn bound_port(log: &Path) -> Option<u16> {
+    beginning(log)?.find_map(|line| line.trim().strip_prefix("[NET] Socket bound on port ")?.parse().ok())
+}
+
+/// What BOIII finds wrong with the set-up of a server when it starts, such as
+/// a map or a file that is missing. Without the line about the port:
+/// [`bound_port`] sees to that.
+pub fn setup_warnings(log: &Path) -> Vec<String> {
+    let mut warnings: Vec<String> = Vec::new();
+    for line in beginning(log).into_iter().flatten() {
+        let line = strip_colours(line.trim());
+        let Some(warning) = line.strip_prefix("[WARNING] ") else { continue };
+        if !warning.starts_with("Port ") && !warnings.iter().any(|known| known == warning) {
+            warnings.push(warning.to_string());
+        }
+    }
+    warnings
+}
+
+/// The first lines of a log.
+fn beginning(log: &Path) -> Option<impl Iterator<Item = String>> {
     let start = BufReader::new(fs::File::open(log).ok()?.take(MOST));
-    start.split(b'\n').map_while(|line| line.ok()).find_map(|line| {
-        let line = String::from_utf8_lossy(&line);
-        line.trim().strip_prefix("[NET] Socket bound on port ")?.parse().ok()
-    })
+    let lines = start.split(b'\n').map_while(|line| line.ok());
+    Some(lines.map(|line| String::from_utf8_lossy(&line).to_string()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +151,20 @@ fn heading(started: u64, clock: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boiii_says_what_is_wrong_with_the_set_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("server-1.log");
+        assert!(setup_warnings(&log).is_empty(), "no log yet");
+        let map = "Map 'zm_gone' was not found. Stock maps need their DLC installed, custom maps go in x";
+        let text = format!(
+            "arguments\r\n[WARNING] Port 27017 is already in use, so ...\r\n^3[WARNING] {map}\r\n\
+             [ Workshop ] WARNING: old\r\n[WARNING] {map}\r\n[WARNING] g_log is empty, so ...\r\n"
+        );
+        fs::write(&log, text).unwrap();
+        assert_eq!(setup_warnings(&log), [map, "g_log is empty, so ..."]);
+    }
     use std::io::Write;
 
     fn texts(lines: &[Line]) -> Vec<&str> {

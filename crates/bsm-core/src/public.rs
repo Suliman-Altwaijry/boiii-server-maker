@@ -552,13 +552,15 @@ fn load_map(env: &Env, findings: &mut Vec<(Level, String)>, log: &dyn Fn(&str)) 
         return Err(Error::Other(format!("The map did not load, so nobody can join. {}", culprit.explain())));
     }
     if status.state == State::Stopped {
-        return Err(Error::other(
-            "The server stopped while it was loading the map. The Log page and the logs folder may say why.",
+        let why = status.closed(true);
+        return Err(Error::Other(
+            why.unwrap_or_else(|| "The server was stopped before the map came up.".into()),
         ));
     }
     if status.state == State::Starting {
         let text = "The map is still loading. Players can join when the header says Running.";
         findings.push((Level::Info, text.into()));
+        findings.extend(status.trouble(Duration::ZERO).map(|why| (Level::Warn, why)));
     }
     let out = left_out::describe(&left_out::list(&env.data_dir, &env.settings));
     findings.extend(out.into_iter().map(|out| (Level::Warn, out)));

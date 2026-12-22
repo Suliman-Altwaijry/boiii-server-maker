@@ -244,6 +244,9 @@ fn print_status(env: &Env) -> State {
         println!("{out}");
     }
     println!("{}", st.summary());
+    if let Some(why) = st.trouble(Duration::ZERO) {
+        println!("{why}");
+    }
     if st.state == State::Running {
         for newer in newer::now(env) {
             println!("Note: {}", newer.explain());
@@ -532,6 +535,9 @@ fn run() -> Result<i32, Error> {
                     server::wait_until_running(&env, time)
                 };
                 println!("{}", st.summary());
+                if let Some(why) = st.trouble(time).or(st.closed(true)) {
+                    println!("{why}");
+                }
                 let out = left_out::list(&env.data_dir, &env.settings);
                 let parts = st.stopped_by.as_ref().map(|culprit| culprit.way_out(&out, &env.settings));
                 if let Some(parts) = parts.filter(|parts| !parts.is_empty() && !args.mend) {

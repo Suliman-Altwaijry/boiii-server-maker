@@ -42,6 +42,9 @@ pub struct Status {
     /// The mistake in a script, the crash or the error of the game that ended the map.
     /// Nobody can join until the server starts again.
     pub stopped_by: Option<Culprit>,
+    /// While no map is up, and when the server is gone without having been
+    /// stopped: what BOIII finds wrong with the set-up.
+    pub warnings: Vec<String>,
 }
 
 /// How a map ended.
@@ -142,7 +145,48 @@ impl Culprit {
     }
 }
 
+/// A map that takes longer than this to load may never come up.
+pub const LONG_LOADING: Duration = Duration::from_secs(3 * 60);
+
 impl Status {
+    /// Why there may never be a map, although no error has ended it. `waited`:
+    /// how long it has been loading.
+    pub fn trouble(&self, waited: Duration) -> Option<String> {
+        if self.state != State::Starting || self.stopped_by.is_some() {
+            return None;
+        }
+        let long = (waited >= LONG_LOADING)
+            .then(|| format!("The map is not loaded after {} minutes.", waited.as_secs() / 60));
+        match (long, self.boiii_warns()) {
+            (Some(long), None) => Some(format!(
+                "{long} A large Workshop map can need that on a slow PC. If nothing changes: restart the \
+                 server, repair the files, or try another map."
+            )),
+            (Some(long), Some(warns)) => Some(format!("{long} {warns}")),
+            (None, warns) => warns,
+        }
+    }
+
+    /// That the server is gone although nobody stopped it, when no error says
+    /// why. `loading`: no map had come up yet.
+    pub fn closed(&self, loading: bool) -> Option<String> {
+        if self.state != State::Stopped || self.stopped_by.is_some() || self.log.is_none() {
+            return None;
+        }
+        let when = if loading { " while it was loading the map" } else { "" };
+        let why = self.boiii_warns().unwrap_or_else(|| "The Log page has its last lines.".into());
+        Some(format!("The server closed by itself{when}. {why}"))
+    }
+
+    fn boiii_warns(&self) -> Option<String> {
+        let first = self.warnings.first()?;
+        let more = match self.warnings.len() - 1 {
+            0 => String::new(),
+            n => format!(" ({n} more on the Log page.)"),
+        };
+        Some(format!("BOIII warns: {first}{more}"))
+    }
+
     pub fn summary(&self) -> String {
         if let Some(culprit) = &self.stopped_by {
             let state = if culprit.how == How::Crash { "CRASHED" } else { "NO MAP" };
@@ -282,7 +326,16 @@ pub fn status(env: &Env) -> Status {
     let log = run.as_ref().map(|r| r.log.clone());
     let answer = pid.and_then(|_| ask(port, Duration::from_millis(700)));
     if let Some(info) = answer.filter(map_is_up) {
-        return Status { state: State::Running, pid, port, managed, info, log, stopped_by: None };
+        return Status {
+            state: State::Running,
+            pid,
+            port,
+            managed,
+            info,
+            log,
+            stopped_by: None,
+            warnings: Vec::new(),
+        };
     }
     let mistake = log.as_deref().and_then(script_errors::what_stopped_the_map);
     let crash = || Some(Culprit::of_crash(env, game_crash::find(log.as_deref()?, pid.is_none())?));
@@ -292,7 +345,12 @@ pub fn status(env: &Env) -> Status {
         Some(_) => (State::Starting, port),
         None => (State::Stopped, env.settings.port),
     };
-    Status { state, pid, port, managed, info: BTreeMap::new(), log, stopped_by }
+    let warnings = match &log {
+        // There is no log of a server that was stopped on purpose.
+        Some(log) => server_log::setup_warnings(log),
+        None => Vec::new(),
+    };
+    Status { state, pid, port, managed, info: BTreeMap::new(), log, stopped_by, warnings }
 }
 
 /// Whether players can join. The server answers a little before the first map

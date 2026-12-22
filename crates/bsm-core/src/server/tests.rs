@@ -1389,3 +1389,54 @@ fn a_stop_waits_for_the_start_of_another_program() {
     let waited = ours.join().unwrap();
     assert!(waited >= Duration::from_millis(400) && waited < Duration::from_secs(20), "{waited:?}");
 }
+
+#[test]
+fn a_map_that_never_comes_up_is_explained() {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    let loading = Status {
+        state: State::Starting,
+        pid: Some(1),
+        port: 27017,
+        managed: true,
+        info: BTreeMap::new(),
+        log: None,
+        stopped_by: None,
+        warnings: Vec::new(),
+    };
+    assert_eq!(loading.trouble(minutes(2)), None, "that is normal");
+    let text = loading.trouble(minutes(4)).unwrap();
+    assert!(text.starts_with("The map is not loaded after 4 minutes.") && text.contains("repair"), "{text}");
+
+    let warnings = vec!["Map 'zm_gone' was not found.".to_string(), "g_log is empty.".into()];
+    let warned = Status { warnings, ..loading };
+    let text = warned.trouble(minutes(0)).unwrap();
+    assert_eq!(text, "BOIII warns: Map 'zm_gone' was not found. (1 more on the Log page.)");
+    assert!(warned
+        .trouble(minutes(4))
+        .unwrap()
+        .starts_with("The map is not loaded after 4 minutes. BOIII warns"));
+    let up = Status { state: State::Running, ..warned };
+    assert_eq!(up.trouble(minutes(4)), None, "the map is up all the same");
+}
+
+#[test]
+fn a_server_that_closed_by_itself_is_told_from_one_that_was_stopped() {
+    let gone = Status {
+        state: State::Stopped,
+        pid: None,
+        port: 27017,
+        managed: false,
+        info: BTreeMap::new(),
+        log: Some("server-1.log".into()),
+        stopped_by: None,
+        warnings: Vec::new(),
+    };
+    let text = gone.closed(false).unwrap();
+    assert_eq!(text, "The server closed by itself. The Log page has its last lines.");
+    assert_eq!(gone.trouble(Duration::from_secs(600)), None, "nothing is loading any more");
+    let warned = Status { warnings: vec!["Map 'zm_gone' was not found.".into()], ..gone.clone() };
+    let text = warned.closed(true).unwrap();
+    assert!(text.contains("while it was loading the map. BOIII warns: Map 'zm_gone'"), "{text}");
+    assert_eq!(Status { log: None, ..gone.clone() }.closed(true), None, "stopped on purpose");
+    assert_eq!(Status { state: State::Starting, pid: Some(1), ..gone }.closed(true), None);
+}
