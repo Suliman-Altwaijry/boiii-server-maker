@@ -7,7 +7,6 @@
 use crate::actions::ask;
 use crate::shell::{call_for_attention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
-use bsm_core::arrivals;
 use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::departures::Departure;
@@ -20,6 +19,7 @@ use bsm_core::server::{self, CheckState, Env, Mended, Seen, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
+use bsm_core::visits::{self, Visit};
 use bsm_core::{
     antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
 };
@@ -63,6 +63,8 @@ pub enum Message {
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
     Newer(Vec<Newer>),
+    /// Who played here and when, the newest last.
+    Visits(Vec<Visit>),
     /// These players have just joined.
     Joined(String),
     /// Who left the server, and whether somebody tries to join too often.
@@ -177,6 +179,7 @@ impl App {
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
         let mut last_left = (Vec::new(), false);
+        let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -250,9 +253,13 @@ impl App {
                 last_newer = care.newer_versions().to_vec();
                 let _ = tx.send(Message::Newer(last_newer.clone()));
             }
+            if care.visits() != last_visits {
+                last_visits = care.visits().to_vec();
+                let _ = tx.send(Message::Visits(last_visits.clone()));
+            }
             let joined = care.take_arrivals();
             if !joined.is_empty() {
-                let _ = tx.send(Message::Joined(arrivals::names(&joined)));
+                let _ = tx.send(Message::Joined(visits::names(&joined)));
             }
             let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
             if left != last_left {
@@ -510,6 +517,7 @@ impl App {
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
+                Message::Visits(visits) => self.visits = visits,
                 Message::Joined(names) => self.toast(format!("{names} joined the game")),
                 Message::Departures(left, too_often) => (self.departures, self.too_often) = (left, too_often),
                 Message::Mended(mended) => {

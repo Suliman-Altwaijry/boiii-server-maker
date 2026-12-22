@@ -5,7 +5,6 @@
 //! Discord, does what the Automation page promises, and gets the server the new
 //! version of its Workshop map when Steam has it.
 
-use crate::arrivals::Arrivals;
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
 use crate::left_out::Part;
@@ -16,6 +15,7 @@ use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
+use crate::visits::{Visit, Visits};
 use crate::{boiii_version, content, crash, departures, fsutil, net, proc};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -89,7 +89,7 @@ pub struct Caretaker {
     scripts: Watch,
     versions: newer::Watch,
     departures: departures::Watch,
-    arrivals: Arrivals,
+    visits: Visits,
     /// Who joined since somebody asked.
     arrived: Vec<String>,
     /// The list of players could not be read when somebody had come.
@@ -165,14 +165,13 @@ impl Caretaker {
         // Who has come? The server is asked only when their number changes.
         let changed = count_players(status) != self.players.count || self.ask_again;
         let players = self.players.look(env, status, want_players || shown || changed, Some(log));
-        if let Some(Ok(players)) = &players {
-            for name in self.arrivals.look(players, Instant::now()) {
-                log(&format!("{name} joined the game."));
-                self.arrived.push(name);
-            }
+        let known = players.as_ref().and_then(|players| players.as_deref().ok());
+        for name in self.visits.look(&env.data_dir, known, autopilot::now()) {
+            log(&format!("{name} joined the game."));
+            self.arrived.push(name);
         }
         if let Some(players) = &players {
-            self.ask_again = players.is_err() || self.arrivals.unnamed;
+            self.ask_again = players.is_err() || self.visits.unnamed;
         }
         if let Some(Ok(players)) = &players {
             self.names = players.iter().map(|p| p.name.clone()).collect();
@@ -231,6 +230,11 @@ impl Caretaker {
     /// The names of those who joined since the last call.
     pub fn take_arrivals(&mut self) -> Vec<String> {
         std::mem::take(&mut self.arrived)
+    }
+
+    /// Who played here and when, the newest last.
+    pub fn visits(&self) -> &[Visit] {
+        self.visits.all()
     }
 
     /// Who left the server, the newest last.

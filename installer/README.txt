@@ -338,6 +338,11 @@ clock, perhaps behind the small arrow there. It names the map and the number
 of players. A click opens the window; a right-click offers "Copy invite" and
 "Stop server".
 
+Who was here
+------------
+Scores page, "Who was here" (or: bsm visitors): who played on your server in
+the last 30 days, when and for how long. Only this PC keeps the list.
+
 If a friend is suddenly gone
 ----------------------------
 The Host page says under the players who left in the last hour, and whether

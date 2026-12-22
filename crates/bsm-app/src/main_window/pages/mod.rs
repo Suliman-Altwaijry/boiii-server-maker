@@ -24,6 +24,8 @@ mod rules;
 mod scores;
 mod setup;
 
+pub(crate) use scores::Scores;
+
 pub use maps::Picker;
 
 const GO_PUBLIC_HINT: &str =

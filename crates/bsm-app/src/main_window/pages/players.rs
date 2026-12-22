@@ -7,7 +7,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
-use bsm_core::{autopilot, departures};
+use bsm_core::{autopilot, departures, visits};
 use eframe::egui::{self, RichText};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,6 +62,9 @@ impl App {
             let here = self.status.as_ref().map_or(0, count_players);
             let nobody = if self.limit_of_invite().is_some() { NOBODY_AT_HOME } else { NOBODY };
             muted(ui, if here > 0 { "Asking the server who is playing ..." } else { nobody });
+            if let Some(last) = visits::last_one(&self.visits).filter(|_| here == 0) {
+                muted(ui, &last);
+            }
         }
         if !self.players.is_empty() {
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {

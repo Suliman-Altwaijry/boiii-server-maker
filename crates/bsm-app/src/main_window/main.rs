@@ -42,6 +42,7 @@ use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
+use bsm_core::visits::Visit;
 use bsm_core::{autostart, content, crash, install, net, paths, sent_invite, update, APP_TITLE, VERSION};
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -226,6 +227,8 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// Who played here and when, the newest last.
+    visits: Vec<Visit>,
     /// Who left the server, the newest last.
     departures: Vec<Departure>,
     /// Somebody tries to join so often that BOIII does not listen.
@@ -274,7 +277,7 @@ struct App {
     map_search: String,
     preset_name: String,
     scores: Vec<Game>,
-    scores_by_player: bool,
+    scores_shown: pages::Scores,
     log_search: String,
     /// What the server said, and whether the Log page shows that (1) or what
     /// this program did (0).
@@ -348,6 +351,7 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            visits: Vec::new(),
             departures: Vec::new(),
             too_often: false,
             mended: None,
@@ -378,7 +382,7 @@ impl App {
             preset_name: String::new(),
             settings_error: None,
             scores: scores::best(scores::load(&data)),
-            scores_by_player: false,
+            scores_shown: pages::Scores::default(),
             log_search: String::new(),
             server_log: Vec::new(),
             log_view: 0,

@@ -10,7 +10,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     autostart, crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods,
-    sent_invite, server_log, steamcmd, update, Error,
+    sent_invite, server_log, steamcmd, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -59,6 +59,7 @@ Boiii Server Maker - command line
   bsm scripts again          Use again what was left out because it ended the map
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
+  bsm visitors               Show who played on the server in the last 30 days, and when
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
@@ -792,6 +793,18 @@ fn run() -> Result<i32, Error> {
                         p.perks
                     );
                 }
+            }
+            Ok(0)
+        }
+        "visitors" => {
+            let visits = visits::list(&data);
+            if visits.is_empty() {
+                println!(
+                    "Nobody yet. The window app, bsm watch or the part in the background notes who plays."
+                );
+            }
+            for visit in visits {
+                println!("  {:<20} {}", visit.name, visit.when());
             }
             Ok(0)
         }

@@ -6,7 +6,7 @@ use bsm_core::caretaker::{self, count_players, Caretaker};
 use bsm_core::server::{self, Env, State, Status};
 use bsm_core::settings::Settings;
 use bsm_core::tray::{self, Tray, Voice, Wish};
-use bsm_core::{arrivals, background, net, public, scores, sent_invite, Error, APP_TITLE};
+use bsm_core::{background, net, public, scores, sent_invite, visits, Error, APP_TITLE};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -60,7 +60,7 @@ pub fn watch(data: &Path, window_app: PathBuf) -> Result<i32, Error> {
         voice.say(&state);
         let new = care.take_arrivals();
         if !new.is_empty() && env.settings.tell_joins {
-            voice.tell(&format!("{} joined your server", arrivals::names(&new)), &state);
+            voice.tell(&format!("{} joined your server", visits::names(&new)), &state);
         }
         for error in errors.take() {
             voice.tell("Your server needs you", &error);
