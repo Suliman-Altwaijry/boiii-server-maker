@@ -5,6 +5,7 @@
 //! window and the user types the password (and approves Steam Guard) there.
 
 use crate::error::{io_ctx, Error, Result};
+use crate::plain_path;
 use crate::steam::{self, APP_BO3_SERVER, SERVER_EXE, SERVER_SUBDIR};
 use std::fs;
 use std::os::windows::process::CommandExt;
@@ -125,7 +126,10 @@ pub fn run_once(
     if installed_server(install_root).is_none() && !stopped_early(install_root) {
         crate::server::need_room(install_root, DOWNLOAD_SIZE, crate::fsutil::free_space(install_root))?;
     }
-    let args = arguments(install_root, user);
+    let args = arguments(&plain_path::for_steam(install_root), user);
+    let dir = steamcmd_exe.parent().map(plain_path::for_steam);
+    let program = dir.zip(steamcmd_exe.file_name()).map(|(dir, name)| dir.join(name));
+    let program = program.as_deref().unwrap_or(steamcmd_exe);
     let status = if own_window {
         let cmd = std::env::var_os("ComSpec")
             .map(PathBuf::from)
@@ -134,12 +138,12 @@ pub fn run_once(
         // cmd /c ""program" args & pause" : the outer quotes are removed by cmd.
         let line = format!(
             "/c \"\"{}\" {} & echo. & echo You can close this window. & pause\"",
-            steamcmd_exe.display(),
+            program.display(),
             args
         );
         std::process::Command::new(cmd).raw_arg(line).creation_flags(CREATE_NEW_CONSOLE).status()
     } else {
-        std::process::Command::new(steamcmd_exe).raw_arg(&args).status()
+        std::process::Command::new(program).raw_arg(&args).status()
     };
     io_ctx(status, "run", steamcmd_exe)?;
     Ok(installed_server(install_root))

@@ -10,6 +10,7 @@
 //! still has the last words of a server that crashed.
 
 use super::*;
+use crate::plain_path::Way;
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader};
 use std::os::windows::io::AsRawHandle;
@@ -86,10 +87,20 @@ pub(super) fn start_server(
     log: &dyn Fn(&str),
 ) -> Result<Started> {
     proc::keep_std_handles_private();
-    let order = Order { log: log_path, dir: &env.server_dir, exe, arguments: OsStr::new(arguments) };
+    let way = Way::to(&env.server_dir, log)?;
+    let readable = way.dir.join(CLIENT_EXE);
+    let order = Order {
+        log: log_path,
+        dir: &way.dir,
+        exe: &readable,
+        arguments: OsStr::new(arguments),
+        way: Some(&way),
+    };
     let asked = helper(&env.data_dir).and_then(|helper| {
         let mut command = Command::new(&helper);
         command.current_dir(&env.data_dir);
+        // The server gets it from there.
+        way.show(&mut command);
         order.give(command)
     });
     match asked {
@@ -109,6 +120,8 @@ struct Order<'a> {
     dir: &'a Path,
     exe: &'a Path,
     arguments: &'a OsStr,
+    /// None in the helper, which has it already.
+    way: Option<&'a Way>,
 }
 
 impl Order<'_> {
@@ -152,7 +165,11 @@ impl Order<'_> {
         // Until it has its console, BOIII writes here. For appending: the
         // helper writes there as well.
         let out = fs::File::options().create(true).append(true).open(self.log)?;
-        Command::new(self.exe) // full path on purpose
+        let mut server = Command::new(self.exe); // full path on purpose
+        if let Some(way) = self.way {
+            way.show(&mut server);
+        }
+        server
             .raw_arg(self.arguments)
             .current_dir(self.dir)
             .stdin(Stdio::null())
@@ -196,7 +213,7 @@ pub fn keep_output_if_asked() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let [asked, log, dir, exe, arguments] = &args[..] {
         if asked == ASKED {
-            Order { log: Path::new(log), dir: Path::new(dir), exe: Path::new(exe), arguments }
+            Order { log: Path::new(log), dir: Path::new(dir), exe: Path::new(exe), arguments, way: None }
                 .carry_out_and_listen();
             std::process::exit(0);
         }
@@ -430,8 +447,14 @@ mod tests {
         let parts: Vec<&str> = order.split('|').collect();
         let [log, exe, arguments] = parts[..] else { panic!("{order}") };
         let dir = std::env::temp_dir();
-        Order { log: Path::new(log), dir: &dir, exe: Path::new(exe), arguments: OsStr::new(arguments) }
-            .carry_out_and_listen();
+        Order {
+            log: Path::new(log),
+            dir: &dir,
+            exe: Path::new(exe),
+            arguments: OsStr::new(arguments),
+            way: None,
+        }
+        .carry_out_and_listen();
         std::process::exit(0); // before the test program adds anything
     }
 
@@ -459,7 +482,8 @@ mod tests {
              (for /l %i in (8001,1,12000) do @echo line %i)& set /p=last words<nul)>con\""
         );
         // Whatever output it is given, it opens the console, as BOIII does.
-        let order = Order { log: &log, dir: tmp.path(), exe: &shell, arguments: OsStr::new(&line) };
+        let order =
+            Order { log: &log, dir: tmp.path(), exe: &shell, arguments: OsStr::new(&line), way: None };
         let (mut helper, server) = order.give(a_helper(&order)).unwrap();
         assert!(proc::info(server.unwrap()).is_some());
         helper.wait().unwrap();
@@ -475,7 +499,13 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let (log, exe) = (tmp.path().join("server.log"), tmp.path().join("boiii.exe"));
         fs::write(&exe, "no program").unwrap();
-        let order = Order { log: &log, dir: tmp.path(), exe: &exe, arguments: OsStr::new("+set a \"b c\"") };
+        let order = Order {
+            log: &log,
+            dir: tmp.path(),
+            exe: &exe,
+            arguments: OsStr::new("+set a \"b c\""),
+            way: None,
+        };
         let (_, server) = order.give(a_helper(&order)).unwrap();
         // ERROR_BAD_EXE_FORMAT, or what older Windows says about it.
         assert!(matches!(server.unwrap_err().raw_os_error(), Some(193 | 216)));

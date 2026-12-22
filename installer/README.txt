@@ -341,6 +341,8 @@ What the server itself says:           logs\server-*.log in that folder
 Your own extra server settings:        <server folder>\zone\servermaker_custom.cfg
   (for your own admin tool, put  set rcon_password "..."  in there;
   otherwise the server gets a new random one at every start)
+Links for BOIII, only if it cannot read
+the name of your Windows account:       C:\ProgramData\BoiiiServerMaker
 
 Portable use: create an empty file named portable.txt next to
 BoiiiServerMaker.exe. Everything is then kept in a "data" folder beside the

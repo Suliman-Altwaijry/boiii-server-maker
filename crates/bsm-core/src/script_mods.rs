@@ -11,7 +11,7 @@ use crate::error::{io_ctx, Error, Result};
 use crate::left_out::{self, Part};
 use crate::server::{self, Env};
 use crate::settings::Settings;
-use crate::{fsutil, paths};
+use crate::{fsutil, paths, plain_path};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
@@ -109,9 +109,32 @@ fn files_below(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// BOIII ends at the start when it finds a file with a name that it cannot read.
+fn in_plain_letters(name: &str) -> String {
+    if plain_path::readable(name) {
+        return name.into();
+    }
+    let letter = |c: char| if c.is_ascii() { c.to_string() } else { format!("u{:x}", c as u32) };
+    name.chars().map(letter).collect()
+}
+
+/// Files in BOIII's script folders with a name that it cannot read. They were
+/// put there by hand.
+pub fn unreadable(env: &Env) -> Vec<PathBuf> {
+    let roots = [env.server_dir.join("boiii"), env.boiii_dir.join("data")];
+    let folders = roots.iter().flat_map(|root| ["scripts", "custom_scripts"].map(|tree| root.join(tree)));
+    let names = folders.flat_map(|folder| {
+        files_below(&folder)
+            .into_iter()
+            .filter(move |path| path.strip_prefix(&folder).is_ok_and(|p| !plain_path::readable(p)))
+    });
+    names.collect()
+}
+
 /// Where a file of a script mod belongs below the `boiii` folder; None for
 /// files that are no scripts for Zombies. Downloads come in every shape: a
-/// single script, a folder of them, or a whole `boiii` folder.
+/// single script, a folder of them, or a whole `boiii` folder. A name that
+/// BOIII cannot read is written in letters that it can.
 fn place_of(path: &Path) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_lowercase();
     if !matches!(extension.as_str(), "gsc" | "csc" | "gsh") {
@@ -120,7 +143,7 @@ fn place_of(path: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for part in path.components() {
         match part {
-            Component::Normal(name) => parts.push(name.to_str()?.to_string()),
+            Component::Normal(name) => parts.push(in_plain_letters(name.to_str()?)),
             Component::CurDir => {}
             // Never out of the folder.
             _ => return None,
@@ -544,6 +567,31 @@ mod tests {
         ] {
             assert_eq!(place_of(Path::new(from)).as_deref(), to, "{from}");
         }
+    }
+
+    #[test]
+    fn a_script_with_a_name_that_boiii_cannot_read_gets_another() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (data, server) = (tmp.path().join("data"), tmp.path().join("server"));
+        let source = tmp.path().join("🎮 pack.gsc");
+        write(&source, "init() {}");
+        let name = import(&data, &source).unwrap();
+        let mut env = Env::new(Settings::default(), data.clone(), Vec::new());
+        (env.server_dir, env.boiii_dir) = (server.clone(), tmp.path().join("boiii"));
+        env.settings.script_mods = vec![name];
+        install(&env, &|_| {}).unwrap();
+        let folder = server.join("boiii").join("custom_scripts").join("zm");
+        let names: Vec<String> =
+            fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert!(names.len() == 1 && names.iter().all(plain_path::readable), "{names:?}");
+        assert!(unreadable(&env).is_empty());
+
+        // By hand it goes past that.
+        for root in [&server.join("boiii"), &env.boiii_dir.join("data")] {
+            write(&root.join("custom_scripts").join("🎮.gsc"), "");
+        }
+        let expected = if plain_path::readable("🎮") { 0 } else { 2 };
+        assert_eq!(unreadable(&env).len(), expected);
     }
 
     #[test]

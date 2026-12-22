@@ -604,6 +604,13 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         return Err(damaged_error(&damaged));
     }
     install_scripts(env, log)?;
+    if let Some(script) = script_mods::unreadable(env).first() {
+        return Err(Error::Other(format!(
+            "BOIII cannot read all letters in the name of this script, and would end at the start:\r\n{}\r\nGive \
+             it a name with plain letters (a to z), then start the server again.",
+            script.display()
+        )));
+    }
     let announced = crate::public::is_announced(env);
     let console_password = write_config(env, &sel, log)?;
     let port = env.settings.port;

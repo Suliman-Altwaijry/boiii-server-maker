@@ -3,6 +3,7 @@
 //! UDP port, because the server already holds one.
 
 use crate::error::{io_ctx, Error, Result};
+use crate::plain_path::Way;
 use crate::server::{self, Env, CLIENT_EXE};
 use crate::{fsutil, net, proc};
 use std::io::Write;
@@ -94,9 +95,12 @@ pub fn launch(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Lau
     }
     proc::keep_std_handles_private();
     use std::os::windows::process::CommandExt;
-    let child = std::process::Command::new(&plan.exe) // full path on purpose
+    let way = Way::to(&plan.game_dir, log)?;
+    let mut game = std::process::Command::new(way.dir.join(CLIENT_EXE)); // full path on purpose
+    way.show(&mut game);
+    let child = game
         .raw_arg(client_arguments(plan.client_port))
-        .current_dir(&plan.game_dir)
+        .current_dir(&way.dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
