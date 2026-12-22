@@ -6,6 +6,7 @@
 //! and the tool's own data lives in the per-user app data folder.
 
 pub mod antivirus;
+pub mod arrivals;
 pub mod autopilot;
 pub mod autostart;
 pub mod background;
@@ -51,6 +52,7 @@ pub mod settings;
 pub mod signal;
 pub mod steam;
 pub mod steamcmd;
+pub mod tray;
 pub mod update;
 pub mod vdf;
 pub mod window_icon;

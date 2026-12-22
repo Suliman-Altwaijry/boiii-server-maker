@@ -77,6 +77,8 @@ pub struct Settings {
     pub discord_invite: bool,
     /// Ask GitHub once a day whether there is a newer version of this program.
     pub look_for_updates: bool,
+    /// Show a notification when somebody joins while no window is open.
+    pub tell_joins: bool,
     /// Restart the server once a day, at `restart_hour`, when nobody plays.
     pub daily_restart: bool,
     /// Hour of the day on this PC's clock, 0 to 23.
@@ -160,6 +162,7 @@ impl Settings {
             discord_webhook: d.discord_webhook,
             discord_invite: d.discord_invite,
             look_for_updates: d.look_for_updates,
+            tell_joins: d.tell_joins,
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
             stop_when_empty: d.stop_when_empty,
@@ -258,6 +261,7 @@ impl Default for Settings {
             discord_webhook: String::new(),
             discord_invite: false,
             look_for_updates: true,
+            tell_joins: true,
             daily_restart: false,
             restart_hour: 5,
             stop_when_empty: 0,

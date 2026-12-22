@@ -8,7 +8,7 @@ use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
-use bsm_core::{update, VERSION};
+use bsm_core::{tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -184,6 +184,7 @@ impl App {
             Tab::Host => self.look_at_startup(),
             Tab::Setup => self.refresh(ctx),
             Tab::Friends => self.look_at_firewall(ctx),
+            Tab::Automation => self.notifications_off = tray::notifications_are_off(),
             _ => {}
         }
     }

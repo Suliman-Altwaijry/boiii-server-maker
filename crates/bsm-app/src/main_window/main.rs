@@ -168,8 +168,9 @@ impl Dialog {
             title: "The server is still running".into(),
             text: format!(
                 "It can go on without this window. The program then looks after it in the background: it \
-                 starts the server again after a crash{port} and does what the Automation page says.\n\nTo \
-                 stop the server later, open this program again."
+                 starts the server again after a crash{port} and does what the Automation page says.\n\nAn \
+                 icon near the clock shows that it runs. Click it to open this program again; its menu \
+                 (right-click) can stop the server."
             ),
             yes: "Keep it running",
             no: Some("Stop the server"),
@@ -245,6 +246,8 @@ struct App {
     message: String,
     /// Windows opens this window at sign-in.
     starts_with_windows: bool,
+    /// Windows shows no notifications of any program.
+    notifications_off: bool,
     /// Tells the status poller that the player list is on screen.
     players_visible: Arc<AtomicBool>,
     /// Last server state seen, so state changes can be written to the log.
@@ -356,6 +359,7 @@ impl App {
             focus: None,
             message: String::new(),
             starts_with_windows: false,
+            notifications_off: false,
             players_visible: Arc::default(),
             last_state: None,
             log,

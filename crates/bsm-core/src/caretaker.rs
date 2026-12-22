@@ -5,6 +5,7 @@
 //! Discord, does what the Automation page promises, and gets the server the new
 //! version of its Workshop map when Steam has it.
 
+use crate::arrivals::Arrivals;
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
 use crate::left_out::Part;
@@ -88,6 +89,11 @@ pub struct Caretaker {
     scripts: Watch,
     versions: newer::Watch,
     departures: departures::Watch,
+    arrivals: Arrivals,
+    /// Who joined since somebody asked.
+    arrived: Vec<String>,
+    /// The list of players could not be read when somebody had come.
+    ask_again: bool,
     /// What was wrong with the settings file at the last look, and whether that was said.
     damage: Option<(String, bool)>,
     /// Parts that ended the map once and were given another chance, and when.
@@ -156,7 +162,18 @@ impl Caretaker {
             return None;
         }
         let shown = !env.settings.discord_webhook.is_empty();
-        let players = self.players.look(env, status, want_players || shown, Some(log));
+        // Who has come? The server is asked only when their number changes.
+        let changed = count_players(status) != self.players.count || self.ask_again;
+        let players = self.players.look(env, status, want_players || shown || changed, Some(log));
+        if let Some(Ok(players)) = &players {
+            for name in self.arrivals.look(players, Instant::now()) {
+                log(&format!("{name} joined the game."));
+                self.arrived.push(name);
+            }
+        }
+        if let Some(players) = &players {
+            self.ask_again = players.is_err() || self.arrivals.unnamed;
+        }
         if let Some(Ok(players)) = &players {
             self.names = players.iter().map(|p| p.name.clone()).collect();
         }
@@ -209,6 +226,11 @@ impl Caretaker {
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
         }
+    }
+
+    /// The names of those who joined since the last call.
+    pub fn take_arrivals(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.arrived)
     }
 
     /// Who left the server, the newest last.

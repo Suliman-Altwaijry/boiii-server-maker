@@ -197,6 +197,8 @@ and keep the server running.
 
 Restart every day   At the hour you choose, as soon as nobody is playing.
 Stop when empty     After the minutes you choose. Closes the router's port.
+Tell me when        A notification from the icon near the clock, while no
+somebody joins      window is open. Windows must have notifications on.
 Messages            One per line; they take turns while somebody plays.
 Discord             One message in a channel that always shows whether the
                     server is online, the map and the players. In Discord:
@@ -328,6 +330,13 @@ BOIII's own page: https://github.com/Ezz-lol/boiii-free/releases/latest
 If you do: Windows Security > Virus & threat protection > Protection history,
 choose the entry, then Actions > Allow or Restore. Start the server again
 afterwards. The antivirus program can stay on.
+
+The icon near the clock
+-----------------------
+While the server runs and no window is open, the program's icon is near the
+clock, perhaps behind the small arrow there. It names the map and the number
+of players. A click opens the window; a right-click offers "Copy invite" and
+"Stop server".
 
 If a friend is suddenly gone
 ----------------------------

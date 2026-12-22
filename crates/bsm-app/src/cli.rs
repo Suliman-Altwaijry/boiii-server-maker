@@ -1,5 +1,7 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
+mod unseen;
+
 use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
@@ -22,7 +24,8 @@ Boiii Server Maker - command line
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
-                             It is looked after in the background until bsm stop
+                             It is looked after in the background until bsm stop;
+                             an icon near the clock shows that it runs
   bsm firewall               Let players through the Windows Firewall, for a server at
                              home too (bsm public does it as well). Windows asks for
                              your permission
@@ -409,34 +412,6 @@ fn watch(data: &Path) -> Result<i32, Error> {
     Ok(0)
 }
 
-/// The same after the window was closed: without a console, and until a window
-/// opens again. What it does is written down for that one.
-fn watch_unseen(data: &Path) -> Result<i32, Error> {
-    let Some(duty) = background::on_duty(data) else { return Ok(1) };
-    let note = |line: &str| background::note(data, line);
-    let mut care = Caretaker::default();
-    let (mut last, mut gone) = (None, 0);
-    let mut game_log = scores::Follower::default();
-    caretaker::keep_looking(note, || {
-        if duty.is_touched() {
-            return false;
-        }
-        let env = Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
-        // A restart from somewhere else is a stop, and a start a moment later.
-        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
-        let status = server::status(&env);
-        if last.replace(status.state).is_some_and(|last| last != status.state) {
-            note(&status.summary());
-        }
-        care.look(&env, &status, public::current(&env).as_ref(), false, &note);
-        if env.settings.scoreboard && care.in_charge(data) {
-            let _ = game_log.import(&env.server_dir, &env.data_dir);
-        }
-        gone < 10
-    });
-    Ok(0)
-}
-
 /// The last `most` lines the server wrote, and what it writes from now on.
 /// An error: nobody reads this any more, as in `bsm log | more`.
 fn server_output(logs: &Path, most: usize, follow: bool) -> std::io::Result<()> {
@@ -689,13 +664,13 @@ fn run() -> Result<i32, Error> {
             alone();
             Ok(0)
         }
-        "watch" if args.unseen => watch_unseen(&data),
+        "watch" if args.unseen => unseen::watch(&data, window_app()),
         "watch" if args.background => {
             if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
                 return Err(Error::other(NOTHING_TO_WATCH));
             }
             background::start(&paths::exe_dir(), &data)?;
-            println!("The server is looked after in the background until it is stopped. The window app takes over when you open it.");
+            println!("The server is looked after in the background until it is stopped: see the icon near the clock. The window app takes over when you open it.");
             Ok(0)
         }
         "watch" => watch(&data),
