@@ -1,0 +1,46 @@
+# Pushing a version tag (v0.51.0) builds the installer and prepares a draft
+# release with it. Nothing is public until somebody presses "Publish release".
+name: Release draft
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # creates the draft release
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag is the version in Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+      - name: Install stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Run tests
+        run: cargo test --workspace --locked
+      - name: Build the installer and the portable zip
+        run: cargo xtask package
+      - name: Prepare the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum BoiiiServerMakerSetup.exe BoiiiServerMaker-portable.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+            --title "Boiii Server Maker ${GITHUB_REF_NAME#v}" \
+            BoiiiServerMakerSetup.exe BoiiiServerMaker-portable.zip SHA256SUMS.txt

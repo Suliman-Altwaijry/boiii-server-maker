@@ -10,7 +10,7 @@ How it works: `selftest-tail.gsc` is appended to a copy of the menu script and p
 | `run-selftest.ps1` | Sets up a map/mod, starts the server, waits for `finished`, prints the results. |
 | `run-list.ps1` | Mode 4: runs one list of actions and prints the bot's state trace. |
 | `rcon.ps1` | Sends console commands to the local server and prints the answers. |
-| `read-console.ps1` | Reads the text of the server's hidden console (compile and script errors show there). |
+| `read-console.ps1` | Reads the text of the server's hidden console (compile and script errors show there). `bsm start` puts the same text into the newest `logs\server-*.log`. |
 
 Before running them: build the project (`cargo build --release --locked`), set the environment variable `BSM_DATA_DIR` to a dedicated test folder, and note that the scripts use UDP port 27045 and the rcon password `bsmtest` (written into the test server's `servermaker_custom.cfg`). Use this only for a local test server, not a publicly accessible host.
 

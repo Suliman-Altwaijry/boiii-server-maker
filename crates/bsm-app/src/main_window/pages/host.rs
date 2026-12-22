@@ -1,35 +1,37 @@
-//! Host tab: map and mod, server details, rotation, saved games and presets.
+//! Host tab: first steps, players, map, server details, rotation, saved
+//! games and presets.
 
+use super::Picker;
 use crate::actions::Action;
-use crate::background::Message;
 use crate::theme::*;
-use crate::widgets::{card, field_label, muted, switch_row};
-use crate::{thumbs, App};
-use bsm_core::content::{Item, Kind};
-use bsm_core::saves::Save;
-use bsm_core::{paths, saves};
-use eframe::egui::{self, RichText, Rounding, Stroke};
-use std::path::PathBuf;
+use crate::widgets::*;
+use crate::{icons, App, Tab};
+use bsm_core::content::{self, Kind};
+use bsm_core::saves::{self, Save};
+use bsm_core::steam::ServerTool;
+use eframe::egui::{self, Color32, RichText, Rounding};
 
-const WORKSHOP_HINT: &str = "More maps and mods: subscribe in the Steam Workshop, let Steam finish, then \
-    press \"Check again\" on the Setup page. Friends need the same map or mod; the game offers the \
-    download when they join.";
+const ROTATION_HINT: &str = "Several maps one after another: when a game ends, the server loads the next \
+    map, and starts again at the top after the last.";
 
-const ROTATION_HINT: &str = "Play several maps one after another: when a game ends, the server loads \
-    the next map, and starts again at the top after the last. Leave it empty to stay on one map.";
-
-const SEVERAL_WORKSHOP_MAPS: &str = "Several workshop maps: joining players are only offered the download \
+const SEVERAL_WORKSHOP_MAPS: &str = "Several Workshop maps: joining players are only offered the download \
     of the map being played. They need the others already.";
 
-const TOOL_ROTATES_HINT: &str = "This rotation has a workshop map, so this program changes the map: when \
-    a game ends it restarts the server on the next one. Keep this window open. Players are dropped at \
-    the change and rejoin with the same invite.";
+const TOOL_ROTATES_HINT: &str = "This rotation has a Workshop map, so this program changes the map: when \
+    a game ends it restarts the server on the next one. Players are dropped at the \
+    change and rejoin with the same invite.";
 
 const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots 1-3), or let it save at \
     the start of every round. A save keeps the round, the power, and each player's points, weapons with \
     ammo, and perks. Doors, buildables and easter-egg progress are not saved.";
 
-const PICTURE_SIZE: egui::Vec2 = egui::vec2(288.0, 162.0);
+const START_HINT: &str = "After you sign in, this window opens and starts the server. If it was public when \
+    the PC went off, it is public again.";
+
+const MORE_PLAYERS_HINT: &str = "More than 4: a script on the server makes room, and players need no mod. \
+    Players 5 to 8 look like one of the four characters, and see their points in a line of their own.";
+
+const PICTURE_WIDTH: f32 = 304.0;
 
 /// How a row of the rotation list should move.
 enum RotationEdit {
@@ -40,169 +42,268 @@ enum RotationEdit {
 
 impl App {
     pub(crate) fn host_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        card(ui, "Map", |ui| self.map_card(ui, ctx));
-        card(ui, "Server", |ui| self.server_card(ui));
-        card(ui, "Map rotation", |ui| self.rotation_card(ui));
-        card(ui, "Saved games", |ui| self.saves_card(ui, actions));
-        card(ui, "Presets", |ui| self.presets_card(ui, actions));
+        if !self.settings.guide_done {
+            self.guide_card(ui, actions);
+        }
+        if self.running() || !self.banned.is_empty() {
+            card(ui, icons::FRIENDS, "Players", |ui| self.players_card(ui, actions));
+        }
+        card(ui, icons::MAP, "Map", |ui| self.map_card(ui, ctx, actions));
+        card(ui, icons::HOST, "Server", |ui| self.server_card(ui, actions));
+        self.rotation_card(ui, ctx);
+        card(ui, icons::SAVE, "Saved games", |ui| self.saves_card(ui, actions));
+        card(ui, icons::PRESET, "Presets", |ui| self.presets_card(ui, actions));
     }
 
-    fn map_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let maps = self.discovery.maps.clone();
-        let mods = self.discovery.mods.clone();
-        let current = maps.iter().find(|m| m.name == self.settings.map).cloned();
+    /// The way from a new PC to a game with friends, and how far it is done.
+    fn guide_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if !self.discovered {
+            return;
+        }
+        let ready = self.discovery.ready;
+        let map_there = self.discovery.maps.iter().any(|m| m.name == self.settings.map);
+        let map = self.discovery.map_title(&self.settings.map);
+        let running = self.running();
+        let joined = !self.players.is_empty();
+        let files = match self.discovery.tool {
+            _ if self.discovery.server_files => "Setup gets what is still missing.",
+            ServerTool::NotThere => "Free on Steam, about 5 GB. Needed once.",
+            ServerTool::Installing => "Steam is not done yet. This window tells you when it is.",
+            ServerTool::Installed => "Steam has them. Setup puts them in place.",
+        };
+        let files = if ready { "Free on Steam, about 5 GB. Needed once." } else { files };
+        let steps = [
+            (ready, "Get the server files", files.to_string()),
+            (map_there, "Pick a map", if map_there { map } else { "Choose what you want to play.".into() }),
+            (running, "Start the server", "Start server for your home, Go public for the internet.".into()),
+            (joined, "Invite your friends", "They paste one command into the game.".into()),
+        ];
+        let Some(current) = steps.iter().position(|(done, ..)| !done) else {
+            // Nobody needs a list of things that are done.
+            self.settings.guide_done = true;
+            return;
+        };
+        let mut hide = false;
+        card_with(
+            ui,
+            icons::STAR,
+            "First steps",
+            |ui| hide = button(ui, icons::CLOSE, "Hide").clicked(),
+            |ui| {
+                for (index, (done, title, hint)) in steps.iter().enumerate() {
+                    let now = current == index;
+                    ui.horizontal(|ui| {
+                        ui.set_height(34.0);
+                        let (icon, color, words) = match (done, now) {
+                            (true, _) => (icons::DONE, GOOD, "Done"),
+                            (_, true) => (icons::CONTINUE, ACCENT, "Next"),
+                            _ => (icons::TODO, MUTED, "Later"),
+                        };
+                        named(icon_label(ui, icon, "", 17.0, color), words);
+                        let title = RichText::new(*title).size(15.0);
+                        ui.label(if now { title.strong().color(Color32::WHITE) } else { title });
+                        muted(ui, hint);
+                        if !now {
+                            return;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| match index {
+                            0 if button(ui, icons::SETUP, "Open Setup").clicked() => {
+                                actions.push(Action::GoTo(Tab::Setup));
+                            }
+                            1 if button(ui, icons::MAP, "Choose").clicked() => {
+                                self.picker = Some(Picker::Map);
+                            }
+                            3 if button(ui, icons::COPY, "Copy invite").clicked() => {
+                                actions.push(Action::CopyInvite);
+                            }
+                            _ => {}
+                        });
+                    });
+                }
+            },
+        );
+        if hide {
+            self.settings.guide_done = true;
+        }
+    }
 
+    fn map_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let current = self.discovery.maps.iter().find(|m| m.name == self.settings.map).cloned();
+        let rotating = !self.settings.rotation.is_empty();
         ui.horizontal_top(|ui| {
+            let map = self.settings.map.clone();
+            let width = (ui.available_width() * 0.4).min(PICTURE_WIDTH);
+            self.map_picture(ui, ctx, &map, egui::vec2(width, width * 9.0 / 16.0));
+            ui.add_space(6.0);
             ui.vertical(|ui| {
-                ui.set_width(430.0);
-
-                field_label(ui, "Map");
-                let rotating = !self.settings.rotation.is_empty();
+                let title = self.discovery.map_title(&map);
+                ui.add(
+                    egui::Label::new(RichText::new(title).size(22.0).strong().color(Color32::WHITE))
+                        .truncate(),
+                );
+                ui.horizontal(|ui| match &current {
+                    Some(item) if item.kind == Kind::WorkshopMap => {
+                        chip(ui, icons::MOD, "Workshop map", MUTED);
+                        let hint =
+                            "Friends need this map too. BOIII offers them the download when they join.";
+                        if icon_button(ui, true, icons::OPEN, hint).clicked() {
+                            actions.push(Action::OpenWorkshop(item.id.clone()));
+                        }
+                    }
+                    Some(_) => match content::add_on(&map) {
+                        Some(add_on) => {
+                            chip(ui, icons::GAME, &format!("DLC: {add_on}"), MUTED)
+                                .on_hover_text("An add-on of the game. Every player needs it from Steam.");
+                        }
+                        None => {
+                            chip(ui, icons::GAME, "Official map", MUTED);
+                        }
+                    },
+                    None if self.discovered => {
+                        chip(ui, icons::WARNING, "Not on this PC", WARN);
+                    }
+                    None => {}
+                });
+                ui.add_space(4.0);
                 if rotating {
                     muted(ui, "A rotation is set below. The server starts on its first map.");
+                } else if button(ui, icons::SWAP, "Choose another map").clicked() {
+                    self.picker = Some(Picker::Map);
                 }
-                let shown = match &current {
-                    Some(map) => map.title.clone(),
-                    None => format!("{} (not installed)", self.settings.map),
-                };
-                ui.add_enabled_ui(!rotating, |ui| {
-                    egui::ComboBox::from_id_salt("map")
-                        .width(410.0)
-                        .height(360.0)
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            for map in &maps {
-                                let label = match map.kind {
-                                    Kind::WorkshopMap => format!("{}   (workshop)", map.title),
-                                    _ => map.title.clone(),
-                                };
-                                ui.selectable_value(&mut self.settings.map, map.name.clone(), label);
-                            }
-                        });
-                });
-                if maps.is_empty() && self.discovered {
+                if self.discovery.maps.is_empty() && self.discovered {
                     let text = "No Zombies maps found. Is Black Ops III with Zombies installed?";
                     ui.label(RichText::new(text).color(WARN));
                 }
-
                 ui.add_space(4.0);
-                field_label(ui, "Mod");
-                let shown = if self.settings.mod_id.is_empty() {
-                    "No mod".to_string()
-                } else {
-                    match mods.iter().find(|m| m.id == self.settings.mod_id) {
-                        Some(m) => m.title.clone(),
-                        None => format!("{} (not installed)", self.settings.mod_id),
+                ui.horizontal_wrapped(|ui| {
+                    let shown = self.workshop_mod_title().map(|title| short(&title));
+                    if button(ui, icons::MOD, &shown.unwrap_or_else(|| "No Workshop mod".into())).clicked() {
+                        actions.push(Action::GoTo(Tab::Mods));
                     }
-                };
-                egui::ComboBox::from_id_salt("mod").width(410.0).height(360.0).selected_text(shown).show_ui(
-                    ui,
-                    |ui| {
-                        ui.selectable_value(&mut self.settings.mod_id, String::new(), "No mod");
-                        for m in &mods {
-                            ui.selectable_value(&mut self.settings.mod_id, m.id.clone(), m.title.clone());
-                        }
-                    },
-                );
-                ui.add_space(2.0);
-                muted(ui, WORKSHOP_HINT);
+                    let scripts = self.settings.script_mods.len();
+                    if scripts > 0 {
+                        chip(ui, icons::DONE, &count(scripts, "script mod"), GOOD);
+                    }
+                });
             });
-
-            ui.add_space(8.0);
-            if let Some(map) = &current {
-                self.map_picture(ui, ctx, map);
-            }
         });
     }
 
-    /// The map's picture, or its name on a plain tile while there is none.
-    fn map_picture(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, map: &Item) {
-        let rounding = Rounding::same(10.0);
-        match self.picture(map, ctx) {
-            Some(path) => {
-                let uri = format!("file://{}", path.display().to_string().replace('\\', "/"));
-                ui.add(egui::Image::new(uri).fit_to_exact_size(PICTURE_SIZE).rounding(rounding));
-            }
-            None => {
-                let (rect, _) = ui.allocate_exact_size(PICTURE_SIZE, egui::Sense::hover());
-                let painter = ui.painter();
-                painter.rect(rect, rounding, FIELD, Stroke::NONE);
-                let font = egui::FontId::proportional(18.0);
-                painter.text(rect.center(), egui::Align2::CENTER_CENTER, &map.title, font, MUTED);
-            }
-        }
-    }
-
-    /// Picture for a map; starts making one for an official map the first time.
-    fn picture(&mut self, item: &Item, ctx: &egui::Context) -> Option<PathBuf> {
-        if let Some(known) = self.pictures.get(&item.name) {
-            return known.clone();
-        }
-        let data = paths::data_dir();
-        let existing = thumbs::existing(item, &data);
-        if existing.is_none() && item.kind == Kind::OfficialMap {
-            if let Some(game) = self.discovery.game_dir.clone() {
-                let (tx, name, ctx) = (self.tx.clone(), item.name.clone(), ctx.clone());
-                std::thread::spawn(move || {
-                    let made = thumbs::make_official(&name, &game, &data);
-                    let _ = tx.send(Message::Picture(name, made));
-                    ctx.request_repaint();
-                });
-            }
-        }
-        self.pictures.insert(item.name.clone(), existing.clone());
-        existing
-    }
-
-    fn server_card(&mut self, ui: &mut egui::Ui) {
+    fn server_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         egui::Grid::new("server").num_columns(2).spacing([14.0, 10.0]).show(ui, |ui| {
             ui.label("Name");
-            ui.add(egui::TextEdit::singleline(&mut self.settings.server_name).desired_width(360.0));
+            let name = egui::TextEdit::singleline(&mut self.settings.server_name).desired_width(360.0);
+            named(ui.add(name), "Name of the server");
             ui.end_row();
 
             ui.label("Password");
-            let password = egui::TextEdit::singleline(&mut self.settings.password)
-                .desired_width(220.0)
-                .hint_text("none: anyone can join");
-            ui.add(password);
+            ui.horizontal(|ui| {
+                let password = egui::TextEdit::singleline(&mut self.settings.password)
+                    .desired_width(220.0)
+                    .hint_text(example("none: anyone can join"));
+                named(ui.add(password), "Password");
+                if icon_button(ui, true, icons::KEY, "Think of a password that is easy to type").clicked() {
+                    actions.push(Action::NewPassword);
+                }
+            });
             ui.end_row();
 
-            ui.label("Players");
-            ui.add(egui::Slider::new(&mut self.settings.max_players, 1..=8));
+            ui.label("Room for");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for players in 1..=8u8 {
+                    let selected = self.settings.max_players == players;
+                    let color = if selected { Color32::WHITE } else { INK };
+                    let number = RichText::new(players.to_string()).color(color);
+                    let fill = if selected { ACCENT_BUTTON } else { FIELD };
+                    let tile = egui::Button::new(number).fill(fill).min_size(egui::vec2(34.0, 30.0));
+                    let tile = ui.add(tile);
+                    let words = format!("Room for {}", count(players.into(), "player"));
+                    tile.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, &words)
+                    });
+                    if tile.clicked() {
+                        self.settings.max_players = players;
+                    }
+                }
+                ui.add_space(4.0);
+                muted(ui, "players");
+            });
             ui.end_row();
 
             ui.label("UDP port");
             ui.horizontal(|ui| {
-                ui.add(egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1));
-                muted(ui, "Change it only if 27017 is taken. The game on this PC uses the next free port.");
+                let port = egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1);
+                named(ui.add(port), "UDP port");
+                muted_beside(ui, "If another program has it, the server takes the next free one.");
             });
             ui.end_row();
         });
+        if self.settings.max_players > 4 {
+            ui.add_space(2.0);
+            muted(ui, MORE_PLAYERS_HINT);
+        }
+        ui.add_space(6.0);
+        let mut on = self.starts_with_windows;
+        switch_row(ui, &mut on, "Start with Windows", START_HINT);
+        if on != self.starts_with_windows {
+            actions.push(Action::StartWithWindows(on));
+        }
     }
 
-    fn rotation_card(&mut self, ui: &mut egui::Ui) {
-        muted(ui, ROTATION_HINT);
-        let maps = self.discovery.maps.clone();
-        let title_of = |name: &str| match maps.iter().find(|m| m.name == name) {
-            Some(m) => m.title.clone(),
-            None => format!("{name} (not installed)"),
-        };
+    fn rotation_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let (mut add, mut clear) = (false, false);
+        let set = !self.settings.rotation.is_empty();
+        card_with(
+            ui,
+            icons::ROTATION,
+            "Map rotation",
+            |ui| {
+                add = button(ui, icons::ADD, "Add maps").clicked();
+                clear = set && button(ui, icons::CLOSE, "Clear").clicked();
+            },
+            |ui| {
+                muted(ui, ROTATION_HINT);
+                self.rotation_list(ui, ctx);
+            },
+        );
+        if add {
+            self.picker = Some(Picker::Rotation);
+        }
+        if clear {
+            self.settings.rotation.clear();
+        }
+    }
 
+    fn rotation_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut edit = None;
-        let count = self.settings.rotation.len();
-        for (i, name) in self.settings.rotation.iter().enumerate() {
+        let maps = self.settings.rotation.clone();
+        for (i, name) in maps.iter().enumerate() {
             ui.horizontal(|ui| {
+                ui.set_height(40.0);
                 ui.label(RichText::new(format!("{}.", i + 1)).color(MUTED));
-                ui.add_sized([300.0, 24.0], egui::Label::new(title_of(name)).truncate());
-                if ui.add_enabled(i > 0, egui::Button::new("Up")).clicked() {
-                    edit = Some(RotationEdit::Up(i));
+                self.map_picture(ui, ctx, name, egui::vec2(64.0, 36.0));
+                let there = self.discovery.maps.iter().any(|m| m.name == *name);
+                ui.label(self.discovery.map_title(name));
+                if !there && self.discovered {
+                    chip(ui, icons::WARNING, "Not on this PC", WARN);
                 }
-                if ui.add_enabled(i + 1 < count, egui::Button::new("Down")).clicked() {
-                    edit = Some(RotationEdit::Down(i));
-                }
-                if ui.button("Remove").clicked() {
-                    edit = Some(RotationEdit::Remove(i));
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 5.0;
+                    let title = self.discovery.map_title(name);
+                    let mut press = |enabled: bool, icon: char, what: &str| {
+                        named(icon_button(ui, enabled, icon, what), &format!("{what}: {title}")).clicked()
+                    };
+                    if press(true, icons::CLOSE, "Take it out") {
+                        edit = Some(RotationEdit::Remove(i));
+                    }
+                    if press(i + 1 < maps.len(), icons::DOWN, "Later") {
+                        edit = Some(RotationEdit::Down(i));
+                    }
+                    if press(i > 0, icons::UP, "Earlier") {
+                        edit = Some(RotationEdit::Up(i));
+                    }
+                });
             });
         }
         let rotation = &mut self.settings.rotation;
@@ -219,35 +320,12 @@ impl App {
             self.settings.map = first.clone();
         }
 
-        ui.horizontal(|ui| {
-            if self.rotation_pick.is_empty() {
-                self.rotation_pick = self.settings.map.clone();
-            }
-            egui::ComboBox::from_id_salt("rotation_add")
-                .width(300.0)
-                .height(360.0)
-                .selected_text(title_of(&self.rotation_pick))
-                .show_ui(ui, |ui| {
-                    for m in &maps {
-                        ui.selectable_value(&mut self.rotation_pick, m.name.clone(), m.title.clone());
-                    }
-                });
-            if ui.button("Add to rotation").clicked() && !self.rotation_pick.is_empty() {
-                // The first map added joins the map already chosen above.
-                if self.settings.rotation.is_empty() && self.rotation_pick != self.settings.map {
-                    self.settings.rotation.push(self.settings.map.clone());
-                }
-                self.settings.rotation.push(self.rotation_pick.clone());
-            }
-            if !self.settings.rotation.is_empty() && ui.button("Clear").clicked() {
-                self.settings.rotation.clear();
-            }
-        });
-
-        let is_workshop = |name: &String| maps.iter().any(|m| &m.name == name && m.kind == Kind::WorkshopMap);
-        let workshop_maps = self.settings.rotation.iter().filter(|n| is_workshop(n)).count();
+        let is_workshop = |name: &&String| {
+            self.discovery.maps.iter().any(|m| m.name == **name && m.kind == Kind::WorkshopMap)
+        };
+        let workshop_maps = self.settings.rotation.iter().filter(is_workshop).count();
         if workshop_maps > 1 {
-            ui.label(RichText::new(SEVERAL_WORKSHOP_MAPS).color(WARN).size(13.5));
+            icon_label(ui, icons::WARNING, SEVERAL_WORKSHOP_MAPS, 13.5, WARN);
         }
         if self.settings.rotation.len() > 1 && workshop_maps > 0 {
             muted(ui, TOOL_ROTATES_HINT);
@@ -256,16 +334,11 @@ impl App {
 
     fn saves_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         muted(ui, SAVES_HINT);
-        switch_row(
-            ui,
-            &mut self.settings.autosave,
-            "Autosave every round",
-            "Saves to the slot \"auto\". Applies at the next server start.",
-        );
+        switch_row(ui, &mut self.settings.autosave, "Autosave every round", "Saves to the slot \"auto\".");
         if !self.settings.continue_save.is_empty() {
             ui.horizontal(|ui| {
-                let text = format!("Next start continues from slot {}.", self.settings.continue_save);
-                ui.label(RichText::new(text).color(GOOD));
+                let text = format!("The next start continues from slot {}.", self.settings.continue_save);
+                icon_label(ui, icons::CONTINUE, &text, 15.0, GOOD);
                 if ui.small_button("New game instead").clicked() {
                     self.settings.continue_save.clear();
                 }
@@ -276,81 +349,84 @@ impl App {
         }
         for save in self.saves.clone() {
             self.save_row(ui, &save, actions);
-            ui.add_space(4.0);
+            ui.add_space(2.0);
         }
     }
 
     fn save_row(&self, ui: &mut egui::Ui, save: &Save, actions: &mut Vec<Action>) {
-        let map_title = self.discovery.map_title(&save.map);
-        egui::Frame::none()
-            .fill(FIELD)
-            .rounding(Rounding::same(10.0))
-            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let slot = match save.slot.as_str() {
-                        "auto" => "Autosave".to_string(),
-                        number => format!("Slot {number}"),
-                    };
-                    ui.label(RichText::new(slot).strong().color(ACCENT));
-                    ui.label(RichText::new(format!("Round {}", save.round)).size(17.0).strong());
-                    ui.label(map_title);
-                    if save.power {
-                        muted(ui, "power on");
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Delete").clicked() {
-                            actions.push(Action::DeleteSave(save.slot.clone()));
-                        }
-                        let chosen = self.settings.continue_save == save.slot;
-                        let label = if chosen { "Chosen" } else { "Continue" };
-                        if ui.add_enabled(!chosen, egui::Button::new(label)).clicked() {
-                            actions.push(Action::ContinueSave(save.slot.clone()));
-                        }
-                        muted(ui, &saves::age_text(save.when));
-                    });
-                });
-                for p in &save.players {
-                    let weapons = p.weapons.len();
-                    let line = format!(
-                        "{}   {} points   {weapons} weapon(s)   {} perk(s)",
-                        p.name, p.points, p.perks
-                    );
-                    muted(ui, &line);
+        inset(ui, |ui| {
+            ui.horizontal(|ui| {
+                let slot = match save.slot.as_str() {
+                    "auto" => "Autosave".to_string(),
+                    number => format!("Slot {number}"),
+                };
+                ui.label(RichText::new(&slot).strong().color(ACCENT));
+                ui.label(RichText::new(format!("Round {}", save.round)).size(17.0).strong());
+                ui.label(self.discovery.map_title(&save.map));
+                if save.power {
+                    muted(ui, "power on");
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let delete = icon_button(ui, true, icons::DELETE, "Delete this saved game");
+                    if named(delete, &format!("Delete the saved game: {slot}")).clicked() {
+                        actions.push(Action::DeleteSave(save.slot.clone()));
+                    }
+                    let chosen = self.settings.continue_save == save.slot;
+                    let label = if chosen { "Chosen" } else { "Continue" };
+                    let take = button_if(ui, !chosen, icons::CONTINUE, label);
+                    if named(take, &format!("{label}: {slot}")).clicked() {
+                        actions.push(Action::ContinueSave(save.slot.clone()));
+                    }
+                    muted(ui, &saves::age_text(save.when));
+                });
             });
+            for p in &save.players {
+                let (weapons, perks) = (count(p.weapons.len(), "weapon"), count(p.perks, "perk"));
+                muted(ui, &format!("{}   {} points   {weapons}   {perks}", p.name, p.points));
+            }
+        });
     }
 
     fn presets_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        muted(ui, "A preset remembers the map, the mod and the cheat switches.");
-        ui.horizontal(|ui| {
-            let names: Vec<String> = self.settings.presets.keys().cloned().collect();
-            let shown = if self.preset_pick.is_empty() { "Choose a preset" } else { &self.preset_pick };
-            egui::ComboBox::from_id_salt("preset").width(240.0).selected_text(shown.to_string()).show_ui(
-                ui,
-                |ui| {
-                    for name in &names {
-                        ui.selectable_value(&mut self.preset_pick, name.clone(), name);
-                    }
-                },
-            );
-            let picked = self.settings.presets.contains_key(&self.preset_pick);
-            if ui.add_enabled(picked, egui::Button::new("Load")).clicked() {
-                actions.push(Action::LoadPreset(self.preset_pick.clone()));
-            }
-            if ui.add_enabled(picked, egui::Button::new("Delete")).clicked() {
-                actions.push(Action::DeletePreset(self.preset_pick.clone()));
-            }
-        });
+        muted(ui, "A preset remembers the map, the rotation, the mods, the game rules and the cheats.");
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.preset_name)
-                .desired_width(240.0)
-                .hint_text("Name for the current choices");
-            ui.add(name);
-            if ui.button("Save as preset").clicked() {
+                .desired_width(260.0)
+                .hint_text(example("Name for the current choices"));
+            let name = named(ui.add(name), "Name for the new preset");
+            let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if button(ui, icons::SAVE, "Save as preset").clicked() || enter {
                 actions.push(Action::SavePreset);
             }
         });
+        let current = self.settings.to_preset();
+        for (name, preset) in &self.settings.presets {
+            egui::Frame::none()
+                .fill(WELL)
+                .rounding(Rounding::same(10.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 6.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).strong());
+                        muted(ui, &self.discovery.map_title(&preset.map));
+                        if !preset.script_mods.is_empty() {
+                            muted(ui, &count(preset.script_mods.len(), "script mod"));
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let delete = icon_button(ui, true, icons::DELETE, "Delete this preset");
+                            if named(delete, &format!("Delete the preset {name}")).clicked() {
+                                actions.push(Action::DeletePreset(name.clone()));
+                            }
+                            let used = *preset == current;
+                            let label = if used { "In use" } else { "Use" };
+                            let take = button_if(ui, !used, icons::DONE, label);
+                            if named(take, &format!("{label}: the preset {name}")).clicked() {
+                                actions.push(Action::LoadPreset(name.clone()));
+                            }
+                        });
+                    });
+                });
+        }
     }
 }

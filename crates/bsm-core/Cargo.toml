@@ -3,6 +3,7 @@ name = "bsm-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "Setup, launch and status logic for a Black Ops III BOIII dedicated server"
 
 [dependencies]
@@ -11,13 +12,28 @@ serde_json = "1"
 winreg = "0.52"
 junction = "1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+sha1 = "0.10"
 sha2 = "0.10"
 local-ip-address = "0.6"
+# Asks the home router to open the server's port (UPnP). Plain HTTP on the local network only.
+igd-next = { version = "0.18", default-features = false, features = ["io_sync"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
     "Win32_System_Console",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

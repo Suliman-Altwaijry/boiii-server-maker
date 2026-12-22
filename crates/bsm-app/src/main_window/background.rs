@@ -4,15 +4,28 @@
 //! settings and reports through [`Message`]s, which [`App::handle_messages`]
 //! applies at the start of the next frame.
 
-use crate::{App, Dialog, Discovery, Tab};
+use crate::actions::ask;
+use crate::shell::{call_for_attention, open_url};
+use crate::{App, Dialog, Discovery, Tab, Vitals};
+use bsm_core::background::TakeOver;
+use bsm_core::caretaker::{self, Caretaker, Players};
+use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
-use bsm_core::server::{self, CheckState, Env, State, Status};
+use bsm_core::newer::Newer;
+use bsm_core::public::{self, Opening};
+use bsm_core::script_errors::ScriptError;
+use bsm_core::server::{self, CheckState, Env, Mended, Seen, Status};
+use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
-use bsm_core::{content, paths, saves, scores, Error, APP_TITLE};
+use bsm_core::steam::ServerTool;
+use bsm_core::{
+    antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
+};
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// What a job returns; an error is shown to the user in a dialog.
 pub type JobResult = Result<(), Error>;
@@ -21,10 +34,41 @@ pub type JobResult = Result<(), Error>;
 pub enum Message {
     /// A line (or several) for the Log tab.
     Log(String),
+    /// What the server wrote.
+    ServerLog(Vec<Line>),
+    /// What the server answered to a command.
+    Answer(String),
     /// A fresh look at the PC finished.
     Discovered(Discovery),
     /// The status poller's latest view of the server.
     Status(Status),
+    /// The server was opened to the internet, or closed again.
+    Public(Option<Opening>),
+    /// Who is in the game, or why that cannot be told.
+    Players(Players),
+    /// Memory and age of the server process.
+    Vitals(Option<Vitals>),
+    /// What the running server was started with.
+    StartedWith(Option<Box<Settings>>),
+    /// What the server goes without, because it ended the map.
+    LeftOut(Vec<LeftOut>),
+    /// The internet address in the invite that the user copied, if the server
+    /// is not there any more.
+    OldInvite(Option<String>),
+    /// The newer version of this program, if there is one.
+    Update(Option<String>),
+    /// Maps and mods of the running server that have a newer version.
+    Newer(Vec<Newer>),
+    /// The server crashed and was started again.
+    Mended(Option<Mended>),
+    /// Mistakes in the scripts of the running server.
+    ScriptErrors(Vec<(ScriptError, Option<String>)>),
+    /// This PC joined or left a network.
+    Addresses(Vec<net::Addr>),
+    /// How far Steam is with the server files.
+    Tool(ServerTool),
+    /// The server files have come.
+    FilesCame,
     /// A job failed; shown as a dialog and logged.
     Error(String),
     /// A notice with a title, shown as a dialog.
@@ -41,10 +85,14 @@ pub enum Message {
     Scores(Vec<scores::Game>),
     /// The list of saved games changed.
     Saves(Vec<saves::Save>),
+    /// The server moved to this port, and it is saved already.
+    Port(u16),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
     Done,
+    /// Close the window; the server is stopped.
+    Close,
 }
 
 /// Looks at the PC: what is installed, what is missing, which maps and mods exist.
@@ -60,51 +108,128 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         checks,
         maps: content.maps,
         mods: content.mods,
+        script_mods: script_mods::list(&env.data_dir),
+        by_hand: script_mods::placed_by_hand(&env.server_dir),
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
         ready,
+        server_files: env.has_server_files(),
+        tool: ServerTool::find(&env.libraries),
     }
 }
 
 /// The Log tab keeps at most this many lines.
 const MAX_LOG_LINES: usize = 3000;
 
-/// How often the status poller looks at the server.
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
-
-/// Time the players get to see the end-of-game screen before the map changes.
-const GAME_OVER_PAUSE: Duration = Duration::from_secs(8);
-
-/// A rotation with workshop maps is switched by this program rather than the
-/// game (see [`server::tool_rotates`]): restart the server on the next map.
-fn advance_rotation(settings: Settings, tx: &Sender<Message>) {
-    let env = Env::discover(settings);
-    let selection = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id);
-    let tool_rotates = selection.map(|s| server::tool_rotates(&s)).unwrap_or(false);
-    if !tool_rotates || server::status(&env).state == State::Stopped {
-        return;
-    }
-    std::thread::sleep(GAME_OVER_PAUSE);
-    let log = |line: &str| {
-        let _ = tx.send(Message::Log(line.to_string()));
-    };
-    log("--- Game over: changing to the next map of the rotation ---");
-    if let Err(e) = server::next_map(&env, &log) {
-        log(&format!("ERROR: {e}"));
+/// Keeps memory bounded on servers that run for days.
+fn shorten<T>(log: &mut Vec<T>) {
+    if log.len() > MAX_LOG_LINES {
+        log.drain(..log.len() - MAX_LOG_LINES * 2 / 3);
     }
 }
 
 impl App {
+    /// The server was moved to another port, by something else than the box on
+    /// the Host page.
+    fn follow_port(&mut self, port: u16) {
+        if port != self.saved.port {
+            self.settings.port = port;
+            self.saved.port = port;
+        }
+    }
+
     /// Keeps the status header, saved games and scoreboard up to date for as
     /// long as the window is open.
     pub(crate) fn start_status_poller(&self, ctx: egui::Context) {
         let tx = self.tx.clone();
         let mut last_saves: Option<Vec<saves::Save>> = None;
-        std::thread::spawn(move || loop {
+        let mut last_open: Option<Opening> = None;
+        let mut last_old_invite = None;
+        let mut last_addresses = self.addresses.clone();
+        let mut care = Caretaker::default();
+        let mut take_over = TakeOver::default();
+        let mut last_players: Option<Players> = None;
+        let mut game_log = scores::Follower::default();
+        let mut last_vitals: Option<Vitals> = None;
+        let mut last_start: Option<Settings> = None;
+        let mut last_left_out = Vec::new();
+        let mut last_errors = 0;
+        let mut last_newer = Vec::new();
+        let mut last_mended = None;
+        let players_visible = self.players_visible.clone();
+        let mut look = move || {
             let data = paths::data_dir();
             let env = Env::new(Settings::load(&data), data, Vec::new());
-            if tx.send(Message::Status(server::status(&env))).is_err() {
-                break; // the window is gone
+            let status = server::status(&env);
+            if tx.send(Message::Status(status.clone())).is_err() {
+                return false; // the window is gone
+            }
+            let addresses = net::addresses();
+            if addresses != last_addresses {
+                let _ = tx.send(Message::Addresses(addresses.clone()));
+                last_addresses = addresses;
+            }
+            let open = public::current(&env);
+            if open != last_open {
+                let _ = tx.send(Message::Public(open.clone()));
+                last_open = open.clone();
+            }
+            let old_invite = sent_invite::outdated(&env, open.as_ref());
+            if old_invite != last_old_invite {
+                let _ = tx.send(Message::OldInvite(old_invite.clone()));
+                last_old_invite = old_invite;
+            }
+            let log = |line: &str| {
+                let _ = tx.send(Message::Log(line.to_string()));
+            };
+            take_over.look(&mut care, &env.data_dir, &log);
+            let players =
+                care.look(&env, &status, open.as_ref(), players_visible.load(Ordering::Relaxed), &log);
+            if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
+                let _ = tx.send(Message::Players(players.clone()));
+                last_players = Some(players);
+            }
+
+            // A restart moves the server when another program has taken its port.
+            let port = Settings::load(&env.data_dir).port;
+            if port != env.settings.port {
+                let _ = tx.send(Message::Port(port));
+            }
+
+            let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
+                let started = proc::since_1970(process.created);
+                proc::memory(process.pid).map(|memory| Vitals { memory, started })
+            });
+            if vitals != last_vitals {
+                let _ = tx.send(Message::Vitals(vitals));
+                last_vitals = vitals;
+            }
+            let start = vitals.and_then(|_| server::started_with(&env));
+            if start != last_start {
+                let _ = tx.send(Message::StartedWith(start.clone().map(Box::new)));
+                last_start = start;
+            }
+            let left_out = left_out::list(&env.data_dir, &env.settings);
+            if left_out != last_left_out {
+                let _ = tx.send(Message::LeftOut(left_out.clone()));
+                last_left_out = left_out;
+            }
+            if care.newer_versions() != last_newer {
+                last_newer = care.newer_versions().to_vec();
+                let _ = tx.send(Message::Newer(last_newer.clone()));
+            }
+            // Also by the part in the background, before this window was opened.
+            let mended = server::load_run(&env).and_then(|run| run.mended);
+            if mended != last_mended {
+                let _ = tx.send(Message::Mended(mended));
+                last_mended = mended;
+            }
+            let errors = care.script_errors();
+            if errors.len() != last_errors {
+                let owner = |e: &ScriptError| script_mods::owner(&env.server_dir, &e.file);
+                let errors = errors.iter().map(|e| (e.clone(), owner(e))).collect();
+                let _ = tx.send(Message::ScriptErrors(errors));
+                last_errors = care.script_errors().len();
             }
 
             // Saved games are written by the game; show new ones as they appear.
@@ -114,15 +239,87 @@ impl App {
                 last_saves = Some(saves);
             }
 
-            // Finished games the server wrote to its log go onto the scoreboard.
-            let finished_games = scores::import(&env.server_dir, &env.data_dir).unwrap_or(0);
-            if finished_games > 0 {
+            // Finished games the server wrote to its log go onto the scoreboard,
+            // if it is switched on.
+            if env.settings.scoreboard && game_log.import(&env.server_dir, &env.data_dir).unwrap_or(0) > 0 {
                 let _ = tx.send(Message::Scores(scores::best(scores::load(&env.data_dir))));
-                advance_rotation(env.settings.clone(), &tx);
             }
 
             ctx.request_repaint();
-            std::thread::sleep(POLL_INTERVAL);
+            true
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let log = |line: &str| drop(tx.send(Message::Log(line.to_string())));
+            caretaker::keep_looking(log, &mut look);
+        });
+    }
+
+    /// Looks once a day whether there is a newer version of this program.
+    pub(crate) fn start_update_look(&self, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || loop {
+            let data = paths::data_dir();
+            let found = crash::contained(|| {
+                let wanted = Settings::load(&data).look_for_updates && update::is_due(&data);
+                wanted.then(|| update::look(&data).ok()).flatten()
+            });
+            // Without an answer (no internet, perhaps) it is asked again later.
+            if let Ok(Some(version)) = found {
+                if tx.send(Message::Update(version)).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(Duration::from_secs(60 * 60));
+        });
+    }
+
+    /// While the server files are missing: looks whether Steam has them now.
+    pub(crate) fn start_steam_look(&self, ctx: egui::Context) {
+        let (tx, needs_files) = (self.tx.clone(), self.needs_files.clone());
+        std::thread::spawn(move || {
+            let mut before = None;
+            loop {
+                std::thread::sleep(Duration::from_secs(3));
+                if !needs_files.load(Ordering::Relaxed) {
+                    before = None;
+                    continue;
+                }
+                let Ok(tool) = crash::contained(ServerTool::look) else { continue };
+                if before == Some(tool) {
+                    continue;
+                }
+                let news = if tool.has_come(before) { Message::FilesCame } else { Message::Tool(tool) };
+                before = Some(tool);
+                if tx.send(news).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Reads what the server writes, while the Log page shows it.
+    pub(crate) fn start_server_log(&self, ctx: egui::Context) {
+        let (tx, visible) = (self.tx.clone(), self.server_log_visible.clone());
+        std::thread::spawn(move || {
+            let logs = Env::new(Settings::default(), paths::data_dir(), Vec::new()).logs_dir();
+            let mut follower = server_log::Follower::default();
+            loop {
+                std::thread::sleep(Duration::from_millis(250));
+                if !visible.load(Ordering::Relaxed) {
+                    continue;
+                }
+                let lines = crash::contained(|| follower.look(&logs)).unwrap_or_default();
+                if lines.is_empty() {
+                    continue;
+                }
+                if tx.send(Message::ServerLog(lines)).is_err() {
+                    return; // the window is gone
+                }
+                ctx.request_repaint();
+            }
         });
     }
 
@@ -161,10 +358,19 @@ impl App {
                 let _ = log_tx.send(Message::Log(line.to_string()));
                 log_ctx.request_repaint();
             };
-            if let Err(e) = job(&env, &log, &tx) {
-                let _ = tx.send(Message::Error(e.to_string()));
+            match crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
+                Err(Error::Blocked(why)) => {
+                    log(&format!("ERROR: {why}"));
+                    if ask(&tx, &ctx, antivirus::TITLE, why.replace("\r\n", "\n"), "Open Windows Security") {
+                        open_url(antivirus::HISTORY);
+                    }
+                }
+                Err(e) => drop(tx.send(Message::Error(e.to_string()))),
+                Ok(()) => {}
             }
-            let _ = tx.send(Message::Discovered(scan_pc(settings)));
+            if let Ok(found) = crash::contained(|| scan_pc(settings)) {
+                let _ = tx.send(Message::Discovered(found));
+            }
             let _ = tx.send(Message::Done);
             ctx.request_repaint();
         });
@@ -183,10 +389,16 @@ impl App {
                     for l in line.replace("\r\n", "\n").split('\n') {
                         self.log.push(l.to_string());
                     }
-                    // Keep memory bounded on servers that run for days.
-                    if self.log.len() > MAX_LOG_LINES {
-                        self.log.drain(..MAX_LOG_LINES / 3);
-                    }
+                    shorten(&mut self.log);
+                }
+                Message::ServerLog(lines) => {
+                    self.server_log.extend(lines);
+                    shorten(&mut self.server_log);
+                }
+                Message::Answer(text) => {
+                    let _ = self.tx.send(Message::Log(text.clone()));
+                    let tone = if text.starts_with("ERROR") { Tone::Bad } else { Tone::Plain };
+                    self.server_log.extend(text.lines().map(|l| Line { text: l.to_string(), tone }));
                 }
                 Message::Discovered(discovery) => {
                     // First look: send a PC that is not set up yet to the Setup page.
@@ -194,24 +406,76 @@ impl App {
                         self.tab = Tab::Setup;
                     }
                     self.discovered = true;
+                    self.needs_files.store(!discovery.server_files, Ordering::Relaxed);
                     self.discovery = discovery;
                 }
                 Message::Status(status) => {
-                    if self.last_state != Some(status.state) {
-                        if self.last_state.is_some() {
+                    self.seen = Seen::next(self.seen, &status, Instant::now());
+                    let known = self.status.as_ref().and_then(|s| s.stopped_by.as_ref());
+                    let ended = status.stopped_by.is_some() && status.stopped_by.as_ref() != known;
+                    if self.last_state != Some(status.state) || ended {
+                        if self.last_state.is_some() || ended {
                             self.log.push(status.summary());
+                        }
+                        let report = status.stopped_by.as_ref().and_then(|c| c.report.as_ref());
+                        if let Some(report) = report.filter(|_| ended) {
+                            self.log.push(format!("BOIII's report about it: {}", report.display()));
                         }
                         self.last_state = Some(status.state);
                     }
                     self.status = Some(status);
                 }
+                Message::Public(open) => self.public = open,
+                Message::OldInvite(address) => self.old_invite = address,
+                Message::Vitals(vitals) => self.vitals = vitals,
+                Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
+                Message::LeftOut(left_out) => self.left_out = left_out,
+                Message::Newer(newer) => self.newer = newer,
+                Message::Mended(mended) => {
+                    if mended.is_some() {
+                        call_for_attention(self.window);
+                    }
+                    self.mended = mended;
+                }
+                Message::Update(version) => self.update = version,
+                Message::ScriptErrors(errors) => {
+                    if errors.len() > self.script_errors.len() {
+                        self.toast("A script has a mistake. The Mods page says which one");
+                    }
+                    self.script_errors = errors;
+                }
+                Message::Addresses(addresses) => self.addresses = addresses,
+                Message::Players(Ok(players)) => (self.players, self.players_error) = (players, None),
+                Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),
                 Message::Error(e) => {
                     self.log.push(format!("ERROR: {e}"));
+                    call_for_attention(self.window);
                     self.dialog = Some(Dialog::notice("That did not work", e));
                 }
-                Message::Info(title, text) => self.dialog = Some(Dialog::notice(title, text)),
+                Message::Info(title, text) => {
+                    call_for_attention(self.window);
+                    self.dialog = Some(Dialog::notice(title, text));
+                }
                 Message::AskYesNo { title, text, yes, no, reply } => {
-                    self.dialog = Some(Dialog { title, text, yes, no: Some(no), reply: Some(reply) })
+                    call_for_attention(self.window);
+                    self.dialog =
+                        Some(Dialog { title, text, yes, no: Some(no), cancel: false, reply: Some(reply) });
+                }
+                Message::Tool(tool) if tool == self.discovery.tool => {}
+                // The checklist says how far it is.
+                Message::Tool(tool) => {
+                    self.discovery.tool = tool;
+                    self.refresh(ctx);
+                }
+                Message::FilesCame => {
+                    call_for_attention(self.window);
+                    // Somebody who read that the files are missing, and went to
+                    // Steam, has left that notice open.
+                    if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
+                        self.dialog = None;
+                    }
+                    self.files_came = true;
+                    self.refresh(ctx);
                 }
                 Message::Clipboard(text) => ctx.copy_text(text),
                 Message::NetFindings(findings) => {
@@ -226,12 +490,18 @@ impl App {
                     self.scores = games;
                     self.toast("A finished game was added to the scoreboard");
                 }
+                Message::Port(port) => self.follow_port(port),
                 Message::GoTo(tab) => self.tab = tab,
+                Message::Close => {
+                    self.close_anyway = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Message::Done => {
                     // The server start uses up "continue from save"; take that from the file.
                     let disk = Settings::load(&paths::data_dir());
                     self.settings.continue_save = disk.continue_save.clone();
                     self.saved.continue_save = disk.continue_save;
+                    self.follow_port(disk.port);
                     self.busy = None;
                     self.net_check_running = false;
                 }

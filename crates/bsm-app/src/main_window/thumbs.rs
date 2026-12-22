@@ -5,7 +5,7 @@
 //!   movie in the game's `video` folder, through the same Windows service
 //!   that makes Explorer's thumbnails, and cached in the data folder.
 //!
-//! Nothing is bundled or downloaded.
+//! No picture is bundled or downloaded.
 
 use bsm_core::content::{Item, Kind};
 use std::ffi::c_void;

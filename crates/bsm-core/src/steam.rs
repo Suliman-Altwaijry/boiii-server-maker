@@ -13,9 +13,13 @@ pub const SERVER_SUBDIR: &str = "UnrankedServer";
 pub const SERVER_EXE: &str = "BlackOps3_UnrankedDedicatedServer.exe";
 
 /// Steam install folders recorded in the registry (per-user and machine-wide).
+/// `BSM_STEAM_DIR` replaces them for trials.
 pub fn steam_roots() -> Vec<PathBuf> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
+    if let Some(other) = std::env::var_os("BSM_STEAM_DIR") {
+        return vec![other.into()];
+    }
     let mut out = Vec::new();
     let mut add = |hive, key: &str, value: &str| {
         if let Ok(k) = RegKey::predef(hive).open_subkey(key) {
@@ -100,6 +104,62 @@ pub fn find_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Where Steam notes down an app of a library, and how far its install is.
+pub fn manifest(library: &Path, app_id: u32) -> PathBuf {
+    library.join("steamapps").join(format!("appmanifest_{app_id}.acf"))
+}
+
+/// Folder of an app that Steam has begun to install and not finished.
+pub fn unfinished_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
+    const UNINSTALLED: u32 = 1;
+    const FULLY_INSTALLED: u32 = 4;
+    libraries.iter().find_map(|lib| {
+        let apps = lib.join("steamapps");
+        let text = fs::read_to_string(manifest(lib, app_id)).ok()?;
+        let state: u32 = vdf::acf_value(&text, "StateFlags")?.parse().ok()?;
+        let unfinished = state > UNINSTALLED && state & FULLY_INSTALLED == 0;
+        unfinished.then(|| apps.join("common").join(vdf::acf_installdir(&text).unwrap_or_default()))
+    })
+}
+
+/// How far Steam is with the dedicated server tool.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ServerTool {
+    #[default]
+    NotThere,
+    Installing,
+    Installed,
+}
+
+impl ServerTool {
+    pub fn find(libraries: &[PathBuf]) -> ServerTool {
+        // First, because the files of an unfinished install can be there already.
+        if unfinished_app(libraries, APP_BO3_SERVER).is_some() {
+            ServerTool::Installing
+        } else if find_steam_server(libraries).is_some() {
+            ServerTool::Installed
+        } else {
+            ServerTool::NotThere
+        }
+    }
+
+    /// Asks Steam's own notes only, and no other drives: quick enough to be
+    /// repeated all the time.
+    pub fn look() -> ServerTool {
+        ServerTool::find(&libraries_from_roots(&steam_roots()))
+    }
+
+    /// Steam has finished since the look before.
+    pub fn has_come(self, before: Option<ServerTool>) -> bool {
+        self == ServerTool::Installed && before.is_some_and(|before| before != self)
+    }
+}
+
+/// The Steam client is on this PC, and can be asked to install something.
+pub fn has_client() -> bool {
+    steam_roots().iter().any(|root| root.join("steam.exe").is_file())
 }
 
 pub fn is_game_dir(p: &Path) -> bool {
@@ -203,5 +263,53 @@ mod tests {
         assert!(libs.is_empty());
         assert_eq!(find_game(&libs), None);
         assert_eq!(find_steam_server(&libs), None);
+    }
+
+    #[test]
+    fn the_server_tool_comes_from_steam() {
+        use ServerTool::*;
+        let tmp = tempfile::tempdir().unwrap();
+        mk_lib(tmp.path());
+        let libs = [tmp.path().to_path_buf()];
+        let apps = tmp.path().join("steamapps");
+        let note = |flags: u32| {
+            let text = format!("\"AppState\"\n{{\n\"StateFlags\" \"{flags}\"\n\"installdir\" \"Tool\"\n}}");
+            fs::write(apps.join("appmanifest_545990.acf"), text).unwrap();
+        };
+        assert_eq!(ServerTool::find(&libs), NotThere);
+        note(1026);
+        assert_eq!(ServerTool::find(&libs), Installing);
+        // Steam moves the files into place before it is done with them.
+        let folder = apps.join("common").join("Tool").join(SERVER_SUBDIR);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(SERVER_EXE), b"x").unwrap();
+        assert_eq!(ServerTool::find(&libs), Installing);
+        note(4);
+        assert_eq!(ServerTool::find(&libs), Installed);
+
+        assert!(Installed.has_come(Some(Installing)));
+        assert!(Installed.has_come(Some(NotThere)), "between two looks");
+        assert!(!Installed.has_come(Some(Installed)), "said already");
+        assert!(!Installed.has_come(None), "it was there before this window");
+        assert!(!Installing.has_come(Some(NotThere)));
+    }
+
+    #[test]
+    fn an_install_that_steam_has_not_finished() {
+        let tmp = tempfile::tempdir().unwrap();
+        mk_lib(tmp.path());
+        let libs = [tmp.path().to_path_buf()];
+        let state = |flags: &str| {
+            let text = format!("\"AppState\"\n{{\n{flags}\"installdir\" \"Server\"\n}}");
+            fs::write(tmp.path().join("steamapps").join("appmanifest_545990.acf"), text).unwrap();
+            unfinished_app(&libs, APP_BO3_SERVER)
+        };
+        assert_eq!(unfinished_app(&libs, APP_BO3_SERVER), None);
+        let folder = tmp.path().join("steamapps").join("common").join("Server");
+        assert_eq!(state("\"StateFlags\" \"1026\"\n"), Some(folder), "downloading");
+        assert_eq!(state("\"StateFlags\" \"4\"\n"), None, "installed");
+        assert_eq!(state("\"StateFlags\" \"6\"\n"), None, "installed, and an update is waiting");
+        assert_eq!(state("\"StateFlags\" \"1\"\n"), None, "uninstalled");
+        assert_eq!(state(""), None, "not said");
     }
 }

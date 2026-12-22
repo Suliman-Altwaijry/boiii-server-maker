@@ -6,11 +6,19 @@
 
 **Set up, host, and manage Black Ops III Zombies dedicated servers on Windows.**
 
-A Rust desktop app for the BOIII client: discover your Steam installation, choose a map, and start a server from one interface. Includes a classic fallback interface and a command-line tool for scripting.
+A desktop app for the BOIII client. Pick a map, press **Go public**, and send your friends the invite. The app sets up the server, opens the way in, and starts the server again if it crashes. Up to 8 players, weapon sets and script mods run on the server: friends need only the game, BOIII and the map.
 
 **Version:** 0.51.0 · **Platform:** Windows 10/11 (64-bit) · **License:** [MIT](LICENSE)
 
-[Quick start](#quick-start) · [Build from source](#build-from-source) · [User guide](installer/README.txt) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [Going public](#going-public) · [Troubleshooting](#limitations-and-troubleshooting) · [User guide](installer/README.txt) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
+
+![The Host page: a running server with five of eight players, and the buttons Stop server, Go public, Play and Copy invite](docs/images/host.png)
+
+| Game rules | Script mods | Scoreboard |
+| --- | --- | --- |
+| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games](docs/images/scores.png)](docs/images/scores.png) |
+
+<sub>Pictures of the real window with a test server and made-up players.</sub>
 
 > No game files or BOIII client binaries are included in this repository or installer. Setup uses your own Black Ops III installation and the Steam dedicated server tool. This independent project is not affiliated with Activision, Treyarch, Valve, or the BOIII project.
 
@@ -18,16 +26,21 @@ A Rust desktop app for the BOIII client: discover your Steam installation, choos
 
 | Feature | What you can do |
 | --- | --- |
-| Automatic setup | Discover Steam libraries, prepare server files, and generate configuration. Install missing server files through Steam or SteamCMD. |
-| Server controls | Start, stop, check status, repair files, and launch the game on the same PC. |
-| Maps and mods | Select installed official Zombies maps and subscribed Workshop content. Workshop folders are linked instead of copied. |
-| Map rotation | Configure multiple maps and save map, mod, and gameplay presets. |
-| In-game menu | Manage weapons, perks, points, power-ups, movement, zombies, and player actions. Optionally restrict access by player name. |
-| Save and continue | Use three manual save slots or round autosaves; restore supported player and world state after restarting. |
-| Scoreboard | Review finished games by round and player statistics. |
-| Playing with friends | Copy connection commands, add Favorites, configure a tunnel address, and inspect network connectivity. |
+| **One-click public server** | **Go public** starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says what to do when no way in can be opened. |
+| **Keeps running** | Starts the server again when it crashes or stops answering, also with the window closed, and, if you switch on **Start with Windows**, after a reboot. Says what happened when you come back. |
+| **5 to 8 players** | More than the game's four, with a script on the server. Players need no mod. |
+| **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands and more, all on the server. |
+| **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
+| **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. Gets missing server files through Steam or SteamCMD. |
+| **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
+| **Players** | See who is in the game, kick or ban somebody, and send everybody a message. |
+| **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You can limit it to certain player names. |
+| **Save and continue** | Three save slots and an autosave every round bring back the round and the players after a restart. |
+| **Scoreboard** | Finished games, and a ranking of the players of all of them. |
+| **Automation** | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
+| **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
 
-The app does not change firewall or router settings. Network checks explain what needs to be allowed.
+Only **Go public** changes firewall or router settings, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
 
 ## Requirements
 
@@ -38,37 +51,86 @@ The app does not change firewall or router settings. Network checks explain what
 
 ## Quick start
 
-If a release is available, download `BoiiiServerMakerSetup.exe` from this repository's **Releases** section and run it. The installer runs per user without administrator rights. It is not code-signed, so Windows SmartScreen may display a warning. If no release is published yet, [build from source](#build-from-source).
+**Install:** download `BoiiiServerMakerSetup.exe` from the [Releases](https://github.com/Suliman-Altwaijry/boiii-server-maker/releases) page and run it. It needs no administrator rights. It is not code-signed, so Windows SmartScreen may show a warning. If there is no release yet, [build from source](#build-from-source).
 
-1. Open **Boiii Server Maker**.
-2. On **Host**, choose a map and an optional mod.
-3. Select **Start server**. The first run also prepares the server files; wait for **Running**.
-4. Select **Play** to launch the game on this PC.
-5. At the game's main menu, open the console with `~`, paste the copied connection command with **Ctrl+V**, and press **Enter**.
-6. Use **Copy invite** to share the appropriate connection command with friends.
+**Host for friends on the internet:**
+
+1. Open **Boiii Server Maker** and choose a map on the **Host** page.
+2. Press **Go public** and answer its question. The first time also prepares the server folder, which takes a few minutes. If the free server files (about 5 GB) are missing, the app gets them through Steam first.
+3. Send your friends the invite, which is in the clipboard now. They open the console at the game's main menu with `~`, paste it with **Ctrl+V** and press **Enter**.
+4. Press **Play** to join on this PC the same way.
+
+**Host at home only:** press **Start server** instead, wait for **Running**, and use **Copy invite**.
 
 See the [complete user guide](installer/README.txt) for setup, controls, and troubleshooting.
+
+### Going public
+
+**Go public** takes these steps, after asking once:
+
+1. Prepares and starts the server, like **Start server**. If the UDP port is taken, it uses the next free one.
+2. Adds a Windows Firewall rule for `boiii.exe` (inbound, UDP). Windows asks for administrator permission; only Windows' own `netsh` command runs with it.
+3. Asks your router to forward the port, with UPnP or NAT-PMP. The router drops it by itself after some time (a week with most, two hours with some), and this program asks again in time. **Stop server** closes it straight away.
+4. Finds your public address, tries it, and copies the invite.
+
+**If no way in can be opened,** the server still runs for your home network and the app says why: UPnP and NAT-PMP are off, the router refused, or your provider shares one public address between customers (carrier-grade NAT, common on 4G/5G). In the last case no program can open a port; use a UDP tunnel such as playit.gg or a VPN. If you forwarded the port in your router yourself, switch on **I opened the port myself** on the Friends page (or `--forwarded on`) and press **Go public** as well: the app then asks the router nothing, and follows a public address that changes.
+
+**While the server runs,** the app
+
+- starts it again when it crashes or stops answering, and tells you so. With **Autosave every round** on, the players go on from the last round. If it keeps crashing, it runs without the mod menu, the game rules, the room for more than 4 players and the script mods until you press **Use it again**;
+- keeps the PC awake while it is public, or while somebody is playing;
+- asks for the port again every 10 minutes, and as soon as the network is back (a router forgets it when it restarts);
+- says when your internet address has changed and friends need a new invite.
+
+**You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm watch` does the same, or `bsm watch --background`.
+
+**For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
+
+**Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
+
+> **Before you open a server to strangers,** set a password or leave the mod menu off: with the menu on and no names listed, every player can use it, and names can be copied.
+
+The server's remote console gets a new random password at every start, known only to this PC. To use your own admin tool, put `set rcon_password "..."` into `servermaker_custom.cfg`; the app then uses the same one.
+
+### More players, game rules and mods
+
+All of this happens on the server, so nobody who joins has to install anything:
+
+- **Room for 5 to 8 players** (Host page). Players 5 to 8 look like one of the map's four characters, and their points are shown in a line of their own, because the game's own display has four places. Parts of the original maps are made for exactly four, so they are adapted while there is room for more: the teleporter of Kino der Toten, the way to Pack-a-Punch on Shangri-La (four players on the stones are enough), the lander of Ascension, and the teleporters and fights of the newer maps. On The Giant, a teleporter takes four players at a time. Workshop maps can have limits of their own.
+- **Game rules.** Weapon sets use the weapons of the map that is played. New weapon models are files that every player needs, so they only come with a Workshop mod.
+- **Script mods** (Mods page). Drop `.gsc` files, folders or `.zip` archives on the window. Mods with their own folders (`custom_scripts\zm\...`, `scripts\...`) keep them. All that are switched on run together; when two of them change the same function, or a script needs a file that is not there, the page says so. If a mistake in a script ends the map, the window names the mod and offers **Switch it off and restart**. A public server does not wait for you: it leaves out the broken part, starts again, and offers **Use it again**. A script can do everything the server can, so only add scripts from people you trust.
+
+A Workshop mod is different: the game loads one at a time, and two cannot be merged. Players who join are offered the download by BOIII, which then switches it on.
+
+### Discord
+
+On the **Automation** page, paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. The address stays in your settings on this PC and is left out of problem reports.
 
 ### Command line
 
 Run these commands from the installed application folder in PowerShell:
 
 ```powershell
-.\bsm.exe status
-.\bsm.exe maps
-.\bsm.exe setup --map zm_zod --port 27017
-.\bsm.exe start --wait 180
-.\bsm.exe play
-.\bsm.exe scores
-.\bsm.exe saves
+.\bsm.exe status                                    # what was found, and whether the server runs
+.\bsm.exe maps                                      # maps this PC can host
+.\bsm.exe setup --map zm_zod --port 27017           # prepare the server
+.\bsm.exe start --wait 180                          # start it, for home
+.\bsm.exe public                                    # start it, open to the internet
+.\bsm.exe join                                      # the invite, and help if a friend cannot get in
+.\bsm.exe watch --background                        # start it again after a crash, without a window
+.\bsm.exe players                                   # who is in the game
+.\bsm.exe rules weapon_set=gungame counter=on       # game rules
+.\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
+.\bsm.exe start --continue 1                        # go on from saved game 1
+.\bsm.exe log --follow                              # what the server says
+.\bsm.exe report                                    # what a bug report needs
 .\bsm.exe stop
-.\bsm.exe start --continue 1
-.\bsm.exe help
+.\bsm.exe help                                      # everything else
 ```
 
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow`, and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
 
 For portable mode, create an empty `portable.txt` beside the executables. The app then uses a `data` folder beside them. Set `BSM_DATA_DIR` to override either location, including for isolated testing.
 
@@ -76,14 +138,24 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 
 ## Limitations and troubleshooting
 
-- **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map. Keep the app open; players rejoin using the same invite. Official-only rotations use the game's rotation system.
+- **A friend cannot get in:** the Friends page has a card for that, and so has `bsm join`. Look for the words that BOIII shows your friend ("No response", "Missing DLC map", "Invalid sub-protocol" and others); it says what to do about them on your server. Every map except Shadows of Evil needs an add-on (DLC) of the game or a Workshop download, and BOIII lets nobody in without it. **Copy a message for friends** lists what they need.
+- **New versions of Workshop maps:** a player with a newer version than the server cannot join. The app says when a map or mod is out of date. Once Steam has updated it on this PC, the server restarts with it when nobody is playing, or press **Restart now**.
+- **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map, also when you closed the window and let it go on. Players rejoin with the same invite. Official-only rotations use the game's rotation system.
 - **Save coverage:** saves restore the round, power, and supported player state, including points, weapons, ammo, attachments, and perks. Doors, buildables, Easter egg progress, GobbleGums, shields, and other equipment are not saved. Players are matched by name.
-- **Network access:** the default server port is UDP `27017`; the local game uses another free port. Friends need a reachable LAN, VPN, or public/tunnel address. If your connection uses carrier-grade NAT, consider a VPN or UDP tunnel.
-- **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Cheats page.
+- **Network access:** the default server port is UDP `27017`; the local game uses another free port. If the game or another program has the server's port already, the server takes the next free one, and the invite shows it. Only with a tunnel or a port that you opened in the router yourself does it keep its port and tell you which program to close. Friends need a reachable LAN, VPN, or public/tunnel address. **Go public** opens the way in where the router allows it. If your connection uses carrier-grade NAT, use a VPN or UDP tunnel.
+- **Menu controls:** action buttons, controller D-pad, and keys 1–4 are supported. Arrow keys require a one-time bind, available from the Mod menu page.
+- **More than 4 players, game rules, script mods:** the scripts were checked with the parser from BOIII's script compiler, but have not run in the game yet. Workshop maps with scripts of their own may behave differently.
+- **"No map" or "Crashed" at the top of the window:** the server runs, but nobody can join. The notice below says why, as far as BOIII says it: a mistake in a script, a crash, too much for the game (a big map with many mods), or a damaged file. Its buttons are the way out.
+- **It stays at "Starting", or "The server closed by itself":** the notice shows what BOIII warns about, for example a map or a file that is missing. "Repair files" stops the server and replaces what is damaged or missing. A large Workshop map can take some minutes on a slow PC.
+- **"Your internet address has changed":** many providers give out a new one every day or when the router restarts. The invite you sent leads nowhere then, and neither does the server in your friends' Favorites. Press **Copy new invite** and send it again. A tunnel (Friends page) keeps its address, and with **Also show how to join** on the Automation page, Discord always shows the current one.
+- **New versions of this app:** the window asks GitHub once a day for the number of the newest release and shows a button when yours is older. GitHub sees your internet address, as every website does. Switch it off on the Setup page under **New versions of this app**; **Look now** there, or `bsm update`, asks at once.
+- **Antivirus programs:** some take `boiii.exe` for something bad, because it changes the game while that runs, and block or remove it. The app says so and opens Windows Security for you. Whether you trust the file is your decision; the app downloads it only from [BOIII's release page](https://github.com/Ezz-lol/boiii-free/releases/latest). It does not change your antivirus program, and that can stay on.
+- **Folder names in any language:** BOIII itself cannot read letters that are not in the PC's language for older programs. If your Windows account or the server folder has some, the server, "Play" and steamcmd are started through a link with a plain name in `C:\ProgramData\BoiiiServerMaker`. If BOIII ends at once when you open it yourself, try "Play".
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
+- **Keyboard and screen readers:** the Tab key reaches everything in the window, and every control has a name for Narrator and other screen readers.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.
 
-Real-player menu interaction, remote joining, SteamCMD/client downloads, and broader map/mod compatibility still need validation. See [testing notes](docs/TESTING.md) for recorded coverage and outstanding checks.
+Opening the port of a real router, a friend joining from outside, more than 4 real players, the menu in the hands of real players, SteamCMD downloads, and broader map/mod compatibility still need validation. See [testing notes](docs/TESTING.md) for recorded coverage and outstanding checks.
 
 ## Build from source
 
@@ -108,17 +180,21 @@ BoiiiServerMakerSetup.exe --silent [--dir DIR] [--no-start-menu] [--desktop] [--
 uninstall.exe --uninstall --silent
 ```
 
+The installer also updates the copy that is there, in its own folder and with the shortcuts it has. To move the program, choose another folder in the installer's window; with `--silent --dir DIR` you get a second copy instead. It replaces all files or none, and closes and reopens a window of the old version. A running server is not touched. Uninstalling stops it.
+
 ### Repository layout
 
 | Path | Purpose |
 | --- | --- |
 | `crates/bsm-core` | Steam discovery, server lifecycle, content, networking, saves, scores, and unit tests. |
-| `crates/bsm-core/assets` | In-game menu and server lobby scripts. |
+| `crates/bsm-core/assets` | Scripts for the server: in-game menu, game rules, more players, and the lobby. |
+| `assets/icons` | Google's Material Icons font and its license. |
 | `assets/branding` | App icon and banner sources (SVG/HTML) with the rendered PNG/ICO files; see `render.py`. |
 | `crates/bsm-app` | Main desktop interface (`src/main_window`), classic fallback (`src/classic.rs`), and CLI (`src/cli.rs`). |
 | `crates/bsm-setup` | Per-user installer and uninstaller. |
 | `xtask` | Release build and installer packaging. |
 | `installer/README.txt` | User guide bundled with the installer. |
+| `docs` | Testing notes, publishing checklist, and the pictures of this page. |
 | `docs/menu-selftest` | Integration helpers for a bot in an actual game server. |
 
 ## Contributing
@@ -127,4 +203,4 @@ Bug reports, compatibility reports, and focused pull requests are welcome. Read 
 
 ## License and acknowledgments
 
-Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. Game content and third-party software remain the property of their respective owners.
+Project code is provided under the [MIT License](LICENSE). The community lobby script in `crates/bsm-core/assets/server_lobby_selector.lua` comes from the BOIII server configuration. The icons are [Material Icons](https://github.com/google/material-design-icons) by Google (Apache License 2.0, `assets/icons/LICENSE.txt`). Router support uses [igd-next](https://github.com/dariusc93/rust-igd) (MIT) and, through it, [attohttpc](https://github.com/sbstp/attohttpc) (MPL-2.0), both unmodified. Game content and third-party software remain the property of their respective owners.

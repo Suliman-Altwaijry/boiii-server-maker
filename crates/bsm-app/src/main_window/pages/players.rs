@@ -1,0 +1,126 @@
+//! The Players card on the Host tab: who is in the game, removing somebody,
+//! and a message to everybody.
+
+use crate::actions::Action;
+use crate::theme::*;
+use crate::widgets::*;
+use crate::{icons, App};
+use bsm_core::caretaker::count_players;
+use bsm_core::rcon::{self, Player};
+use eframe::egui::{self, RichText};
+
+const BAN_HINT: &str = "Removes this player now and each time they come back. \
+    Someone determined can return as a new player; a password keeps strangers out for good.";
+
+const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the command to send.";
+const NOBODY_AT_HOME: &str =
+    "Nobody is in the game yet. \"Copy invite\" gives you the command for players at \
+    home. For friends on the internet, press \"Go public\" first.";
+
+/// Quick messages for the box below the players.
+const MESSAGES: [&str; 3] =
+    ["Server restarts in 5 minutes", "Last round, then we change the map", "Good game!"];
+
+fn shown_name(name: &str) -> &str {
+    if name.is_empty() {
+        "(no name)"
+    } else {
+        name
+    }
+}
+
+/// How good the connection is, in words and as a colour.
+fn connection(player: &Player) -> (String, egui::Color32) {
+    match player.ping {
+        _ if player.is_bot() => ("bot".into(), MUTED),
+        Some(ping) => (
+            format!("{ping} ms"),
+            if ping < 80 {
+                GOOD
+            } else if ping < 180 {
+                WARN
+            } else {
+                BAD
+            },
+        ),
+        None => ("connecting".into(), MUTED),
+    }
+}
+
+impl App {
+    pub(crate) fn players_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let idle = self.busy.is_none();
+        if let Some(why) = &self.players_error {
+            icon_label(ui, icons::WARNING, why, 14.0, WARN);
+        } else if self.players.is_empty() {
+            // The number is known before the names are.
+            let here = self.status.as_ref().map_or(0, count_players);
+            let nobody = if self.limit_of_invite().is_some() { NOBODY_AT_HOME } else { NOBODY };
+            muted(ui, if here > 0 { "Asking the server who is playing ..." } else { nobody });
+        }
+        if !self.players.is_empty() {
+            egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {
+                for player in &self.players {
+                    icon_label(ui, icons::PERSON, shown_name(&player.name), 15.0, INK);
+                    let (text, color) = connection(player);
+                    chip(ui, icons::NETWORK, &text, color);
+                    ui.horizontal(|ui| {
+                        let name = shown_name(&player.name);
+                        let kick = icon_button(ui, idle, icons::KICK, "Remove. They can join again.");
+                        if named(kick, &format!("Remove {name}. They can join again.")).clicked() {
+                            actions.push(Action::Kick(player.clone()));
+                        }
+                        let ban = icon_button(ui, idle && !player.is_bot(), icons::BAN, BAN_HINT);
+                        if named(ban, &format!("Ban {name}. {BAN_HINT}")).clicked() {
+                            actions.push(Action::Ban(player.clone()));
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+            ui.add_space(4.0);
+            self.message_row(ui, idle, actions);
+        }
+        self.banned_list(ui, actions);
+    }
+
+    fn message_row(&mut self, ui: &mut egui::Ui, idle: bool, actions: &mut Vec<Action>) {
+        ui.horizontal(|ui| {
+            let input = egui::TextEdit::singleline(&mut self.message)
+                .desired_width(420.0)
+                .char_limit(rcon::MAX_MESSAGE)
+                .hint_text(example("Message to everybody in the game"));
+            let input = named(ui.add(input), "Message to everybody in the game");
+            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let ready = idle && !rcon::clean_message(&self.message).is_empty();
+            let send = button_if(ui, ready, icons::SEND, "Send").clicked();
+            if ready && (send || enter) {
+                actions.push(Action::Say(std::mem::take(&mut self.message)));
+            }
+        });
+        ui.horizontal(|ui| {
+            for message in MESSAGES {
+                let quick = egui::Button::new(RichText::new(message).size(13.0).color(MUTED)).small();
+                if add_button(ui, idle, quick).clicked() {
+                    self.message = message.into();
+                }
+            }
+        });
+    }
+
+    fn banned_list(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if self.banned.is_empty() {
+            return;
+        }
+        ui.add_space(6.0);
+        field_label(ui, "Banned");
+        for banned in &self.banned {
+            ui.horizontal(|ui| {
+                if ui.small_button("Allow again").clicked() {
+                    actions.push(Action::Unban(banned.id.clone()));
+                }
+                ui.label(shown_name(&banned.name));
+            });
+        }
+    }
+}

@@ -1,0 +1,300 @@
+//! What a server can do by itself while somebody looks after it: a restart
+//! every night, a stop when nobody comes, and messages to the players.
+
+use crate::scores::date_text;
+use crate::settings::Settings;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const DAY: i64 = 24 * 60 * 60;
+
+/// Nobody has been there for that long before the server is restarted, so
+/// that a player who only lost the connection finds it again.
+const EMPTY_BEFORE_RESTART: Duration = Duration::from_secs(60);
+/// A server that was only just started needs no restart.
+const YOUNGEST: i64 = 60 * 60;
+
+/// What is seen of the server at one look.
+#[derive(Debug, Clone, Copy)]
+pub struct Seen {
+    pub running: bool,
+    pub players: u32,
+    /// The server plays a map that is out of date.
+    pub outdated: bool,
+    /// When the server was started, in seconds since 1970.
+    pub started: u64,
+    /// The time now, in seconds since 1970, and what this PC's clock adds to it.
+    pub time: u64,
+    pub offset: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// It is the hour for it.
+    Restart,
+    /// With the new version of its map.
+    Renew,
+    Stop,
+    Say(String),
+}
+
+#[derive(Debug, Default)]
+pub struct Autopilot {
+    empty_since: Option<Instant>,
+    playing_since: Option<Instant>,
+    said: Option<Instant>,
+    message: usize,
+}
+
+impl Autopilot {
+    /// What to do now, if anything.
+    pub fn look(&mut self, s: &Settings, seen: &Seen, now: Instant) -> Option<Step> {
+        if !seen.running {
+            *self = Autopilot { message: self.message, ..Autopilot::default() };
+            return None;
+        }
+        if seen.players > 0 {
+            self.empty_since = None;
+            let since = *self.playing_since.get_or_insert(now);
+            return self.next_message(s, since, now).map(Step::Say);
+        }
+        (self.playing_since, self.said) = (None, None);
+        let empty = now.saturating_duration_since(*self.empty_since.get_or_insert(now));
+        let minutes = u64::from(s.stop_when_empty);
+        if minutes > 0 && empty >= Duration::from_secs(minutes * 60) {
+            self.empty_since = None;
+            return Some(Step::Stop);
+        }
+        if seen.outdated && empty >= EMPTY_BEFORE_RESTART {
+            self.empty_since = None;
+            return Some(Step::Renew);
+        }
+        if s.daily_restart && empty >= EMPTY_BEFORE_RESTART && restart_is_due(s.restart_hour, seen) {
+            self.empty_since = None;
+            return Some(Step::Restart);
+        }
+        None
+    }
+
+    /// The first message comes one interval after somebody joined.
+    fn next_message(&mut self, s: &Settings, since: Instant, now: Instant) -> Option<String> {
+        let every = Duration::from_secs(u64::from(s.announce_minutes) * 60);
+        let messages: Vec<&str> = s.announcements.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        if every.is_zero() || messages.is_empty() {
+            return None;
+        }
+        if now.saturating_duration_since(self.said.unwrap_or(since)) < every {
+            return None;
+        }
+        self.said = Some(now);
+        let text = messages[self.message % messages.len()].to_string();
+        self.message = self.message.wrapping_add(1);
+        Some(text)
+    }
+}
+
+/// True if the hour for the restart has passed since the server was started.
+/// A PC that was off, or players at that hour, only make it later.
+fn restart_is_due(hour: u8, seen: &Seen) -> bool {
+    let started = seen.started as i64;
+    let time = seen.time as i64;
+    started > 0 && time - started >= YOUNGEST && started < last_time_at(hour, time, seen.offset)
+}
+
+/// The last moment at which this PC's clock showed that hour.
+fn last_time_at(hour: u8, time: i64, offset: i64) -> i64 {
+    let local = time + offset;
+    let midnight = local - local.rem_euclid(DAY);
+    let mut at = midnight + i64::from(hour) * 60 * 60;
+    if at > local {
+        at -= DAY;
+    }
+    at - offset
+}
+
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// What this PC's calendar and clock show, as `2026-12-22 21:07`.
+pub fn stamp() -> String {
+    let (now, offset) = (now(), clock_offset());
+    format!("{} {}", date(now, offset), time_of_day(now, offset))
+}
+
+/// When that was, for a sentence: `at 21:07`, `yesterday at 21:07` or
+/// `on 2026-12-20 at 21:07`.
+pub fn moment(when: u64) -> String {
+    moment_from(when, now(), clock_offset())
+}
+
+fn moment_from(when: u64, now: u64, offset: i64) -> String {
+    let day = |utc: u64| (utc as i64 + offset).div_euclid(DAY);
+    let time = time_of_day(when, offset);
+    match day(now) - day(when) {
+        0 => format!("at {time}"),
+        1 => format!("yesterday at {time}"),
+        _ => format!("on {} at {time}", date(when, offset)),
+    }
+}
+
+fn date(utc: u64, offset: i64) -> String {
+    date_text(utc.saturating_add_signed(offset))
+}
+
+fn time_of_day(utc: u64, offset: i64) -> String {
+    let minutes = (utc as i64 + offset).rem_euclid(24 * 3600) / 60;
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// How many seconds this PC's clock is ahead of UTC.
+pub fn clock_offset() -> i64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
+    use windows_sys::Win32::System::Time::SystemTimeToFileTime;
+    unsafe {
+        let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
+        GetSystemTime(&mut utc);
+        GetLocalTime(&mut local);
+        let seconds = |time: &SYSTEMTIME| {
+            let mut file: FILETIME = std::mem::zeroed();
+            SystemTimeToFileTime(time, &mut file);
+            (((u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime)) / 10_000_000) as i64
+        };
+        // Asked one after the other: whole minutes are what is meant.
+        let difference = seconds(&local) - seconds(&utc);
+        (difference + 30).div_euclid(60) * 60
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: i64 = 60 * 60;
+    /// 2026-12-22, 00:00 UTC.
+    const MIDNIGHT: i64 = 20_809 * DAY;
+
+    fn seen(players: u32, started: i64, time: i64) -> Seen {
+        Seen {
+            running: true,
+            players,
+            outdated: false,
+            started: started as u64,
+            time: time as u64,
+            offset: 0,
+        }
+    }
+
+    #[test]
+    fn when_something_happened() {
+        let at = |when: i64, now: i64, offset: i64| moment_from(when as u64, now as u64, offset * HOUR);
+        let evening = MIDNIGHT + 21 * HOUR + 7 * 60;
+        assert_eq!(at(evening, evening + HOUR, 0), "at 21:07");
+        assert_eq!(at(evening, evening + 4 * HOUR, 0), "yesterday at 21:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, 0), "on 2026-12-22 at 21:07");
+        // In Riyadh a new day has begun by then.
+        assert_eq!(at(evening, evening + HOUR, 3), "at 00:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, 3), "yesterday at 00:07");
+        assert_eq!(at(evening, evening + 70 * HOUR, 3), "on 2026-12-23 at 00:07");
+        assert_eq!(stamp().len(), "2026-12-22 21:07".len());
+    }
+
+    #[test]
+    fn the_hour_on_this_pcs_clock() {
+        assert_eq!(last_time_at(5, MIDNIGHT + 6 * HOUR, 0), MIDNIGHT + 5 * HOUR);
+        assert_eq!(last_time_at(5, MIDNIGHT + 4 * HOUR, 0), MIDNIGHT + 5 * HOUR - DAY);
+        assert_eq!(last_time_at(5, MIDNIGHT + 5 * HOUR, 0), MIDNIGHT + 5 * HOUR);
+        // Riyadh is three hours ahead, New York five behind.
+        assert_eq!(last_time_at(5, MIDNIGHT + 3 * HOUR, 3 * HOUR), MIDNIGHT + 2 * HOUR);
+        assert_eq!(last_time_at(5, MIDNIGHT + 9 * HOUR, -5 * HOUR), MIDNIGHT + 10 * HOUR - DAY);
+        let offset = clock_offset();
+        assert!(offset % 60 == 0 && offset.abs() <= 15 * HOUR, "{offset}");
+    }
+
+    #[test]
+    fn restarts_once_a_night_when_nobody_plays() {
+        let s = Settings { daily_restart: true, restart_hour: 5, ..Settings::default() };
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        let yesterday = MIDNIGHT - 10 * HOUR;
+        // Before the hour nothing happens, and not while somebody plays.
+        assert_eq!(pilot.look(&s, &seen(0, yesterday, MIDNIGHT + 4 * HOUR), at(0)), None);
+        assert_eq!(pilot.look(&s, &seen(0, yesterday, MIDNIGHT + 4 * HOUR), at(5)), None);
+        assert_eq!(pilot.look(&s, &seen(2, yesterday, MIDNIGHT + 5 * HOUR), at(60)), None);
+        // They left: a minute later.
+        let late = MIDNIGHT + 9 * HOUR;
+        assert_eq!(pilot.look(&s, &seen(0, yesterday, late), at(300)), None);
+        assert_eq!(pilot.look(&s, &seen(0, yesterday, late), at(301)), Some(Step::Restart));
+        // The new server has its night before it.
+        assert_eq!(pilot.look(&s, &seen(0, late, late + 8 * HOUR), at(302)), None);
+        assert_eq!(pilot.look(&s, &seen(0, late, late + 8 * HOUR), at(900)), None);
+        // Started at ten to five: not again at five.
+        let ten_to = MIDNIGHT + 5 * HOUR - 600;
+        assert!(!restart_is_due(5, &seen(0, ten_to, ten_to + 900)));
+        assert!(restart_is_due(5, &seen(0, ten_to, ten_to + 2 * HOUR)));
+        assert!(!restart_is_due(5, &seen(0, 0, MIDNIGHT)), "the start is not known");
+    }
+
+    #[test]
+    fn a_new_version_of_the_map_waits_for_the_players() {
+        let s = Settings::default();
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let seen = |players, outdated| Seen { outdated, ..seen(players, 1, 2) };
+        assert_eq!(pilot.look(&s, &seen(0, false), at(0)), None);
+        assert_eq!(pilot.look(&s, &seen(1, true), at(100)), None, "somebody plays");
+        assert_eq!(pilot.look(&s, &seen(0, true), at(200)), None, "they may come back");
+        assert_eq!(pilot.look(&s, &seen(0, true), at(260)), Some(Step::Renew));
+    }
+
+    #[test]
+    fn the_time_of_day() {
+        assert_eq!(time_of_day(MIDNIGHT as u64 + 60 * 60 * 5 + 7 * 60 + 59, 0), "05:07");
+        assert_eq!(time_of_day(MIDNIGHT as u64, 3 * 3600), "03:00");
+        assert_eq!(time_of_day(MIDNIGHT as u64, -90 * 60), "22:30");
+    }
+
+    #[test]
+    fn stops_when_nobody_comes() {
+        let s = Settings { stop_when_empty: 30, ..Settings::default() };
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(0)), None);
+        assert_eq!(pilot.look(&s, &seen(1, 1, 2), at(29)), None, "somebody came");
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(31)), None);
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(60)), None);
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(61)), Some(Step::Stop));
+        // Loading a map is not being empty.
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(62)), None);
+        assert_eq!(pilot.look(&s, &Seen { running: false, ..seen(0, 1, 2) }, at(90)), None);
+        assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(92)), None);
+        let off = Settings::default();
+        assert_eq!(pilot.look(&off, &seen(0, 1, 2), at(9000)), None);
+    }
+
+    #[test]
+    fn messages_in_turn_while_somebody_plays() {
+        let s = Settings {
+            announce_minutes: 10,
+            announcements: "Join our Discord\n\n  Be nice  \n".into(),
+            ..Settings::default()
+        };
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let mut said = Vec::new();
+        for minute in 0..45 {
+            let players = u32::from(minute >= 5);
+            if let Some(Step::Say(text)) =
+                pilot.look(&s, &seen(players, 1, 2), start + Duration::from_secs(minute * 60))
+            {
+                said.push((minute, text));
+            }
+        }
+        let expected = [(15, "Join our Discord"), (25, "Be nice"), (35, "Join our Discord")];
+        assert_eq!(said, expected.map(|(m, t)| (m, t.to_string())));
+    }
+}

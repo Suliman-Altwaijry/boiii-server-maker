@@ -6,6 +6,8 @@ members = ["crates/bsm-core", "crates/bsm-app", "crates/bsm-setup", "xtask"]
 version = "0.51.0"
 edition = "2021"
 license = "MIT"
+# The program looks here for its own new versions.
+repository = "https://github.com/Suliman-Altwaijry/boiii-server-maker"
 
 [profile.release]
 opt-level = "s"

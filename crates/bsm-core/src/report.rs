@@ -1,0 +1,227 @@
+//! What somebody who helps needs to know, as text to paste into a bug report:
+//! versions, the checklist, the settings and the end of the logs. Passwords,
+//! account names, the Windows user name, internet addresses and player ids
+//! are taken out first.
+
+use crate::rcon;
+use crate::router::is_internet_address;
+use crate::server::{self, Env};
+use std::net::Ipv4Addr;
+
+/// Lines taken from the end of each log.
+const LINES: usize = 80;
+/// Never put into a report, whatever they hold.
+const PRIVATE_SETTINGS: [&str; 8] = [
+    "password",
+    "steam_user",
+    "playit_address",
+    "menu_players",
+    "server_name",
+    "presets",
+    "discord_webhook",
+    "announcements",
+];
+
+/// `program_log`: what the window showed on its Log page. Takes a moment.
+pub fn text(env: &Env, program_log: &[String]) -> String {
+    let settings = &env.settings;
+    let mut shown = serde_json::to_value(settings).unwrap_or_default();
+    if let Some(all) = shown.as_object_mut() {
+        all.retain(|key, _| !PRIVATE_SETTINGS.contains(&key.as_str()));
+    }
+    let yes_no = |b: bool| if b { "yes" } else { "no" };
+    let last = program_log.len().saturating_sub(LINES);
+    let report = [
+        format!("{} {} on Windows {}", crate::APP_TITLE, crate::VERSION, windows_build()),
+        server::status(env).summary(),
+        format!(
+            "Password set: {}. Open to the internet: {}. Tunnel: {}.",
+            yes_no(!settings.password.is_empty()),
+            yes_no(crate::public::current(env).is_some()),
+            yes_no(settings.tunnel_address().is_some())
+        ),
+        crate::left_out::describe(&crate::left_out::list(&env.data_dir, settings)).join("\n"),
+        format!("Checklist\n{}", server::format_checks(&server::checks(env))),
+        format!("\nSettings\n{shown}"),
+        format!("\nProgram log, last lines\n{}", program_log[last..].join("\n")),
+        format!("\nServer log, last lines\n{}", newest_server_log(env)),
+        format!("\nMistakes of this program\n{}", mistakes(env)),
+    ]
+    .join("\n");
+    Private::of(env).hide(&report.replace("\r\n", "\n"))
+}
+
+fn mistakes(env: &Env) -> String {
+    match server::log_tail(&crate::crash::file(&env.data_dir), LINES / 4) {
+        none if none.is_empty() => "(none)".into(),
+        lines => lines,
+    }
+}
+
+fn newest_server_log(env: &Env) -> String {
+    match crate::server_log::all(&env.logs_dir()).last() {
+        Some((_, path)) => server::log_tail(path, LINES),
+        None => "(none)".into(),
+    }
+}
+
+fn windows_build() -> String {
+    let key = winreg::RegKey::predef(winreg::enums::HKEY_LOCAL_MACHINE)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+    let build = key.and_then(|k| k.get_value::<String, _>("CurrentBuild"));
+    build.map_or("(unknown build)".into(), |b| format!("build {b}"))
+}
+
+/// What must not get into a report.
+#[derive(Default)]
+struct Private {
+    /// (text, what stands there instead). Replaced wherever they appear.
+    texts: Vec<(String, &'static str)>,
+    /// Replaced only as a whole word: a user name can be part of another word.
+    user: String,
+    password: String,
+}
+
+impl Private {
+    fn of(env: &Env) -> Private {
+        let s = &env.settings;
+        let config = std::fs::read_to_string(env.zone_dir().join(server::CFG_NAME)).unwrap_or_default();
+        let console = server::load_run(env).map(|r| r.console_password);
+        let home = std::env::var("USERPROFILE").unwrap_or_default();
+        let mut texts = vec![
+            (home.replace('\\', "/"), "%USERPROFILE%"),
+            (home, "%USERPROFILE%"),
+            (rcon::password_in(&config).unwrap_or_default(), "<console password>"),
+            (console.unwrap_or_default(), "<console password>"),
+            (s.playit_address.clone(), "<tunnel address>"),
+            (s.steam_user.clone(), "<steam account>"),
+            (s.discord_webhook.clone(), "<discord webhook>"),
+            (s.password.clone(), "<password>"),
+        ];
+        // Something that short is part of ordinary words.
+        texts.retain(|(text, _)| text.len() >= 4);
+        Private { texts, user: std::env::var("USERNAME").unwrap_or_default(), password: s.password.clone() }
+    }
+
+    fn hide(&self, text: &str) -> String {
+        let mut text = text.to_string();
+        if !self.password.is_empty() {
+            text = replace(&text, &format!("password {}", self.password), "password <password>", true);
+        }
+        for (private, instead) in &self.texts {
+            text = replace(&text, private, instead, false);
+        }
+        if self.user.len() >= 2 {
+            text = replace(&text, &self.user, "<user>", true);
+        }
+        hide_numbers(&text)
+    }
+}
+
+/// Replaces `from`, in capitals or not. `word`: only where no letter or digit
+/// is next to it.
+fn replace(text: &str, from: &str, to: &str, word: bool) -> String {
+    let (lower, from) = (text.to_ascii_lowercase(), from.to_ascii_lowercase());
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for (at, found) in lower.match_indices(&from) {
+        let end = at + found.len();
+        let inside = lower[..at].chars().next_back().is_some_and(char::is_alphanumeric)
+            || lower[end..].chars().next().is_some_and(char::is_alphanumeric);
+        if word && inside {
+            continue;
+        }
+        out.push_str(&text[done..at]);
+        out.push_str(to);
+        done = end;
+    }
+    out + &text[done..]
+}
+
+/// Internet addresses and the ids of players.
+fn hide_numbers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let part = |c: char| c.is_ascii_alphanumeric() || c == '.';
+    while !rest.is_empty() {
+        let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        let bare = word.trim_end_matches('.');
+        let id = (15..=17).contains(&bare.len())
+            && bare.bytes().all(|b| b.is_ascii_hexdigit())
+            && bare.bytes().any(|b| b.is_ascii_digit());
+        if bare.parse::<Ipv4Addr>().is_ok_and(is_internet_address) {
+            out.push_str("<internet address>");
+        } else if id {
+            out.push_str("<player id>");
+        } else {
+            out.push_str(bare);
+        }
+        out.push_str(&word[bare.len()..]);
+        let next = after.chars().next().map_or(0, char::len_utf8);
+        out.push_str(&after[..next]);
+        rest = &after[next..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    #[test]
+    fn private_things_are_taken_out() {
+        let private = Private {
+            texts: vec![
+                (r"C:\Users\Sam".into(), "%USERPROFILE%"),
+                ("0123456789abcdef0123456789abcdef".into(), "<console password>"),
+            ],
+            user: "Sam".into(),
+            password: "xy".into(),
+        };
+        for (from, to) in [
+            (r"c:\users\SAM\Games", r"%USERPROFILE%\Games"),
+            ("the same sample of Sam.", "the same sample of <user>."),
+            (
+                "Copied: password xy; connect 51.235.8.110:27017",
+                "Copied: password <password>; connect <internet address>:27017",
+            ),
+            ("proxy at 192.168.1.20:27017, 127.0.0.1", "proxy at 192.168.1.20:27017, 127.0.0.1"),
+            ("rcon_password 0123456789ABCDEF0123456789abcdef", "rcon_password <console password>"),
+            ("join 110000112345678 héro 8.8.8.8.", "join <player id> héro <internet address>."),
+            ("Version 0.51.0 zm_zod 1797896817", "Version 0.51.0 zm_zod 1797896817"),
+        ] {
+            assert_eq!(private.hide(from), to);
+        }
+    }
+
+    #[test]
+    fn a_report_says_what_helps_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let settings = Settings {
+            password: "hunter22".into(),
+            steam_user: "samsaccount".into(),
+            server_name: "Sams house".into(),
+            menu_players: "Alex".into(),
+            port: 27044,
+            ..Default::default()
+        };
+        let env = Env::new(settings, tmp.path().to_path_buf(), Vec::new());
+        std::fs::create_dir_all(env.logs_dir()).unwrap();
+        std::fs::write(env.logs_dir().join("server-100.log"), "an older one").unwrap();
+        let long: String = (0..500).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(env.logs_dir().join("server-200.log"), long + "bad password hunter22").unwrap();
+
+        let log = vec!["Invite: password hunter22; connect 51.235.8.110:27044".to_string()];
+        let report = text(&env, &log);
+        for there in [crate::VERSION, "Password set: yes", "27044", "[ !! ]", "line 499", "Invite:"] {
+            assert!(report.contains(there), "{there} is missing in:\n{report}");
+        }
+        for private in
+            ["hunter22", "samsaccount", "Sams house", "Alex", "51.235.8.110", "an older one", "line 300\n"]
+        {
+            assert!(!report.contains(private), "{private} is in:\n{report}");
+        }
+    }
+}

@@ -1,11 +1,17 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
+use bsm_core::background;
+use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, steamcmd, Error};
+use bsm_core::{
+    crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods, sent_invite,
+    server_log, steamcmd, update, Error,
+};
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const HELP: &str = "\
 Boiii Server Maker - command line
@@ -13,16 +19,41 @@ Boiii Server Maker - command line
   bsm status                 Show what was found on this PC and whether the server runs
   bsm setup [options]        Prepare the server (files, BOIII client, Zombies files, config)
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
+  bsm public [options]       Start the server and open it to the internet: firewall,
+                             router port and the invite in one step. Asks first.
+  bsm watch                  Look after the running server until it is stopped (Ctrl+C
+                             ends this, not the server): start it again after a crash,
+                             keep the router port open, change workshop maps, keep
+                             banned players out, and do what the Automation page of
+                             the window app says. The window app does the same.
+                             --background: go on without this terminal
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
-  bsm stop                   Stop the server
+  bsm stop                   Stop the server (and close the port on the router)
+  bsm players                Show who is in the game (and who is banned)
+  bsm kick NUMBER            Remove a player (the number is shown by: bsm players)
+  bsm ban NUMBER             Remove a player for good; the window app or bsm watch
+                             keeps them out while it runs. Undo with: bsm unban NAME
+  bsm say TEXT               Show a message to everybody in the game
   bsm maps                   List the maps this PC can host (official and workshop)
   bsm mods                   List the workshop mods found on this PC
+  bsm rules [NAME=VALUE ...] Show or change the house rules: weapon sets, mystery box,
+                             chat commands and others, e.g. bsm rules weapon_set=smg
+  bsm scripts                List the script mods. All that are on run together, and
+                             players need no download
+  bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
+  bsm scripts on|off|remove NAME
+  bsm scripts again          Use again what was left out because it ended the map
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
   bsm saves                  Show the saved games
-  bsm join                   Show the connect commands for friends and network advice
+  bsm join                   Show the connect commands for friends, and what to do if one cannot get in
+  bsm log [LINES]            Show the last lines the server wrote (default 40); with
+                             --follow also the next ones, until Ctrl+C
+  bsm update                 Look for a newer version of this program
+  bsm report                 Show what a bug report needs, without passwords, account
+                             names and internet addresses
   bsm fetch-server --steam-user NAME
                              Download the server files with steamcmd (you type the
                              password in steamcmd itself; this tool never sees it)
@@ -33,10 +64,13 @@ Options (saved for next time):
   --map NAME         Zombies map, e.g. zm_zod
   --name TEXT        Server name
   --password TEXT    Join password (--password \"\" for none)
-  --players N        Maximum players, 1-8
+  --players N        Maximum players, 1-8 (a script on the server makes room for more
+                     than 4; players need no mod)
   --mod ID           Workshop mod to load (see: bsm mods); \"none\" for no mod
   --rotation A,B,C   Maps played one after another (none = stay on --map)
   --scoreboard on|off  Record finished games (see: bsm scores)
+  --listed on|off      Show a public server in BOIII's server list
+  --forwarded on|off   You opened the port in your router yourself
   --autosave on|off  Save the game at the start of every round (slot auto)
   --continue SLOT    (start) Continue from saved game 1, 2, 3 or auto
   --menu on|off      In-game mod menu (hold AIM and press MELEE)
@@ -47,6 +81,10 @@ Options (saved for next time):
   --start-perks on|off  Every player starts with all perks
   --server-dir DIR   Run the server from this folder (\"auto\" = default)
   --game-dir DIR     Black Ops III folder (\"auto\" = find through Steam)
+  --mend             (start --wait N) If a script ends the map, start again without it
+  --follow           (log) Go on with what the server writes from now on
+  --yes              (public) Do not ask before going public
+  --no-firewall      (public) Leave the Windows Firewall alone
   --no-download      Do not download boiii.exe if it is missing
   --repair           (setup) Compare every game file with its source and replace
                      damaged ones, for example after a power cut
@@ -56,10 +94,19 @@ struct Args {
     command: String,
     positional: Vec<String>,
     wait: Option<u64>,
+    mend: bool,
+    follow: bool,
+    background: bool,
+    unseen: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
     install_client: bool,
+    yes: bool,
+    no_firewall: bool,
+    /// `--map`, applied once all options are read (see [`Settings::choose_map`]).
+    map: Option<String>,
+    rotation_given: bool,
 }
 
 fn parse(settings: &mut Settings) -> Result<Args, String> {
@@ -69,10 +116,18 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         command,
         positional: Vec::new(),
         wait: None,
+        mend: false,
+        follow: false,
+        background: false,
+        unseen: false,
         steam_user: None,
         no_download: false,
         repair: false,
         install_client: false,
+        yes: false,
+        no_firewall: false,
+        map: None,
+        rotation_given: false,
     };
     while let Some(arg) = it.next() {
         // A value that looks like another option means the real value went missing
@@ -92,7 +147,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                     .filter(|p| *p >= 1024)
                     .ok_or("--port must be a number from 1024 to 65535")?
             }
-            "--map" => settings.map = value("--map")?,
+            "--map" => a.map = Some(value("--map")?),
             "--name" => settings.server_name = value("--name")?,
             "--password" => settings.password = value("--password")?,
             "--players" => {
@@ -107,6 +162,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 settings.mod_id = if v.eq_ignore_ascii_case("none") { String::new() } else { v };
             }
             "--rotation" => {
+                a.rotation_given = true;
                 let v = value("--rotation")?;
                 settings.rotation = if v.eq_ignore_ascii_case("none") {
                     Vec::new()
@@ -122,6 +178,8 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 }
                 settings.continue_save = v;
             }
+            "--forwarded" => settings.port_forwarded = on_off("--forwarded", &value("--forwarded")?)?,
+            "--listed" => settings.listed = on_off("--listed", &value("--listed")?)?,
             "--scoreboard" => settings.scoreboard = on_off("--scoreboard", &value("--scoreboard")?)?,
             "--menu" => settings.menu = on_off("--menu", &value("--menu")?)?,
             "--menu-players" => {
@@ -149,12 +207,26 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 settings.game_dir = (v != "auto").then(|| PathBuf::from(v));
             }
             "--wait" => a.wait = Some(value("--wait")?.parse().map_err(|_| "--wait needs seconds")?),
+            "--mend" => a.mend = true,
+            "--follow" => a.follow = true,
+            "--background" => a.background = true,
+            background::UNSEEN => a.unseen = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
             "--install-client" => a.install_client = true,
+            "--yes" => a.yes = true,
+            "--no-firewall" => a.no_firewall = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => a.positional.push(other.to_string()),
+        }
+    }
+    if let Some(map) = &a.map {
+        if a.rotation_given {
+            // Both given: --rotation says what is played; --map only matters without one.
+            settings.map = map.clone();
+        } else if settings.choose_map(map) {
+            println!("Note: the saved map rotation was switched off, so {map} is played. Use --rotation to set one again.");
         }
     }
     Ok(a)
@@ -173,11 +245,40 @@ fn log(line: &str) {
 }
 
 fn print_status(env: &Env) -> State {
+    if let Some(version) = update::known(&env.data_dir) {
+        println!("Note: version {version} of this program is out: {}", update::page());
+    }
     println!("Data folder:   {}", env.data_dir.display());
     println!("Server folder: {}", env.server_dir.display());
     println!("{}", server::format_checks(&server::checks(env)));
     let st = server::status(env);
+    for out in left_out::describe(&left_out::list(&env.data_dir, &env.settings)) {
+        println!("{out}");
+    }
     println!("{}", st.summary());
+    if let Some(why) = st.trouble(Duration::ZERO) {
+        println!("{why}");
+    }
+    if st.state == State::Running {
+        for newer in newer::now(env) {
+            println!("Note: {}", newer.explain());
+        }
+    }
+    if st.state != State::Stopped && st.managed {
+        if let Some(mended) = server::load_run(env).and_then(|run| run.mended) {
+            println!("{}", mended.explain());
+        }
+        println!("{}", background::who(&env.data_dir));
+    }
+    if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
+        println!("BOIII's report about it: {}", report.display());
+    }
+    if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
+        println!("Open to the internet at {}", open.address);
+        if let Some(old) = sent_invite::outdated(env, Some(&open)) {
+            println!("Note: the last invite had {old}. Send friends the new one: bsm join");
+        }
+    }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
         if st.state != State::Stopped && std::fs::metadata(l).map(|m| m.len() > 0).unwrap_or(false) {
@@ -185,6 +286,153 @@ fn print_status(env: &Env) -> State {
         }
     }
     st.state
+}
+
+/// "The server files are missing" with the ways to get them; other errors stay errors.
+fn missing_files(e: Error) -> Result<i32, Error> {
+    let Error::NeedServerFiles(why) = e else { return Err(e) };
+    eprintln!("{why}");
+    eprintln!("\nEither install it in Steam (steam://install/545990), or run:\n  bsm fetch-server --steam-user YOUR_STEAM_LOGIN");
+    Ok(2)
+}
+
+/// Exit codes: 0 open to the internet, 2 cancelled or files missing, 3 running but not reachable.
+fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> {
+    if let Err(e) = server::server_files_at_hand(env) {
+        return missing_files(e);
+    }
+    let plan = public::plan(env, change_firewall, &log);
+    if let Some(question) = plan.question() {
+        println!("\n{question}");
+        if !yes {
+            print!("Go public? [y/N] ");
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().lock().read_line(&mut answer);
+            if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                println!("Nothing was changed.");
+                return Ok(2);
+            }
+        }
+    }
+    let report = match public::go(env, &plan, &log) {
+        Ok(report) => report,
+        Err(e) => return missing_files(e),
+    };
+    println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
+    let Some(address) = &report.address else { return Ok(3) };
+    println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
+    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch --background.");
+    Ok(0)
+}
+
+/// Looks after the server until it is stopped on purpose.
+const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm start, or bsm public.";
+
+fn watch(data: &Path) -> Result<i32, Error> {
+    let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
+    let mut care = Caretaker::that_stays_up();
+    if server::load_run(&load()).is_none() {
+        return Err(Error::other(NOTHING_TO_WATCH));
+    }
+    if !care.in_charge(data) && background::relieve(data) {
+        println!("Taking over from the background...");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !care.in_charge(data) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    if !care.in_charge(data) {
+        println!("Another window of this program looks after the server already.");
+        return Ok(0);
+    }
+    println!("Looking after the server. Ctrl+C ends this; the server keeps running.");
+    let mut last = None;
+    let mut game_log = scores::Follower::default();
+    // A restart from somewhere else is a stop, and a start a moment later.
+    let mut gone = 0;
+    caretaker::keep_looking(log, || {
+        let env = load();
+        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
+        let status = server::status(&env);
+        if last != Some(status.state) {
+            log(&status.summary());
+            last = Some(status.state);
+        }
+        care.look(&env, &status, public::current(&env).as_ref(), false, &log);
+        if env.settings.scoreboard {
+            let _ = game_log.import(&env.server_dir, &env.data_dir);
+        }
+        gone < 10
+    });
+    println!("The server was stopped.");
+    Ok(0)
+}
+
+/// The same after the window was closed: without a console, and until a window
+/// opens again. What it does is written down for that one.
+fn watch_unseen(data: &Path) -> Result<i32, Error> {
+    let Some(duty) = background::on_duty(data) else { return Ok(1) };
+    let note = |line: &str| background::note(data, line);
+    let mut care = Caretaker::default();
+    let (mut last, mut gone) = (None, 0);
+    let mut game_log = scores::Follower::default();
+    caretaker::keep_looking(note, || {
+        if duty.is_touched() {
+            return false;
+        }
+        let env = Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
+        // A restart from somewhere else is a stop, and a start a moment later.
+        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
+        let status = server::status(&env);
+        if last.replace(status.state).is_some_and(|last| last != status.state) {
+            note(&status.summary());
+        }
+        care.look(&env, &status, public::current(&env).as_ref(), false, &note);
+        if env.settings.scoreboard && care.in_charge(data) {
+            let _ = game_log.import(&env.server_dir, &env.data_dir);
+        }
+        gone < 10
+    });
+    Ok(0)
+}
+
+/// The last `most` lines the server wrote, and what it writes from now on.
+/// An error: nobody reads this any more, as in `bsm log | more`.
+fn server_output(logs: &Path, most: usize, follow: bool) -> std::io::Result<()> {
+    let mut out = std::io::stdout();
+    let mut follower = server_log::Follower::default();
+    let lines = follower.look(logs);
+    if lines.is_empty() {
+        writeln!(out, "The server has not written anything yet.")?;
+    }
+    for line in &lines[lines.len().saturating_sub(most)..] {
+        writeln!(out, "{}", line.text)?;
+    }
+    if !follow {
+        return Ok(());
+    }
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        for line in follower.look(logs) {
+            writeln!(out, "{}", line.text)?;
+        }
+    }
+}
+
+fn message_for_friends(env: &Env, port: u16) -> String {
+    let s = &env.settings;
+    let open = public::current(env).map(|open| open.address);
+    let own = net::preferred(&net::addresses()).map(|a| format!("{}:{port}", a.ip));
+    let address = s.tunnel_address().map(str::to_string).or(open).or(own);
+    let command = net::connect_to(&address.unwrap_or_else(|| format!("127.0.0.1:{port}")), &s.password);
+    let content = env.content();
+    let title = content.maps.iter().find(|m| m.name == s.map).map_or(s.map.clone(), |m| m.title.clone());
+    net::message_for_friends(&s.server_name, &title, &command, &content.needed_by_players(s))
+}
+
+fn names_of(choices: &[rules::Choice]) -> String {
+    choices.iter().skip(1).map(|(id, ..)| *id).collect::<Vec<_>>().join(", ")
 }
 
 fn run() -> Result<i32, Error> {
@@ -234,6 +482,87 @@ fn run() -> Result<i32, Error> {
             }
             Ok(0)
         }
+        "rules" => {
+            for change in &args.positional {
+                let (name, value) = change
+                    .split_once('=')
+                    .ok_or_else(|| Error::other("Write it like this: bsm rules counter=on start_round=10"))?;
+                settings.rules.set(name.trim(), value)?;
+            }
+            if !args.positional.is_empty() {
+                settings.save(&data)?;
+            }
+            for ((name, value), (_, help)) in settings.rules.values().iter().zip(rules::HELP) {
+                let value = if value.is_empty() { "-" } else { value };
+                println!("{:<15} {value:<10} {help}", name);
+            }
+            println!("\nweapon_set:   normal, {}", names_of(&rules::WEAPON_SETS));
+            println!("box_contents: normal, {}", names_of(&rules::BOX_CONTENTS));
+            if !args.positional.is_empty() {
+                println!("\nSaved. A running server follows after a restart.");
+            }
+            Ok(0)
+        }
+        "scripts" => {
+            let rest = args.positional.get(1..).unwrap_or_default().join(" ");
+            match (args.positional.first().map(String::as_str), rest.as_str()) {
+                (None, _) => {}
+                (Some("again"), "") => {
+                    left_out::use_all_again(&data)?;
+                    println!("Everything is used again. A running server follows after a restart.\n");
+                }
+                (Some(_), "") => return Err(Error::other("Say which one: bsm scripts add FILE")),
+                (Some("add"), file) => {
+                    let name = script_mods::import(&data, Path::new(file))?;
+                    println!("Taken in and switched on: {name}\n");
+                    settings.script_mods.push(name);
+                }
+                (Some(what @ ("on" | "off" | "remove")), name) => {
+                    let known = script_mods::list(&data);
+                    let found = known.iter().find(|m| m.name.eq_ignore_ascii_case(name));
+                    let found =
+                        found.ok_or_else(|| Error::Other(format!("No script mod is called {name}.")))?;
+                    settings.script_mods.retain(|n| *n != found.name);
+                    match what {
+                        "on" => {
+                            left_out::forget_mods(&data, |name| name == found.name)?;
+                            settings.script_mods.push(found.name.clone());
+                        }
+                        "remove" => script_mods::remove(&data, &found.name)?,
+                        _ => {}
+                    }
+                }
+                (Some(other), _) => return Err(Error::Other(format!("unknown: bsm scripts {other}"))),
+            }
+            if !args.positional.is_empty() {
+                settings.sanitize();
+                settings.save(&data)?;
+            }
+            let mods = script_mods::list(&data);
+            for m in &mods {
+                let on = if settings.script_mods.contains(&m.name) { "on" } else { "off" };
+                println!("{on:<4} {}   ({} file(s))", m.name, m.files.len());
+            }
+            let server_dir = Env::discover(settings.clone()).server_dir;
+            for m in mods.iter().filter(|m| settings.script_mods.contains(&m.name)) {
+                for file in script_mods::missing(m, &mods, &settings, &server_dir) {
+                    println!("Note: {}: {file}", m.name);
+                }
+            }
+            if mods.is_empty() {
+                println!("No script mods yet. Add one with: bsm scripts add FILE.gsc");
+            }
+            for out in left_out::describe(&left_out::list(&data, &settings)) {
+                println!("Note: {out} Use it again: bsm scripts again");
+            }
+            for conflict in script_mods::conflicts(&mods, &settings) {
+                println!("Note: {conflict}");
+            }
+            for file in script_mods::placed_by_hand(&server_dir) {
+                println!("Note: {file} was put into the server folder by hand and always runs.");
+            }
+            Ok(0)
+        }
         "setup" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
@@ -244,29 +573,105 @@ fn run() -> Result<i32, Error> {
                 &log,
             ) {
                 Ok(()) => Ok(0),
-                Err(e @ Error::NeedServerFiles(_)) => {
-                    eprintln!("{e}");
-                    eprintln!("\nEither install it in Steam (steam://install/545990), or run:\n  bsm fetch-server --steam-user YOUR_STEAM_LOGIN");
-                    Ok(2)
-                }
-                Err(e) => Err(e),
+                Err(e) => missing_files(e),
             }
+        }
+        "public" => {
+            server::validate_settings(&settings)?;
+            settings.save(&data)?;
+            go_public(&Env::discover(settings), args.yes, !args.no_firewall)
         }
         "start" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
-            let env = Env::discover(settings);
-            server::start(&env, &log)?;
+            let mut env = Env::discover(settings);
+            public::close(&env, &log);
+            // Another one if that was taken.
+            env.settings.port = server::start(&env, &log)?.port;
             if let Some(secs) = args.wait {
-                let st = server::wait_until_running(&env, Duration::from_secs(secs));
+                let time = Duration::from_secs(secs);
+                let st = if args.mend {
+                    server::wait_and_mend(&env, time, &log)?
+                } else {
+                    server::wait_until_running(&env, time)
+                };
                 println!("{}", st.summary());
+                if let Some(why) = st.trouble(time).or(st.closed(true)) {
+                    println!("{why}");
+                }
+                let out = left_out::list(&env.data_dir, &env.settings);
+                let parts = st.stopped_by.as_ref().map(|culprit| culprit.way_out(&out, &env.settings));
+                if let Some(parts) = parts.filter(|parts| !parts.is_empty() && !args.mend) {
+                    let without = left_out::names(&parts);
+                    println!("Start without {without}: bsm start --wait {secs} --mend");
+                }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
             Ok(0)
         }
+        "watch" if args.unseen => watch_unseen(&data),
+        "watch" if args.background => {
+            if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
+                return Err(Error::other(NOTHING_TO_WATCH));
+            }
+            background::start(&paths::exe_dir(), &data)?;
+            println!("The server is looked after in the background until it is stopped. The window app takes over when you open it.");
+            Ok(0)
+        }
+        "watch" => watch(&data),
+        "log" => {
+            let most = match args.positional.first() {
+                Some(n) => n.parse().map_err(|_| Error::other("usage: bsm log [LINES] [--follow]"))?,
+                None => 40,
+            };
+            let _ = server_output(&Env::new(settings, data, Vec::new()).logs_dir(), most, args.follow);
+            Ok(0)
+        }
         "stop" => {
             let env = Env::discover(settings);
-            server::stop(&env, &log)?;
+            public::stop(&env, &log)?;
+            Ok(0)
+        }
+        "players" => {
+            let env = Env::discover(settings);
+            let players = server::console(&env)?.players()?;
+            for p in &players {
+                let ping = p.ping.map_or("connecting".into(), |ping| format!("{ping} ms"));
+                println!("{:>3}  {:<20} {}", p.slot, p.name, if p.is_bot() { "bot".into() } else { ping });
+            }
+            if players.is_empty() {
+                println!("Nobody is in the game.");
+            }
+            for b in rcon::banned(&data) {
+                println!("Banned: {}   ({})", b.name, b.id);
+            }
+            Ok(0)
+        }
+        "kick" | "ban" => {
+            let slot = args.positional.first().and_then(|n| n.parse::<u8>().ok());
+            let slot = slot.ok_or_else(|| Error::other(format!("usage: bsm {} NUMBER", args.command)))?;
+            let console = server::console(&Env::discover(settings))?;
+            let player = console.players()?.into_iter().find(|p| p.slot == slot);
+            let player = player.ok_or_else(|| Error::other(format!("There is no player number {slot}.")))?;
+            if args.command == "ban" {
+                rcon::ban(&data, &player)?;
+            }
+            console.kick(&player)?;
+            println!("{} was removed from the game.", player.name);
+            Ok(0)
+        }
+        "unban" => {
+            let name = args.positional.join(" ");
+            let found =
+                rcon::banned(&data).into_iter().find(|b| b.name.eq_ignore_ascii_case(&name) || b.id == name);
+            let found = found.ok_or_else(|| Error::other(format!("\"{name}\" is not banned.")))?;
+            rcon::unban(&data, &found.id)?;
+            println!("{} may join again.", found.name);
+            Ok(0)
+        }
+        "say" => {
+            server::console(&Env::discover(settings))?.say(&args.positional.join(" "))?;
+            println!("Sent.");
             Ok(0)
         }
         "favorite" => {
@@ -283,6 +688,17 @@ fn run() -> Result<i32, Error> {
             if !server::next_map(&env, &log)? {
                 println!("There is no rotation that this tool switches (none set, or official maps only: the game changes those itself).");
             }
+            Ok(0)
+        }
+        "update" => {
+            match update::look(&data)? {
+                Some(version) => println!("Version {version} is out. {}\n{}", update::HOW, update::page()),
+                None => println!("Version {} is the newest.", bsm_core::VERSION),
+            }
+            Ok(0)
+        }
+        "report" => {
+            println!("{}", bsm_core::report::text(&Env::discover(settings), &[]));
             Ok(0)
         }
         "saves" => {
@@ -359,11 +775,30 @@ fn run() -> Result<i32, Error> {
         }
         "join" => {
             let env = Env::discover(settings);
-            let port = server::status(&env).port;
+            let status = server::status(&env);
+            let port = status.port;
+            if let Some(open) = public::current(&env).filter(|_| status.state != State::Stopped) {
+                println!(
+                    "OPEN TO THE INTERNET\n\n  {}\n",
+                    net::connect_to(&open.address, &env.settings.password)
+                );
+                sent_invite::note(&env.data_dir, &open.address);
+            }
             println!(
                 "{}",
                 net::join_help(port, &env.settings.password, &net::addresses()).replace("\r\n", "\n")
             );
+            println!("TO SEND TO FRIENDS\n\n{}", message_for_friends(&env, port).replace("\r\n", "\n"));
+            let running = status.state != State::Stopped;
+            let reach = Reach::of(&env.settings, running, running && public::current(&env).is_some());
+            if !matches!(reach, Reach::Internet | Reach::Tunnel) {
+                let addresses = net::addresses();
+                if let Some(limit) = net::preferred(&addresses).and_then(|a| net::limit_of_invite(a.kind)) {
+                    println!("Note: {} (bsm public)\n", limit);
+                }
+            }
+            let needed = env.content().needed_by_players(&env.settings);
+            println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));
             Ok(0)
         }
         "fetch-server" => {
@@ -385,7 +820,8 @@ fn run() -> Result<i32, Error> {
                     println!("\nServer files downloaded to {}. Now run: bsm setup", dir.display());
                     return Ok(0);
                 }
-                print!("\nThe server files are not complete yet (sign-in timed out or was refused?). Try again? [Y/n] ");
+                println!("\nThe server files are not complete yet. {}", steamcmd::what_went_wrong(&root));
+                print!("Try again? [Y/n] ");
                 let _ = std::io::stdout().flush();
                 let mut answer = String::new();
                 if std::io::stdin().lock().read_line(&mut answer).is_err()
@@ -419,7 +855,44 @@ fn run() -> Result<i32, Error> {
     }
 }
 
+/// For somebody who double-clicked this program: without a word, its console
+/// would only flash up.
+fn show_the_way() {
+    let window = paths::exe_dir().join("BoiiiServerMaker.exe");
+    println!("This is the command-line tool of {}.\n", bsm_core::APP_TITLE);
+    println!("For its commands, open PowerShell or a terminal in this folder and type:  .\\bsm help\n");
+    match window.is_file() {
+        true => println!("The app with a window is BoiiiServerMaker.exe. Press Enter to open it."),
+        false => println!("Press Enter to close this."),
+    }
+    // Closing the console ends this program here.
+    if std::io::stdin().read_line(&mut String::new()).is_ok_and(|n| n > 0) && window.is_file() {
+        if let Err(e) = std::process::Command::new(&window).current_dir(paths::exe_dir()).spawn() {
+            eprintln!("error: {e}");
+        }
+    }
+}
+
+/// In `bsm status | findstr /m Running` nobody reads on after the first match.
+/// Then there is nothing left to do, and no mistake to write down.
+fn end_when_nobody_reads() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |error| {
+        let text = error.payload().downcast_ref::<String>();
+        if text.is_some_and(|text| text.starts_with("failed printing to std")) {
+            std::process::exit(1);
+        }
+        before(error);
+    }));
+}
+
 fn main() {
+    server::keep_output_if_asked();
+    crash::write_down(paths::data_dir());
+    end_when_nobody_reads();
+    if std::env::args_os().len() == 1 && bsm_core::proc::has_own_console() {
+        return show_the_way();
+    }
     match run() {
         Ok(code) => std::process::exit(code),
         Err(e) => {

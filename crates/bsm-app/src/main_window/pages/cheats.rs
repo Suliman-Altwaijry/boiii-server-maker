@@ -1,30 +1,37 @@
-//! Cheats tab: the in-game mod menu and switches that apply to every player.
+//! Mod menu tab: the menu in the game and switches that apply to every player.
 
 use crate::actions::Action;
 use crate::theme::*;
-use crate::widgets::{card, muted, switch_row};
-use crate::App;
+use crate::widgets::*;
+use crate::{icons, App};
 use bsm_core::net;
-use eframe::egui::{self, RichText, Rounding};
+use eframe::egui::{self, RichText};
 
-const MENU_PLAYERS_HINT: &str =
-    "Player names separated by commas. Leave empty and every player on the server can open the menu.";
+const MENU_PLAYERS_HINT: &str = "Player names separated by commas. Leave it empty and every player on the \
+    server can open the menu. In the game you can let single players in under Players.";
 
-const MENU_CONTROLS: &str =
-    "FIRE = down     AIM = up     USE = select     MELEE = back     AIM + MELEE = close";
-const MENU_KEYS: &str = "D-pad or keys 1 2 = up / down     4 = select     3 = back";
+/// Button, what it does in the menu, and the other way to press it.
+const CONTROLS: [(&str, &str, &str); 5] = [
+    ("AIM + MELEE", "open and close", ""),
+    ("FIRE", "down", "D-pad down, key 2"),
+    ("AIM", "up", "D-pad up, key 1"),
+    ("USE", "select", "D-pad right, key 4"),
+    ("MELEE", "back", "D-pad left, key 3"),
+];
 
-const ARROW_KEYS_HINT: &str =
-    "To use the arrow keys: paste it once into the game console (~). Each player does this once.";
+const ARROW_KEYS_HINT: &str = "To use the arrow keys: paste it once into the game console (~). Each player \
+    does this once.";
 
-const MENU_FEATURES: &str = "\
-Player: god mode, infinite ammo, auto revive, invisible, run speed, fly, teleport, save and return to a position.
-Weapons: give any weapon of the map, Pack-a-Punch one or all, max ammo, no spread.
-Zombies: kill all, insta-kill, freeze, speed, bring to crosshair, stop spawning.
-Also: points, perks, power-ups, rounds, power and doors, low gravity, and actions on everyone or one player.";
-
-const ALL_OFF: &str =
-    "Everything is off: the server runs a normal game and no extra script is placed in the server folder.";
+const FEATURES: [(char, &str, &str); 8] = [
+    (icons::PERSON, "Player", "god mode, ammo, revive, invisible, speed, fly, third person"),
+    (icons::KILLS, "Weapons", "every weapon by kind, weapon sets, Pack-a-Punch, camos"),
+    (icons::STAR, "Extras", "perks, GobbleGums, power-ups, points"),
+    (icons::STOP, "Zombies", "kill all, freeze, speed, insta-kill, headshots only"),
+    (icons::CONTINUE, "Round", "any round with a number picker"),
+    (icons::MAP, "Map", "power, doors, mystery box, game speed, places to go to"),
+    (icons::FRIENDS, "Others", "everything for all players, or for one of them"),
+    (icons::SAVE, "Save / Load", "round, points, weapons and perks in three slots"),
+];
 
 /// Quick picks next to the starting points field.
 const START_POINT_PRESETS: [(&str, u32); 4] =
@@ -32,34 +39,8 @@ const START_POINT_PRESETS: [(&str, u32); 4] =
 
 impl App {
     pub(crate) fn cheats_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        if self.running() {
-            self.restart_banner(ui, actions);
-        }
-        card(ui, "In-game mod menu", |ui| self.mod_menu_card(ui, actions));
-        card(ui, "For every player, from the start", |ui| self.everyone_card(ui));
-        if !self.settings.any_script_option() {
-            muted(ui, ALL_OFF);
-        }
-    }
-
-    /// Cheats are read when the server starts, so a running server needs a restart.
-    fn restart_banner(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        egui::Frame::none()
-            .fill(WARN_BANNER)
-            .rounding(Rounding::same(10.0))
-            .inner_margin(egui::Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    let text = "The server is running. Changes here apply after a restart.";
-                    ui.label(RichText::new(text).color(WARN));
-                    let restart = egui::Button::new("Restart server");
-                    if ui.add_enabled(self.busy.is_none(), restart).clicked() {
-                        actions.push(Action::Restart);
-                    }
-                });
-            });
-        ui.add_space(12.0);
+        card(ui, icons::CHEATS, "Mod menu in the game", |ui| self.mod_menu_card(ui, actions));
+        card(ui, icons::KILLS, "For every player, from the start", |ui| self.everyone_card(ui));
     }
 
     fn mod_menu_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -73,31 +54,40 @@ impl App {
         ui.horizontal(|ui| {
             ui.label("Only for");
             let players = egui::TextEdit::singleline(&mut settings.menu_players)
-                .desired_width(280.0)
-                .hint_text("everyone");
-            ui.add(players);
+                .desired_width(300.0)
+                .hint_text(example("everyone"));
+            named(ui.add(players), "Players who may open the mod menu");
         });
         muted(ui, MENU_PLAYERS_HINT);
-        ui.add_space(6.0);
+        ui.add_space(4.0);
 
-        egui::Frame::none()
-            .fill(FIELD)
-            .rounding(Rounding::same(8.0))
-            .inner_margin(egui::Margin::same(12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(RichText::new(MENU_CONTROLS).monospace().size(13.0));
-                ui.label(RichText::new(MENU_KEYS).monospace().size(13.0));
-                ui.horizontal(|ui| {
-                    if ui.button("Copy arrow-key command").clicked() {
-                        let command = net::ARROW_KEYS_COMMAND.to_string();
-                        actions.push(Action::Copy(command, "Arrow-key command"));
+        inset(ui, |ui| {
+            egui::Grid::new("controls").num_columns(3).min_row_height(20.0).spacing([26.0, 4.0]).show(
+                ui,
+                |ui| {
+                    for (key, what, other) in CONTROLS {
+                        ui.label(RichText::new(key).monospace().color(ACCENT));
+                        ui.label(what);
+                        muted(ui, other);
+                        ui.end_row();
                     }
-                    muted(ui, ARROW_KEYS_HINT);
-                });
-                ui.add_space(4.0);
-                muted(ui, MENU_FEATURES);
+                },
+            );
+            ui.horizontal(|ui| {
+                if button(ui, icons::COPY, "Copy arrow-key command").clicked() {
+                    actions.push(Action::Copy(net::ARROW_KEYS_COMMAND.to_string(), "Arrow-key command"));
+                }
+                muted_beside(ui, ARROW_KEYS_HINT);
             });
+        });
+        ui.add_space(4.0);
+        egui::Grid::new("features").num_columns(2).min_row_height(20.0).spacing([16.0, 5.0]).show(ui, |ui| {
+            for (icon, name, what) in FEATURES {
+                icon_label(ui, icon, name, 14.0, INK);
+                muted(ui, what);
+                ui.end_row();
+            }
+        });
     }
 
     fn everyone_card(&mut self, ui: &mut egui::Ui) {
@@ -117,7 +107,8 @@ impl App {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label("Starting points");
-            ui.add(egui::DragValue::new(&mut s.start_points).range(0..=10_000_000).speed(500));
+            let points = egui::DragValue::new(&mut s.start_points).range(0..=10_000_000).speed(500);
+            named(ui.add(points), "Starting points");
             for (label, value) in START_POINT_PRESETS {
                 if ui.selectable_label(s.start_points == value, label).clicked() {
                     s.start_points = value;

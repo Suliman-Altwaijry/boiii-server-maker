@@ -27,9 +27,20 @@
 
 ## Release assets
 
-1. Run `cargo test --workspace --locked` and `cargo xtask package` on Windows.
+1. Raise the version in `Cargo.toml`, run `cargo test --workspace --locked` and `cargo xtask package` on Windows, and commit the changed `Cargo.lock`.
 2. Smoke-test the generated installer and installed application. Record which in-game checks were actually performed; see [testing notes](TESTING.md).
-3. Create a version tag matching `Cargo.toml` (currently `v0.51.0`) and a GitHub Release describing changes and known limitations.
-4. Attach `dist\BoiiiServerMakerSetup.exe` to the release rather than committing it. Optionally publish its SHA-256 checksum using `Get-FileHash .\dist\BoiiiServerMakerSetup.exe -Algorithm SHA256`.
+3. Push a tag with the same version:
+
+   ```powershell
+   git tag v0.51.0
+   git push origin v0.51.0
+   ```
+
+   The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip and their SHA-256 checksums. It stops if the tag and `Cargo.toml` disagree.
+4. Open the draft on GitHub, describe the changes and known limitations, and press **Publish release**.
+
+Once the release is public, the app tells everybody with an older version about it, within a day. It asks for the newest release of the `repository` in `Cargo.toml`: change that line if the project moves. Drafts and pre-releases are not announced.
+
+To publish by hand instead, create the release yourself and attach the files from `dist` rather than committing them.
 
 Verify the origin and redistribution terms of bundled third-party assets, including the community lobby script, before public distribution. Do not include game files or downloaded BOIII client binaries.

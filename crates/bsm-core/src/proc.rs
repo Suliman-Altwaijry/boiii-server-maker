@@ -1,7 +1,7 @@
 //! Small process helpers on top of the Win32 API.
 
 use std::path::PathBuf;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -53,8 +53,72 @@ pub fn info(pid: u32) -> Option<ProcInfo> {
     }
 }
 
-/// Pids of all processes whose file name matches (case-insensitive).
-pub fn pids_by_name(name: &str) -> Vec<u32> {
+/// A process that is waited for.
+pub struct Watched(HANDLE);
+
+impl Watched {
+    /// `created` as in [`ProcInfo`]; 0 if it is not known.
+    pub fn open(pid: u32, created: u64) -> Option<Watched> {
+        // SAFETY: a plain call; the handle is closed when the value is dropped.
+        let handle = unsafe { OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let watched = (!handle.is_null()).then_some(Watched(handle))?;
+        // Opened first: from now on the number belongs to nobody else.
+        (created == 0 || info(pid).is_some_and(|p| p.created == created)).then_some(watched)
+    }
+
+    /// Waits that long at most. True if the process is gone.
+    pub fn ends_within(&self, time: std::time::Duration) -> bool {
+        unsafe { WaitForSingleObject(self.0, time.as_millis() as u32) == WAIT_OBJECT_0 }
+    }
+
+    /// The error of Windows that ended it, such as 0xC0000135 for a missing
+    /// library. None if it runs, or has ended by itself.
+    pub fn windows_error(&self) -> Option<u32> {
+        let mut code = 0;
+        let ok = unsafe { GetExitCodeProcess(self.0, &mut code) };
+        // Above are the -1 and the like that programs end each other with.
+        (ok != 0 && (0xC000_0000..0xF000_0000).contains(&code)).then_some(code)
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// Memory a process uses, in bytes.
+pub fn memory(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut counters: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        let ok = GetProcessMemoryInfo(h, &mut counters, size);
+        CloseHandle(h);
+        (ok != 0).then_some(counters.WorkingSetSize as u64)
+    }
+}
+
+/// A process' creation time as seconds since 1970.
+pub fn since_1970(created: u64) -> u64 {
+    // Windows counts tenths of microseconds since 1601.
+    (created / 10_000_000).saturating_sub(11_644_473_600)
+}
+
+/// A line of Windows' list of processes.
+struct Listed {
+    pid: u32,
+    /// Who started it. The number can belong to another process by now.
+    parent: u32,
+    /// Its file name at the start.
+    name: String,
+}
+
+fn all() -> Vec<Listed> {
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -66,10 +130,11 @@ pub fn pids_by_name(name: &str) -> Vec<u32> {
         if Process32FirstW(snap, &mut entry) != 0 {
             loop {
                 let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if exe.eq_ignore_ascii_case(name) {
-                    out.push(entry.th32ProcessID);
-                }
+                out.push(Listed {
+                    pid: entry.th32ProcessID,
+                    parent: entry.th32ParentProcessID,
+                    name: String::from_utf16_lossy(&entry.szExeFile[..len]),
+                });
                 if Process32NextW(snap, &mut entry) == 0 {
                     break;
                 }
@@ -78,6 +143,18 @@ pub fn pids_by_name(name: &str) -> Vec<u32> {
         CloseHandle(snap);
     }
     out
+}
+
+/// Pids of all processes whose file name matches (case-insensitive).
+pub fn pids_by_name(name: &str) -> Vec<u32> {
+    all().into_iter().filter(|p| p.name.eq_ignore_ascii_case(name)).map(|p| p.pid).collect()
+}
+
+/// A running process of this program file that the process `parent`, which was
+/// there from `since` on, has started.
+pub fn started_by(parent: u32, since: u64, exe: &std::path::Path) -> Option<ProcInfo> {
+    let children = all().into_iter().filter(|p| p.parent == parent);
+    children.filter_map(|p| info(p.pid)).find(|p| p.created >= since && same_file(&p.exe, exe))
 }
 
 /// True if both paths name the same file. Windows can report a different
@@ -103,6 +180,15 @@ pub fn running_from(exe: &std::path::Path) -> Vec<ProcInfo> {
     pids_by_name(&name).into_iter().filter_map(info).filter(|p| same_file(&p.exe, exe)).collect()
 }
 
+/// True if the console window is this program's own and goes away with it:
+/// somebody opened the program by a double-click.
+pub fn has_own_console() -> bool {
+    let mut users = [0u32; 2];
+    // SAFETY: the list has room for as many numbers as it says.
+    let count = unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(users.as_mut_ptr(), 2) };
+    count == 1
+}
+
 /// Stops child processes started afterwards from inheriting this program's
 /// own input/output handles. Without this a long-running child (the server)
 /// keeps the caller's output pipe open, and a script reading this program's
@@ -120,6 +206,43 @@ pub fn keep_std_handles_private() {
             }
         }
     }
+}
+
+/// Keeps the PC from going to sleep by itself for as long as the calling
+/// thread runs, or until it is called with false. The screen may still turn off.
+pub fn keep_awake(on: bool) {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    unsafe {
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+
+/// Asks a program to close, as a click on the X of its window does. False if
+/// it has no window.
+pub fn ask_to_close(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+    struct Search {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn window(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: the value below, which outlives the search.
+        let search = unsafe { &mut *(search as *mut Search) };
+        let mut pid = 0;
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == search.pid && IsWindowVisible(window) != 0 {
+                search.found |= PostMessageW(window, WM_CLOSE, 0, 0) != 0;
+            }
+        }
+        TRUE
+    }
+    let mut search = Search { pid, found: false };
+    unsafe { EnumWindows(Some(window), std::ptr::addr_of_mut!(search) as LPARAM) };
+    search.found
 }
 
 /// Ends a process and waits up to five seconds for it to be gone.

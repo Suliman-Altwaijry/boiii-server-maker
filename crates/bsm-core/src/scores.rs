@@ -7,8 +7,10 @@
 //! ```
 
 use crate::error::{io_ctx, Result};
+use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -32,6 +34,9 @@ pub struct Game {
     pub map: String,
     pub round: u32,
     pub players: Vec<PlayerScore>,
+    /// Lines with a player that follow in the log.
+    #[serde(skip)]
+    expected: usize,
 }
 
 impl Game {
@@ -50,13 +55,12 @@ pub fn log_file(server_dir: &Path) -> PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> Vec<Game> {
-    fs::read_to_string(file(data_dir)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    fsutil::load_json(&file(data_dir))
 }
 
 fn save(data_dir: &Path, games: &[Game]) -> Result<()> {
     io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
-    let path = file(data_dir);
-    io_ctx(fs::write(&path, serde_json::to_string_pretty(games)?), "write", &path)
+    fsutil::write_whole(&file(data_dir), &serde_json::to_string_pretty(games)?)
 }
 
 /// Reads the finished games out of a game log. Lines may carry the engine's
@@ -73,6 +77,7 @@ pub fn parse_log(text: &str) -> Vec<Game> {
                     map: f[2].to_string(),
                     round: f[3].parse().unwrap_or(0),
                     players: Vec::new(),
+                    expected: f.get(4).and_then(|n| n.parse().ok()).unwrap_or(0),
                 });
             }
         } else if let Some(pos) = line.find("BSM_PLAYER;") {
@@ -97,13 +102,58 @@ pub fn parse_log(text: &str) -> Vec<Game> {
     games
 }
 
-/// Adds the games in the server's log that the scoreboard does not have yet.
+/// Follows the server's game log as it grows: the log of a server that runs
+/// for weeks is large, so only what is new gets read.
+#[derive(Debug, Default)]
+pub struct Follower {
+    read_to: u64,
+    /// The newest game, when the log did not have all of its players yet.
+    unfinished: Option<Game>,
+}
+
+impl Follower {
+    fn new_games(&mut self, log: &Path) -> std::io::Result<Vec<Game>> {
+        let mut f = fs::File::open(log)?;
+        let len = f.metadata()?.len();
+        if len < self.read_to {
+            self.read_to = 0; // the log began anew
+        }
+        f.seek(SeekFrom::Start(self.read_to))?;
+        let mut bytes = Vec::new();
+        f.take(len - self.read_to).read_to_end(&mut bytes)?;
+        // The game may be in the middle of writing a line.
+        let mut used = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |end| end + 1);
+        let mut games = parse_log(&String::from_utf8_lossy(&bytes[..used]));
+        if let Some(last) = games.pop_if(|last| last.players.len() < last.expected) {
+            // Look again. If nothing is added in the meantime, that was all.
+            if self.unfinished.as_ref() == Some(&last) {
+                games.push(last);
+            } else {
+                let mark = b"BSM_GAME;";
+                used = bytes[..used].windows(mark.len()).rposition(|w| w == mark).unwrap_or(used);
+                self.unfinished = Some(last);
+            }
+        }
+        self.read_to += used as u64;
+        Ok(games)
+    }
+
+    /// Adds the new games in the log that the scoreboard does not have yet.
+    /// Returns how many were added.
+    pub fn import(&mut self, server_dir: &Path, data_dir: &Path) -> Result<usize> {
+        add(self.new_games(&log_file(server_dir)).unwrap_or_default(), data_dir)
+    }
+}
+
+/// Adds all games in the server's log that the scoreboard does not have yet.
 /// Returns how many were added.
 pub fn import(server_dir: &Path, data_dir: &Path) -> Result<usize> {
-    let Ok(bytes) = fs::read(log_file(server_dir)) else {
-        return Ok(0);
-    };
-    let found = parse_log(&String::from_utf8_lossy(&bytes));
+    let mut log = Follower::default();
+    // The second look takes a game that misses players as it is.
+    Ok(log.import(server_dir, data_dir)? + log.import(server_dir, data_dir)?)
+}
+
+fn add(found: Vec<Game>, data_dir: &Path) -> Result<usize> {
     if found.is_empty() {
         return Ok(0);
     }
@@ -128,6 +178,40 @@ pub fn import(server_dir: &Path, data_dir: &Path) -> Result<usize> {
 pub fn best(mut games: Vec<Game>) -> Vec<Game> {
     games.sort_by(|a, b| b.round.cmp(&a.round).then(b.kills().cmp(&a.kills())).then(b.when.cmp(&a.when)));
     games
+}
+
+/// What one player did in all recorded games together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Total {
+    pub name: String,
+    pub games: u32,
+    pub best_round: u32,
+    pub kills: u64,
+    pub headshots: u64,
+    pub downs: u64,
+}
+
+/// The players of all games, most kills first. Names are all there is to
+/// tell them apart; capitals make no difference.
+pub fn totals(games: &[Game]) -> Vec<Total> {
+    let mut totals: Vec<Total> = Vec::new();
+    for game in games {
+        for player in &game.players {
+            let key = player.name.to_lowercase();
+            let at = totals.iter().position(|t| t.name.to_lowercase() == key).unwrap_or_else(|| {
+                totals.push(Total { name: player.name.clone(), ..Default::default() });
+                totals.len() - 1
+            });
+            let total = &mut totals[at];
+            total.games += 1;
+            total.best_round = total.best_round.max(game.round);
+            total.kills += u64::from(player.kills);
+            total.headshots += u64::from(player.headshots);
+            total.downs += u64::from(player.downs);
+        }
+    }
+    totals.sort_by(|a, b| b.kills.cmp(&a.kills).then(b.best_round.cmp(&a.best_round)));
+    totals
 }
 
 /// Days since 1970 to a `YYYY-MM-DD` date (UTC), for showing when a game was played.
@@ -192,6 +276,47 @@ mod tests {
         let ranked = best(load(&data));
         assert_eq!(ranked.iter().map(|g| g.round).collect::<Vec<_>>(), vec![25, 12, 4]);
         assert!(ranked.iter().all(|g| g.when > 0));
+    }
+
+    #[test]
+    fn totals_of_the_players() {
+        let mut games = parse_log(LOG);
+        games[1].players[0].name = "PLAYER1".into();
+        let totals = totals(&games);
+        assert_eq!(totals.len(), 2);
+        let first =
+            Total { name: "player1".into(), games: 2, best_round: 12, kills: 260, headshots: 66, downs: 5 };
+        assert_eq!(totals[0], first);
+        assert_eq!((totals[1].name.as_str(), totals[1].kills), ("a;b", 7));
+    }
+
+    #[test]
+    fn a_growing_log_is_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (server, data) = (tmp.path().join("server"), tmp.path().join("data"));
+        fs::create_dir_all(server.join("boiii")).unwrap();
+        let mut text = LOG.to_string();
+        let mut log = Follower::default();
+        let mut look = |text: &str| {
+            fs::write(log_file(&server), text).unwrap();
+            log.import(&server, &data).unwrap()
+        };
+        assert_eq!((look(&text), look(&text)), (2, 0));
+        // The game is in the middle of writing: half a line, then half of the players.
+        text += &"noise\n".repeat(1000);
+        text += "BSM_GAME;90;zm_zod;25;2\nBSM_PLAYER;90;player1;700;900";
+        assert_eq!(look(&text), 0);
+        text += "00;0;300\n";
+        assert_eq!(look(&text), 0, "a player is missing");
+        text += "BSM_PLAYER;90;player2;1;2;3;4\n";
+        assert_eq!((look(&text), look(&text)), (1, 0));
+        assert_eq!(best(load(&data))[0].players.len(), 2);
+        // One that never comes: the game counts at the next look.
+        text += "BSM_GAME;91;zm_zod;26;3\nBSM_PLAYER;91;player1;1;1;1;1\n";
+        assert_eq!((look(&text), look(&text), look(&text)), (0, 1, 0));
+        // A new log.
+        assert_eq!(look("BSM_GAME;92;zm_zod;27;0\n"), 1);
+        assert_eq!(load(&data).len(), 5);
     }
 
     #[test]

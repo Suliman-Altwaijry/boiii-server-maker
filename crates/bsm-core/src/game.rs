@@ -3,8 +3,10 @@
 //! UDP port, because the server already holds one.
 
 use crate::error::{io_ctx, Error, Result};
+use crate::plain_path::Way;
 use crate::server::{self, Env, CLIENT_EXE};
-use crate::{fsutil, net, proc};
+use crate::{antivirus, fsutil, net, proc};
+use std::io::Write;
 use std::path::PathBuf;
 
 /// What [`prepare`] worked out.
@@ -74,7 +76,8 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
         if exe.exists() {
             io_ctx(std::fs::remove_file(&exe), "replace", &exe)?;
         }
-        fsutil::copy_if_different(&source, &exe, false)?;
+        fsutil::copy_file(&source, &exe, &mut |_| {})?;
+        antivirus::let_through(&exe)?;
     }
 
     let status = server::status(env);
@@ -93,9 +96,12 @@ pub fn launch(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Lau
     }
     proc::keep_std_handles_private();
     use std::os::windows::process::CommandExt;
-    let child = std::process::Command::new(&plan.exe) // full path on purpose
+    let way = Way::to(&plan.game_dir, log)?;
+    let mut game = std::process::Command::new(way.dir.join(CLIENT_EXE)); // full path on purpose
+    way.show(&mut game);
+    let child = game
         .raw_arg(client_arguments(plan.client_port))
-        .current_dir(&plan.game_dir)
+        .current_dir(&way.dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -105,7 +111,8 @@ pub fn launch(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Lau
     Ok(Launched { pid: child.id(), plan, already_running: false })
 }
 
-/// Where the game keeps its favourite servers: one `address:port` per line.
+/// Where the game keeps its favourite servers: one `address:port` per line, each
+/// with a plain line feed (`server_list.cpp`).
 pub fn favorites_file(game_dir: &std::path::Path) -> PathBuf {
     game_dir.join("boiii_players").join("user").join("favorite_servers.txt")
 }
@@ -113,20 +120,24 @@ pub fn favorites_file(game_dir: &std::path::Path) -> PathBuf {
 /// Adds `address:port` to the game's favourites. Returns false if it was
 /// already there. Other lines in the file are kept as they are.
 pub fn add_favorite_line(file: &std::path::Path, endpoint: &str) -> Result<bool> {
-    let existing = std::fs::read_to_string(file).unwrap_or_default();
-    if existing.lines().any(|l| l.trim().eq_ignore_ascii_case(endpoint)) {
+    // A list that cannot be read is an error: it is not to be written anew.
+    let existing = match fsutil::read(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        read => io_ctx(read, "read", file)?,
+    };
+    if String::from_utf8_lossy(&existing).lines().any(|l| l.trim().eq_ignore_ascii_case(endpoint)) {
         return Ok(false);
     }
     if let Some(parent) = file.parent() {
         io_ctx(std::fs::create_dir_all(parent), "create", parent)?;
     }
-    let mut text = existing;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push_str("\r\n");
-    }
-    text.push_str(endpoint);
-    text.push_str("\r\n");
-    io_ctx(std::fs::write(file, text), "write", file)?;
+    let new_line = if existing.is_empty() || existing.ends_with(b"\n") { "" } else { "\n" };
+    let added = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(format!("{new_line}{endpoint}\n").as_bytes()));
+    io_ctx(added, "write", file)?;
     Ok(true)
 }
 
@@ -249,14 +260,20 @@ mod tests {
         let f = fake(true, true, false, s);
         let file = favorites_file(&f.game);
         assert_eq!(add_favorite(&f.env).unwrap(), (true, "127.0.0.1:27030".to_string()));
-        assert_eq!(fs::read_to_string(&file).unwrap(), "127.0.0.1:27030\r\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "127.0.0.1:27030\n");
         assert_eq!(add_favorite(&f.env).unwrap(), (false, "127.0.0.1:27030".to_string()));
 
         // A file the game wrote without a final line break, with a friend's server in it.
         fs::write(&file, "51.2.3.4:27017").unwrap();
         assert!(add_favorite_line(&file, "127.0.0.1:27030").unwrap());
-        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\r\n127.0.0.1:27030\r\n");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\n127.0.0.1:27030\n");
         assert!(!add_favorite_line(&file, "51.2.3.4:27017").unwrap());
+
+        // It cannot be read: the list stays as it is.
+        let held = fsutil::open_alone(&file).unwrap();
+        assert!(add_favorite_line(&file, "127.0.0.1:1").is_err());
+        drop(held);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "51.2.3.4:27017\n127.0.0.1:27030\n");
 
         let none = fake(false, false, false, Settings::default());
         assert!(matches!(add_favorite(&none.env), Err(Error::NeedGame(_))));

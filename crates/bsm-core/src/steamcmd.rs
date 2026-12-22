@@ -5,7 +5,8 @@
 //! window and the user types the password (and approves Steam Guard) there.
 
 use crate::error::{io_ctx, Error, Result};
-use crate::steam::{APP_BO3_SERVER, SERVER_EXE, SERVER_SUBDIR};
+use crate::plain_path;
+use crate::steam::{self, APP_BO3_SERVER, SERVER_EXE, SERVER_SUBDIR};
 use std::fs;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub const STEAMCMD_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip";
 
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+/// About as large as the server files are.
+const DOWNLOAD_SIZE: u64 = 5 * 1024 * 1024 * 1024;
 
 pub const LOGIN_HELP: &str = "A black console window opens and asks for your Steam password. \
 Type it there and press Enter (nothing is shown while you type; this tool never sees it).\r\n\
@@ -64,9 +67,41 @@ pub fn arguments(install_root: &Path, user: &str) -> String {
     )
 }
 
+/// The server folder, once all of it was downloaded.
 pub fn installed_server(install_root: &Path) -> Option<PathBuf> {
     let s = install_root.join(SERVER_SUBDIR);
-    s.join(SERVER_EXE).is_file().then_some(s)
+    (s.join(SERVER_EXE).is_file() && !stopped_early(install_root)).then_some(s)
+}
+
+/// steamcmd notes down how far it is, like Steam does. The server's program
+/// can be there long before the other files are.
+pub fn stopped_early(install_root: &Path) -> bool {
+    steam::unfinished_app(&[install_root.to_path_buf()], APP_BO3_SERVER).is_some()
+}
+
+/// Forgets a download that was not finished, because the files came from
+/// somewhere else.
+pub(crate) fn forget_download(install_root: &Path) {
+    if stopped_early(install_root) {
+        let _ = fs::remove_file(steam::manifest(install_root, APP_BO3_SERVER));
+    }
+}
+
+/// Why the files are not complete after steamcmd has ended, and what helps.
+pub fn what_went_wrong(install_root: &Path) -> String {
+    reason(crate::fsutil::free_space(install_root), stopped_early(install_root))
+}
+
+fn reason(free: Option<u64>, signed_in: bool) -> String {
+    const LITTLE: u64 = 1024 * 1024 * 1024;
+    match free {
+        Some(free) if free < LITTLE => format!(
+            "The drive is full: only {} MB are free. Make room, then try again. The download goes on where it stopped.",
+            free / (1024 * 1024)
+        ),
+        _ if signed_in => "The sign-in worked, but the download stopped before the end. Try again: it goes on where it stopped.".into(),
+        _ => "Most common reason: the sign-in was not approved in the Steam mobile app in time, or the password was mistyped.\n\nGet your phone ready first, then approve the sign-in as soon as steamcmd asks.".into(),
+    }
 }
 
 /// Runs one steamcmd attempt and waits for it. `own_window` opens a separate
@@ -88,7 +123,13 @@ pub fn run_once(
         return Err(Error::Other("The server folder path contains a quote character.".into()));
     }
     io_ctx(fs::create_dir_all(install_root), "create", install_root)?;
-    let args = arguments(install_root, user);
+    if installed_server(install_root).is_none() && !stopped_early(install_root) {
+        crate::server::need_room(install_root, DOWNLOAD_SIZE, crate::fsutil::free_space(install_root))?;
+    }
+    let args = arguments(&plain_path::for_steam(install_root), user);
+    let dir = steamcmd_exe.parent().map(plain_path::for_steam);
+    let program = dir.zip(steamcmd_exe.file_name()).map(|(dir, name)| dir.join(name));
+    let program = program.as_deref().unwrap_or(steamcmd_exe);
     let status = if own_window {
         let cmd = std::env::var_os("ComSpec")
             .map(PathBuf::from)
@@ -97,12 +138,12 @@ pub fn run_once(
         // cmd /c ""program" args & pause" : the outer quotes are removed by cmd.
         let line = format!(
             "/c \"\"{}\" {} & echo. & echo You can close this window. & pause\"",
-            steamcmd_exe.display(),
+            program.display(),
             args
         );
         std::process::Command::new(cmd).raw_arg(line).creation_flags(CREATE_NEW_CONSOLE).status()
     } else {
-        std::process::Command::new(steamcmd_exe).raw_arg(&args).status()
+        std::process::Command::new(program).raw_arg(&args).status()
     };
     io_ctx(status, "run", steamcmd_exe)?;
     Ok(installed_server(install_root))
@@ -129,6 +170,40 @@ mod tests {
             "+force_install_dir \"X:\\My Data\\server\" +login user1 +app_update 545990 validate +quit"
         );
         assert!(!a.to_lowercase().contains("anonymous"));
+    }
+
+    #[test]
+    fn a_download_that_was_cut_off_is_not_complete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("server");
+        let folder = root.join(SERVER_SUBDIR);
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(root.join("steamapps")).unwrap();
+        fs::write(folder.join(SERVER_EXE), "x").unwrap();
+        let note = |flags: u32| {
+            let text = format!("\"AppState\"\n{{\n\"StateFlags\" \"{flags}\"\n\"installdir\" \"x\"\n}}");
+            fs::write(steam::manifest(&root, APP_BO3_SERVER), text).unwrap();
+        };
+        assert_eq!(installed_server(&root), Some(folder.clone()), "copied from elsewhere: no note");
+        note(1026);
+        assert_eq!(installed_server(&root), None);
+        note(4);
+        assert_eq!(installed_server(&root), Some(folder.clone()));
+        note(1030);
+        assert_eq!(installed_server(&root), Some(folder.clone()), "an update is no reason to stop");
+        forget_download(&root);
+        assert!(steam::manifest(&root, APP_BO3_SERVER).is_file(), "nothing to forget");
+        note(514);
+        forget_download(&root);
+        assert_eq!(installed_server(&root), Some(folder));
+    }
+
+    #[test]
+    fn says_why_a_download_failed() {
+        let gb = 1024 * 1024 * 1024;
+        assert!(reason(Some(gb / 2), true).contains("only 512 MB"));
+        assert!(reason(Some(9 * gb), true).contains("where it stopped"));
+        assert!(reason(None, false).contains("mobile app"));
     }
 
     #[test]

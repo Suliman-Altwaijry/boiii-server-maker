@@ -7,15 +7,19 @@
 
 extern crate native_windows_gui as nwg;
 
-use bsm_core::server::{self, Env, SetupOptions, State};
+use bsm_core::background::{self, TakeOver};
+use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::{net, paths, steamcmd, Error, APP_TITLE};
+use bsm_core::{
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE,
+};
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Duration;
+use std::time::Instant;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -33,16 +37,24 @@ enum Msg {
         text: String,
         state: State,
         port: u16,
+        /// A server that this program started is running.
+        own: bool,
+        /// Why nobody can join, although no error ended the map.
+        trouble: Option<String>,
     },
     Error(String),
     Info(String, String),
     /// steamcmd did not finish: ask whether to try again.
-    AskRetry(Sender<bool>),
+    AskRetry(String, Sender<bool>),
     /// A yes/no question from a worker thread (title, text, where to send the answer).
     AskYesNo(String, String, Sender<bool>),
     /// Put this text on the clipboard.
     Clipboard(String),
+    /// The server moved to this UDP port because its own was taken.
+    Port(u16),
     Done,
+    /// Close the window; the server is stopped.
+    Close,
 }
 
 #[derive(Default)]
@@ -75,6 +87,7 @@ struct App {
     btn_auto: nwg::Button,
     btn_setup: nwg::Button,
     btn_start: nwg::Button,
+    btn_public: nwg::Button,
     btn_stop: nwg::Button,
     btn_copy: nwg::Button,
     btn_join: nwg::Button,
@@ -98,6 +111,10 @@ struct App {
     game_override: RefCell<Option<PathBuf>>,
     last_port: Cell<u16>,
     last_state: Cell<Option<State>>,
+    /// A server that this program started is running.
+    server_runs: Cell<bool>,
+    /// The state of the server in which its trouble was written to the log.
+    told_trouble: Cell<Option<State>>,
 }
 
 const NO_MOD: &str = "No mod";
@@ -166,7 +183,13 @@ impl App {
             .ok()
             .filter(|p| (1..=8).contains(p))
             .ok_or("Players must be a number from 1 to 8.")?;
-        s.map = map_name(&self.map.selection_string().unwrap_or_else(|| s.map.clone()));
+        // This window has no rotation controls: the map picked here is the map played.
+        let picked = map_name(&self.map.selection_string().unwrap_or_else(|| s.map.clone()));
+        if s.choose_map(&picked) {
+            self.append_log(&format!(
+                "The map rotation was switched off: {picked} is played. Set up a rotation in the main window."
+            ));
+        }
         s.server_name = self.name.text().trim().to_string();
         s.password = self.password.text().trim().to_string();
         s.steam_user = self.steam_user.text().trim().to_string();
@@ -192,11 +215,58 @@ impl App {
         Ok(s)
     }
 
+    fn may_close(&self) -> bool {
+        let question = nwg::MessageParams {
+            title: APP_TITLE,
+            content: "This program is still working on something. If you close the window now, it stops halfway.\r\n\r\nClose it anyway?",
+            buttons: nwg::MessageButtons::YesNo,
+            icons: nwg::MessageIcons::Warning,
+        };
+        if self.busy.get() {
+            return nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes;
+        }
+        !self.server_runs.get() || install::is_closing_windows() || self.leaves_the_server()
+    }
+
+    /// The window is closed while the server runs: it goes on, or it is stopped
+    /// first. Returns false if the window stays open for now.
+    fn leaves_the_server(&self) -> bool {
+        let question = nwg::MessageParams {
+            title: APP_TITLE,
+            content: "The server is still running. Shall it go on without this window?\r\n\r\nYes: this program looks after it in the background. It starts the server again after a crash, and keeps the port of a public server open. To stop the server later, open this program again.\r\n\r\nNo: the server is stopped.",
+            buttons: nwg::MessageButtons::YesNoCancel,
+            icons: nwg::MessageIcons::Question,
+        };
+        match nwg::modal_message(&self.window, &question) {
+            nwg::MessageChoice::Yes => match background::start(&paths::exe_dir(), &paths::data_dir()) {
+                Ok(()) => true,
+                Err(e) => {
+                    nwg::modal_error_message(
+                        &self.window,
+                        APP_TITLE,
+                        &format!("{e}\r\n\r\nThe server runs on, but nobody looks after it."),
+                    );
+                    true
+                }
+            },
+            nwg::MessageChoice::No => {
+                self.run_job("Stop server", |env, log, tx| {
+                    public::stop(env, log)?;
+                    let _ = tx.send(Msg::Close);
+                    Ok(())
+                });
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn set_busy(&self, busy: bool) {
         self.busy.set(busy);
         for b in [
             &self.btn_setup,
             &self.btn_start,
+            &self.btn_public,
             &self.btn_play,
             &self.btn_stop,
             &self.btn_steam,
@@ -242,10 +312,16 @@ impl App {
                 let _ = log_tx.send(Msg::Log(line.to_string()));
                 wake.notice();
             };
-            if let Err(e) = job(&env, &log, &tx) {
+            if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
                 let _ = tx.send(Msg::Error(e.to_string()));
             }
-            let _ = tx.send(refresh_msg(settings));
+            let port = Settings::load(&env.data_dir).port;
+            if port != settings.port {
+                let _ = tx.send(Msg::Port(port));
+            }
+            if let Ok(found) = crash::contained(|| refresh_msg(settings)) {
+                let _ = tx.send(found);
+            }
             let _ = tx.send(Msg::Done);
             wake.notice();
         });
@@ -283,7 +359,20 @@ impl App {
                 }
             });
         } else if handle == &self.btn_start.handle {
-            self.run_job("Start server", |env, log, _| {
+            let wake = self.notice.sender();
+            self.run_job("Start server", move |env, log, tx| {
+                let out = left_out::list(&env.data_dir, &env.settings);
+                if !out.is_empty() {
+                    let (reply_tx, reply_rx) = channel();
+                    let parts = left_out::describe(&out).join("\r\n\r\n");
+                    let text = format!("{parts}\r\n\r\nUse it again now?");
+                    let _ = tx.send(Msg::AskYesNo("Start server".into(), text, reply_tx));
+                    wake.notice();
+                    if reply_rx.recv().unwrap_or(false) {
+                        left_out::use_all_again(&env.data_dir)?;
+                    }
+                }
+                public::close(env, log);
                 server::start(env, log)?;
                 if env.settings.menu {
                     log("Mod menu in the game: hold AIM and press MELEE to open. FIRE = down, AIM = up, USE = select, MELEE = back.");
@@ -292,6 +381,8 @@ impl App {
                 log("You can close this window; the server keeps running until you press Stop server.");
                 Ok(())
             });
+        } else if handle == &self.btn_public.handle {
+            self.go_public();
         } else if handle == &self.btn_repair.handle {
             self.run_job("Repair files", |env, log, _| {
                 if server::status(env).state != State::Stopped {
@@ -300,7 +391,7 @@ impl App {
                 server::run_setup(env, SetupOptions { repair: true, ..SetupOptions::default() }, log)
             });
         } else if handle == &self.btn_stop.handle {
-            self.run_job("Stop server", |env, log, _| server::stop(env, log).map(|_| ()));
+            self.run_job("Stop server", |env, log, _| public::stop(env, log).map(drop));
         } else if handle == &self.btn_play.handle {
             let wake = self.notice.sender();
             self.run_job("Play", move |env, log, tx| {
@@ -337,11 +428,23 @@ impl App {
             let addrs = net::addresses();
             let ip = net::preferred(&addrs).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
             let port = self.last_port.get();
-            let cmd = net::connect_command(&ip, port, self.password.text().trim());
+            let password = self.password.text();
+            let cmd = match self.internet_address() {
+                Some(address) => {
+                    sent_invite::note(&paths::data_dir(), &address);
+                    net::connect_to(&address, password.trim())
+                }
+                None => net::connect_command(&ip, port, password.trim()),
+            };
             nwg::Clipboard::set_data_text(&self.window, &cmd);
+            let at_home = self.internet_address().is_none();
+            let limit = net::preferred(&addrs).filter(|_| at_home).and_then(|a| net::limit_of_invite(a.kind));
             self.append_log(&format!(
                 "Copied to the clipboard: {cmd}   (other addresses: press \"How friends join\")"
             ));
+            if let Some(limit) = limit {
+                self.append_log(limit);
+            }
         } else if handle == &self.btn_join.handle {
             let help = net::join_help(self.last_port.get(), self.password.text().trim(), &net::addresses());
             self.append_log(&help);
@@ -388,6 +491,40 @@ impl App {
         }
     }
 
+    /// The address for players on the internet, while there is one.
+    fn internet_address(&self) -> Option<String> {
+        let data = paths::data_dir();
+        let env = Env::new(Settings::load(&data), data, Vec::new());
+        let public = public::current(&env).filter(|_| self.last_state.get() != Some(State::Stopped));
+        env.settings.tunnel_address().map(str::to_string).or(public.map(|o| o.address))
+    }
+
+    fn go_public(&self) {
+        let wake = self.notice.sender();
+        self.run_job("Go public", move |env, log, tx| {
+            let plan = public::plan(env, true, log);
+            if let Some(question) = plan.question() {
+                let (reply_tx, reply_rx) = channel();
+                let text = format!("{question}\nGo public now?").replace('\n', "\r\n");
+                let _ = tx.send(Msg::AskYesNo("Go public".into(), text, reply_tx));
+                wake.notice();
+                if !reply_rx.recv().unwrap_or(false) {
+                    log("Going public was cancelled. Nothing was changed.");
+                    return Ok(());
+                }
+            }
+            let report = public::go(env, &plan, log)?;
+            let mut text = netcheck::format_findings(&report.findings);
+            if let Some(address) = &report.address {
+                let invite = net::connect_to(address, &env.settings.password);
+                let _ = tx.send(Msg::Clipboard(invite.clone()));
+                text = format!("Invite (copied already):\r\n{invite}\r\n\r\n{text}");
+            }
+            let _ = tx.send(Msg::Info(report.title().into(), text));
+            Ok(())
+        });
+    }
+
     fn steamcmd(&self) {
         let user = self.steam_user.text().trim().to_string();
         if !steamcmd::valid_user(&user) {
@@ -425,7 +562,7 @@ impl App {
                     return Ok(());
                 }
                 let (reply_tx, reply_rx) = channel();
-                let _ = tx.send(Msg::AskRetry(reply_tx));
+                let _ = tx.send(Msg::AskRetry(steamcmd::what_went_wrong(&root), reply_tx));
                 wake.notice();
                 if !reply_rx.recv().unwrap_or(false) {
                     log("steamcmd download cancelled.");
@@ -476,7 +613,8 @@ impl App {
                     self.mod_box.set_collection(mods);
                     self.mod_box.set_selection_string(&selected);
                 }
-                Msg::Status { text, state, port } => {
+                Msg::Status { text, state, port, own, trouble } => {
+                    self.server_runs.set(own);
                     self.status.set_text(&text);
                     self.last_port.set(port);
                     if self.last_state.get() != Some(state) {
@@ -484,6 +622,12 @@ impl App {
                             self.append_log(&text);
                         }
                         self.last_state.set(Some(state));
+                    }
+                    // Once: its text changes with every minute.
+                    let trouble = trouble.map(|text| (text, Some(state)));
+                    let before = self.told_trouble.replace(trouble.as_ref().and_then(|(_, state)| *state));
+                    if let Some((text, _)) = trouble.filter(|(_, state)| *state != before) {
+                        self.append_log(&text);
                     }
                 }
                 Msg::Error(e) => {
@@ -504,10 +648,12 @@ impl App {
                     let _ = reply.send(nwg::modal_message(&self.window, &params) == nwg::MessageChoice::Yes);
                 }
                 Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
-                Msg::AskRetry(reply) => {
+                Msg::Port(port) => self.port.set_text(&port.to_string()),
+                Msg::AskRetry(why, reply) => {
+                    let why = why.replace('\n', "\r\n");
                     let params = nwg::MessageParams {
                         title: "steamcmd did not finish",
-                        content: "The server files are not complete yet.\r\n\r\nMost common reason: the sign-in was not approved in the Steam mobile app in time, or the password was mistyped.\r\n\r\nRetry: get your phone ready first, then approve the sign-in as soon as steamcmd asks.",
+                        content: &format!("The server files are not complete yet.\r\n\r\n{why}"),
                         buttons: nwg::MessageButtons::RetryCancel,
                         icons: nwg::MessageIcons::Warning,
                     };
@@ -515,6 +661,7 @@ impl App {
                     let _ = reply.send(again);
                 }
                 Msg::Done => self.set_busy(false),
+                Msg::Close => nwg::stop_thread_dispatch(),
             }
         }
     }
@@ -681,7 +828,8 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     button(&mut app.btn_steamcmd, "Download with steamcmd", 230, 486, 190)?;
     button(&mut app.btn_refresh, "Check again", 430, 486, 110)?;
     button(&mut app.btn_logs, "Open log folder", 550, 486, 130)?;
-    button(&mut app.btn_repair, "Repair files", 690, 486, 150)?;
+    button(&mut app.btn_repair, "Repair files", 690, 486, 110)?;
+    button(&mut app.btn_public, "Go public", 808, 486, 122)?;
 
     nwg::Label::builder()
         .text("Server: checking...")
@@ -706,18 +854,43 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
 }
 
 /// Reports the server state every two seconds, also when it was started or
-/// stopped from somewhere else.
+/// stopped from somewhere else, and looks after the server.
 fn start_status_poller(tx: Sender<Msg>, wake: nwg::NoticeSender) {
-    std::thread::spawn(move || loop {
+    let mut care = Caretaker::default();
+    let mut take_over = TakeOver::default();
+    let (report, bell) = (tx.clone(), wake);
+    let say = move |line: &str| {
+        let _ = report.send(Msg::Log(line.to_string()));
+        bell.notice();
+    };
+    let mut seen = None;
+    let look = move || {
         let data = paths::data_dir();
         let env = Env::new(Settings::load(&data), data, Vec::new());
         let st = server::status(&env);
-        if tx.send(Msg::Status { text: st.summary(), state: st.state, port: st.port }).is_err() {
-            break;
+        seen = Seen::next(seen, &st, Instant::now());
+        let trouble = seen.and_then(|seen| seen.trouble(&st, Instant::now()));
+        let public = public::current(&env);
+        let status = Msg::Status {
+            text: st.summary(),
+            state: st.state,
+            port: st.port,
+            own: st.managed && st.state != State::Stopped,
+            trouble,
+        };
+        if tx.send(status).is_err() {
+            return false;
         }
         wake.notice();
-        std::thread::sleep(Duration::from_secs(2));
-    });
+        let log = |line: &str| {
+            let _ = tx.send(Msg::Log(line.to_string()));
+            wake.notice();
+        };
+        take_over.look(&mut care, &env.data_dir, &log);
+        care.look(&env, &st, public.as_ref(), false, &log);
+        true
+    };
+    std::thread::spawn(move || caretaker::keep_looking(say, look));
 }
 
 /// Segoe UI at the normal Windows dialog size, for every control.
@@ -729,9 +902,11 @@ fn set_ui_font() {
 }
 
 fn main() {
+    server::keep_output_if_asked();
     if let Err(e) = nwg::init() {
         nwg::fatal_message(APP_TITLE, &format!("Could not start the user interface: {e}"));
     }
+    crash::write_down(paths::data_dir());
     set_ui_font();
     let app = match build() {
         Ok(app) => app,
@@ -739,11 +914,15 @@ fn main() {
     };
 
     let handler_app = app.clone();
-    let handler = nwg::full_bind_event_handler(&app.window.handle, move |event, _data, handle| match event {
+    let handler = nwg::full_bind_event_handler(&app.window.handle, move |event, data, handle| match event {
         nwg::Event::OnButtonClick => handler_app.on_click(&handle),
         nwg::Event::OnNotice => handler_app.on_notice(),
         nwg::Event::OnWindowClose if handle == handler_app.window.handle => {
-            nwg::stop_thread_dispatch();
+            if handler_app.may_close() {
+                nwg::stop_thread_dispatch();
+            } else if let nwg::EventData::OnWindowClose(close) = data {
+                close.close(false);
+            }
         }
         _ => {}
     });

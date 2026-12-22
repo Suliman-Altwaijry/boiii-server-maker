@@ -14,6 +14,11 @@
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
 //
+// The menu gives, for one player or for all: weapons, weapon sets, camos,
+// points, perks, GobbleGums and power-ups. It changes rounds, zombies, the
+// mystery box and the speed of the game, brings players to places, and lets
+// single players in or out of the menu.
+//
 // Menu controls:
 //   open / close   hold AIM and press MELEE
 //   down           FIRE
@@ -29,6 +34,8 @@
 #using scripts\zm\_zm_score;
 #using scripts\zm\_zm_perks;
 #using scripts\zm\_zm_weapons;
+#using scripts\zm\_zm_utility;
+#using scripts\zm\_zm_bgb;
 #using scripts\zm\_zm_powerups;
 #using scripts\zm\_zm_laststand;
 #using scripts\zm\_zm_power;
@@ -56,6 +63,7 @@ autoexec function main()
     level.bsm_gravity = false;
     level.bsm_freeze_players = false;
     level.bsm_lines = 10;
+    level.bsm_time = 0;
 
     level.bsm_game_id = RandomInt(2000000000);
 
@@ -205,6 +213,10 @@ bsm_player()
     self.bsm_autorevive = false;
     self.bsm_frozen = false;
     self.bsm_open = false;
+    self.bsm_set_for_all = false;
+    self.bsm_set_upgraded = false;
+    self.bsm_camo = 0;
+    self.bsm_round = level.round_number;
 
     self thread bsm_keep_applied();
     self bsm_start_options();
@@ -213,9 +225,30 @@ bsm_player()
 
     if (level.bsm_menu && self bsm_allowed())
     {
-        self thread bsm_menu_think();
-        self iprintlnbold("Mod menu: hold AIM and press MELEE");
+        self bsm_let_in();
     }
+}
+
+// Lets this player open the menu.
+bsm_let_in()
+{
+    if (isdefined(self.bsm_may) && self.bsm_may)
+    {
+        return;
+    }
+    self.bsm_may = true;
+    self thread bsm_menu_think();
+    self iprintlnbold("Mod menu: hold AIM and press MELEE");
+}
+
+bsm_shut_out()
+{
+    self.bsm_may = false;
+    if (self.bsm_open)
+    {
+        self bsm_menu_close();
+    }
+    self notify("bsm_shut_out");
 }
 
 bsm_allowed()
@@ -330,6 +363,7 @@ bsm_speed_label(index)
 bsm_menu_think()
 {
     self endon("disconnect");
+    self endon("bsm_shut_out");
     for (;;)
     {
         wait 0.05;
@@ -417,16 +451,21 @@ bsm_wait_release()
     }
 }
 
+// Opens at the place where it was closed, for whoever does one thing often.
 bsm_menu_open()
 {
     self.bsm_open = true;
-    self.bsm_stack_menu = [];
-    self.bsm_stack_cursor = [];
-    self.bsm_menu_id = "main";
-    self.bsm_cursor = 0;
-    self.bsm_scroll = 0;
+    if (!isdefined(self.bsm_menu_id))
+    {
+        self.bsm_stack_menu = [];
+        self.bsm_stack_cursor = [];
+        self.bsm_menu_id = "main";
+        self.bsm_cursor = 0;
+        self.bsm_scroll = 0;
+    }
     self bsm_hud_create();
     self bsm_build(self.bsm_menu_id);
+    self bsm_clamp_cursor();
     self bsm_draw();
 }
 
@@ -517,6 +556,10 @@ bsm_menu_select()
         return;
     }
     item = self.bsm_items[self.bsm_cursor];
+    if (item.action == "none")
+    {
+        return;
+    }
     if (item.action == "menu")
     {
         self bsm_menu_enter(item.arg);
@@ -527,6 +570,20 @@ bsm_menu_select()
         self.bsm_target = item.arg;
         self bsm_menu_enter("target");
         return;
+    }
+    if (item.action == "class")
+    {
+        self.bsm_class_shown = item.arg;
+        self bsm_menu_enter("give");
+        return;
+    }
+    if (item.action == "again")
+    {
+        item = item.arg;
+    }
+    else
+    {
+        self.bsm_last = item;
     }
 
     self bsm_run(item.action, item.arg);
@@ -560,25 +617,43 @@ bsm_hud_text(x, y, scale)
     return elem;
 }
 
+bsm_hud_box(x, y, width, height, color, alpha, sort)
+{
+    box = NewClientHudElem(self);
+    box.horzAlign = "left";
+    box.vertAlign = "top";
+    box.alignX = "left";
+    box.alignY = "top";
+    box.x = x;
+    box.y = y;
+    box.sort = sort;
+    box.foreground = false;
+    box.hidewheninmenu = true;
+    box.color = color;
+    box.alpha = alpha;
+    box SetShader("white", width, height);
+    return box;
+}
+
 bsm_hud_create()
 {
-    bg = NewClientHudElem(self);
-    bg.horzAlign = "left";
-    bg.vertAlign = "top";
-    bg.alignX = "left";
-    bg.alignY = "top";
-    bg.x = 20;
-    bg.y = 90;
-    bg.sort = 10;
-    bg.foreground = false;
-    bg.hidewheninmenu = true;
-    bg.color = (0, 0, 0);
-    bg.alpha = 0.65;
-    bg SetShader("white", 240, 60 + level.bsm_lines * 16);
-    self.bsm_hud_bg = bg;
+    self.bsm_hud_boxes = [];
+    // Background, title bar with a line below it, and the bar behind the
+    // selected entry.
+    self.bsm_hud_boxes[0] = self bsm_hud_box(20, 90, 280, 78 + level.bsm_lines * 16, (0.03, 0.03, 0.05), 0.75, 10);
+    self.bsm_hud_boxes[1] = self bsm_hud_box(20, 90, 280, 24, (0.35, 0.08, 0.05), 0.9, 11);
+    self.bsm_hud_boxes[2] = self bsm_hud_box(20, 114, 280, 2, (1, 0.6, 0.15), 1, 12);
+    self.bsm_hud_bar = self bsm_hud_box(20, 119, 280, 16, (1, 0.6, 0.15), 0.28, 13);
 
-    self.bsm_hud_title = self bsm_hud_text(30, 96, 1.6);
-    self.bsm_hud_title.color = (1, 0.75, 0.2);
+    self.bsm_hud_title = self bsm_hud_text(30, 94, 1.5);
+    self.bsm_hud_title.color = (1, 0.85, 0.5);
+
+    self.bsm_hud_count = self bsm_hud_text(290, 96, 1.1);
+    self.bsm_hud_count.alignX = "right";
+    self.bsm_hud_count.color = (0.8, 0.8, 0.8);
+
+    self.bsm_hud_hint = self bsm_hud_text(30, 124 + level.bsm_lines * 16, 1.1);
+    self.bsm_hud_hint.color = (0.75, 0.85, 1);
 
     self.bsm_hud_lines = [];
     for (i = 0; i < level.bsm_lines; i++)
@@ -586,16 +661,34 @@ bsm_hud_create()
         self.bsm_hud_lines[i] = self bsm_hud_text(30, 120 + i * 16, 1.3);
     }
 
-    self.bsm_hud_help = self bsm_hud_text(30, 126 + level.bsm_lines * 16, 1);
-    self.bsm_hud_help.color = (0.7, 0.7, 0.7);
-    self.bsm_hud_help SetText("Arrows / D-pad or FIRE AIM USE MELEE");
+    self.bsm_hud_help = self bsm_hud_text(30, 148 + level.bsm_lines * 16, 1);
+    self.bsm_hud_help.color = (0.6, 0.6, 0.6);
+    self.bsm_hud_help SetText("^3FIRE^7 down  ^3AIM^7 up  ^3USE^7 choose  ^3MELEE^7 back");
 }
 
 bsm_hud_destroy()
 {
-    if (isdefined(self.bsm_hud_bg))
+    if (isdefined(self.bsm_hud_boxes))
     {
-        self.bsm_hud_bg Destroy();
+        foreach (box in self.bsm_hud_boxes)
+        {
+            if (isdefined(box))
+            {
+                box Destroy();
+            }
+        }
+    }
+    if (isdefined(self.bsm_hud_bar))
+    {
+        self.bsm_hud_bar Destroy();
+    }
+    if (isdefined(self.bsm_hud_count))
+    {
+        self.bsm_hud_count Destroy();
+    }
+    if (isdefined(self.bsm_hud_hint))
+    {
+        self.bsm_hud_hint Destroy();
     }
     if (isdefined(self.bsm_hud_title))
     {
@@ -620,7 +713,21 @@ bsm_hud_destroy()
 
 bsm_draw()
 {
+    count = self.bsm_items.size;
     self.bsm_hud_title SetText(self.bsm_title);
+    self.bsm_hud_count SetText((self.bsm_cursor + 1) + " / " + count);
+    self.bsm_hud_count.alpha = 0;
+    if (count > level.bsm_lines)
+    {
+        self.bsm_hud_count.alpha = 1;
+    }
+    hint = " ";
+    if (self.bsm_cursor < count && isdefined(self.bsm_items[self.bsm_cursor].hint))
+    {
+        hint = self.bsm_items[self.bsm_cursor].hint;
+    }
+    self.bsm_hud_hint SetText(hint);
+    self.bsm_hud_bar.y = 119 + (self.bsm_cursor - self.bsm_scroll) * 16;
     for (i = 0; i < level.bsm_lines; i++)
     {
         line = self.bsm_hud_lines[i];
@@ -631,7 +738,7 @@ bsm_draw()
             line.alpha = 1;
             if (index == self.bsm_cursor)
             {
-                line.color = (1, 0.75, 0.2);
+                line.color = (1, 0.85, 0.4);
             }
             else
             {
@@ -647,12 +754,14 @@ bsm_draw()
 
 // --------------------------------------------------------------------- menus
 
-bsm_add(label, action, arg)
+// `hint` is shown below the list while the entry is selected; it may be left out.
+bsm_add(label, action, arg, hint)
 {
     item = SpawnStruct();
     item.label = label;
     item.action = action;
     item.arg = arg;
+    item.hint = hint;
     self.bsm_items[self.bsm_items.size] = item;
 }
 
@@ -660,9 +769,9 @@ bsm_on_off(value)
 {
     if (isdefined(value) && value)
     {
-        return "ON";
+        return "^2ON";
     }
-    return "OFF";
+    return "^1OFF";
 }
 
 bsm_build(menu_id)
@@ -672,17 +781,24 @@ bsm_build(menu_id)
     {
         case "main":
             self.bsm_title = "MOD MENU";
-            self bsm_add("Player >", "menu", "player");
-            self bsm_add("Points >", "menu", "points");
-            self bsm_add("Weapons >", "menu", "weapons");
-            self bsm_add("Perks >", "menu", "perks");
-            self bsm_add("Power-ups >", "menu", "powerups");
-            self bsm_add("Zombies >", "menu", "zombies");
-            self bsm_add("Round >", "menu", "round");
-            self bsm_add("Map >", "menu", "map");
-            self bsm_add("Everyone >", "menu", "everyone");
-            self bsm_add("Players >", "menu", "players");
-            self bsm_add("Save / Load >", "menu", "saves");
+            self bsm_add("Player >", "menu", "player", "God mode, ammo, speed, flying");
+            self bsm_add("Points >", "menu", "points", "Give or take points");
+            self bsm_add("Weapons >", "menu", "weapons", "Every weapon of this map, camos");
+            self bsm_add("Weapon sets >", "menu", "sets", "Two weapons of one kind, for you or all");
+            self bsm_add("Perks >", "menu", "perks", "One perk, or all of them");
+            self bsm_add("GobbleGums >", "menu", "gums", "Any gum, without a machine");
+            self bsm_add("Power-ups >", "menu", "powerups", "Drops one in front of you");
+            self bsm_add("Zombies >", "menu", "zombies", "Kill, freeze, slow down, collect");
+            self bsm_add("Round >", "menu", "round", "Go to any round");
+            self bsm_add("Map >", "menu", "map", "Power, doors, mystery box, speed");
+            self bsm_add("Places >", "menu", "places", "Go to a perk, the box or the power");
+            self bsm_add("Everyone >", "menu", "everyone", "For all players at once");
+            self bsm_add("Players >", "menu", "players", "One player: help, bring, kick");
+            self bsm_add("Save / Load >", "menu", "saves", "Round, points, weapons and perks");
+            if (isdefined(self.bsm_last))
+            {
+                self bsm_add("Again: " + self.bsm_last.label, "again", self.bsm_last, "What you did last");
+            }
             break;
 
         case "player":
@@ -719,23 +835,100 @@ bsm_build(menu_id)
             self bsm_add("Max ammo (all my weapons)", "maxammo", 0);
             self bsm_add("Pack-a-Punch current weapon", "pap", 0);
             self bsm_add("Pack-a-Punch all my weapons", "pap_all", 0);
-            self bsm_add("Give weapon >", "menu", "give");
+            self bsm_add("Camo >", "menu", "camo", "Paint the weapon in your hands");
             self bsm_add("Drop current weapon", "drop", 0);
             self bsm_add("Reset to starting weapon", "takeall", 0);
+            // The weapons of this map by kind, so that no list gets too long.
+            kinds = bsm_kinds();
+            foreach (kind in kinds)
+            {
+                count = bsm_weapons_of(kind).size;
+                if (count > 0)
+                {
+                    self bsm_add(bsm_kind_name(kind) + " (" + count + ") >", "class", kind);
+                }
+            }
+            break;
+
+        case "camo":
+            self.bsm_title = "CAMO";
+            self bsm_add("Next camo (now " + self.bsm_camo + ")", "camo", self.bsm_camo + 1, "Steps through all camos of the game");
+            self bsm_add("Previous camo", "camo", self.bsm_camo - 1);
+            self bsm_add("10 further", "camo", self.bsm_camo + 10);
+            self bsm_add("Any camo", "camo_any", 0);
+            self bsm_add("No camo", "camo", 0);
+            if (isdefined(level.pack_a_punch_camo_index))
+            {
+                self bsm_add("Pack-a-Punch: this map", "camo", level.pack_a_punch_camo_index);
+            }
+            self bsm_add("Pack-a-Punch: Shadows of Evil", "camo", 26);
+            self bsm_add("Pack-a-Punch: The Giant", "camo", 42);
+            self bsm_add("Pack-a-Punch: Der Eisendrache", "camo", 75);
+            self bsm_add("Pack-a-Punch: Zetsubou No Shima", "camo", 81);
+            self bsm_add("Pack-a-Punch: Gorod Krovi", "camo", 84);
+            self bsm_add("Pack-a-Punch: Revelations", "camo", 121);
+            self bsm_add("Pack-a-Punch: Zombies Chronicles", "camo", 132);
+            self bsm_add("Pack-a-Punch: Origins", "camo", 133);
+            break;
+
+        case "sets":
+            self.bsm_title = "WEAPON SETS";
+            who = "me";
+            if (self.bsm_set_for_all)
+            {
+                who = "everyone";
+            }
+            self bsm_add("For: ^3" + who, "set_who", 0, "Who gets the weapons");
+            self bsm_add("Pack-a-Punched: " + bsm_on_off(self.bsm_set_upgraded), "set_up", 0);
+            kinds = bsm_kinds();
+            foreach (kind in kinds)
+            {
+                if (kind != "wonder" && kind != "other" && bsm_weapons_of(kind).size > 0)
+                {
+                    self bsm_add("Two " + bsm_kind_name(kind), "set", kind, "Replaces the weapons held now");
+                }
+            }
+            self bsm_add("Two weapons by chance", "set", "mixed", "Replaces the weapons held now");
+            if (bsm_weapons_of("wonder").size > 0)
+            {
+                self bsm_add("One wonder weapon", "set", "wonder", "Replaces the weapons held now");
+            }
             break;
 
         case "give":
-            self.bsm_title = "GIVE WEAPON";
-            if (isdefined(level.zombie_weapons))
+            self.bsm_title = bsm_kind_name(self.bsm_class_shown);
+            weapons = bsm_weapons_of(self.bsm_class_shown);
+            foreach (weapon in weapons)
             {
-                weapons = GetArrayKeys(level.zombie_weapons);
-                foreach (weapon in weapons)
-                {
-                    if (isdefined(weapon) && weapon != level.weaponNone)
-                    {
-                        self bsm_add(weapon.name, "give", weapon);
-                    }
-                }
+                self bsm_add(bsm_weapon_name(weapon), "give", weapon, weapon.name);
+            }
+            break;
+
+        case "gums":
+            self.bsm_title = "GOBBLEGUMS";
+            if (!isdefined(level.bgb) || level.bgb.size == 0)
+            {
+                self bsm_add("This map has none", "none", 0);
+                break;
+            }
+            self bsm_add("Spit it out", "gum", "none", "Takes the gum you have now");
+            names = GetArrayKeys(level.bgb);
+            foreach (name in names)
+            {
+                self bsm_add(bsm_words(GetSubStr(name, 7)), "gum", name);
+            }
+            break;
+
+        case "places":
+            self.bsm_title = "PLACES";
+            places = bsm_places();
+            foreach (place in places)
+            {
+                self bsm_add(place.name, "place", place.origin);
+            }
+            if (places.size == 0)
+            {
+                self bsm_add("None found on this map", "none", 0);
             }
             break;
 
@@ -758,7 +951,7 @@ bsm_build(menu_id)
                 names = GetArrayKeys(level.zombie_powerups);
                 foreach (name in names)
                 {
-                    self bsm_add(name, "powerup", name);
+                    self bsm_add(bsm_words(name), "powerup", name);
                 }
             }
             break;
@@ -771,10 +964,16 @@ bsm_build(menu_id)
             self bsm_add("Zombie speed: " + bsm_zspeed_name(level.bsm_zspeed), "zspeed", 0);
             self bsm_add("Bring zombies to crosshair", "ztele", 0);
             self bsm_add("Zombie spawning: " + bsm_on_off(level flag::get("spawn_zombies")), "spawns", 0);
+            self bsm_add("Only headshots count: " + bsm_on_off(level.headshots_only), "headshots", 0, "Nothing else hurts a zombie");
             break;
 
         case "round":
             self.bsm_title = "ROUND " + level.round_number;
+            self bsm_add("Go to round ^3" + self.bsm_round, "round_set", self.bsm_round, "Set the number with the entries below");
+            self bsm_add("   +1", "round_pick", 1);
+            self bsm_add("   +10", "round_pick", 10);
+            self bsm_add("   -1", "round_pick", -1);
+            self bsm_add("   -10", "round_pick", -10);
             self bsm_add("Next round", "round_add", 1);
             self bsm_add("Skip 5 rounds", "round_add", 5);
             self bsm_add("Skip 10 rounds", "round_add", 10);
@@ -789,6 +988,11 @@ bsm_build(menu_id)
             self.bsm_title = "MAP";
             self bsm_add("Turn power on", "power", 0);
             self bsm_add("Open all doors", "doors", 0);
+            self bsm_add("Mystery box costs 10: " + bsm_on_off(level.bsm_cheap_box), "box_cheap", 0);
+            self bsm_add("Mystery box stays: " + bsm_on_off(GetDvarString("magic_chest_movable") == "0"), "box_stays", 0, "It never moves to another place");
+            self bsm_add("Every gun in the box", "box_all", 0, "Also those that are only on the walls");
+            self bsm_add("No perk limit: " + bsm_on_off(isdefined(level.perk_purchase_limit) && level.perk_purchase_limit > 50), "perk_limit", 0);
+            self bsm_add("Game speed: " + bsm_time_label(level.bsm_time), "time", 0, "Slow motion for everybody");
             self bsm_add("Low gravity: " + bsm_on_off(level.bsm_gravity), "gravity", 0);
             self bsm_add("End game", "endgame", 0);
             self bsm_add("Restart map", "restart", 0);
@@ -844,6 +1048,7 @@ bsm_build(menu_id)
             self bsm_add("Pack-a-Punch their weapons", "t_pap", 0);
             self bsm_add("Bring to me", "t_bring", 0);
             self bsm_add("Go to player", "t_goto", 0);
+            self bsm_add("May use this menu: " + bsm_on_off(self.bsm_target.bsm_may), "t_menu", 0, "Until the server starts again");
             self bsm_add("Kick from server", "t_kick", 0);
             break;
 
@@ -1070,7 +1275,125 @@ bsm_run(action, arg)
         case "give":
             self bsm_give_weapon(arg);
             break;
+        case "camo":
+            self bsm_paint(arg);
+            break;
+        case "camo_any":
+            self bsm_paint(1 + RandomInt(133));
+            break;
+        case "set_who":
+            self.bsm_set_for_all = !self.bsm_set_for_all;
+            break;
+        case "set_up":
+            self.bsm_set_upgraded = !self.bsm_set_upgraded;
+            break;
+        case "set":
+            count = 2;
+            if (arg == "wonder")
+            {
+                count = 1;
+            }
+            if (!self.bsm_set_for_all)
+            {
+                self bsm_hand_out(arg, count, self.bsm_set_upgraded);
+                break;
+            }
+            players = GetPlayers();
+            foreach (player in players)
+            {
+                player bsm_hand_out(arg, count, self.bsm_set_upgraded);
+            }
+            break;
+        case "gum":
+            self thread bgb::give(arg);
+            break;
+        case "place":
+            self bsm_allow_out_of_map();
+            self SetOrigin(arg);
+            break;
+        case "headshots":
+            level.headshots_only = !(isdefined(level.headshots_only) && level.headshots_only);
+            break;
+        case "round_pick":
+            self.bsm_round = self.bsm_round + arg;
+            if (self.bsm_round < 1)
+            {
+                self.bsm_round = 1;
+            }
+            if (self.bsm_round > 255)
+            {
+                self.bsm_round = 255;
+            }
+            break;
+        case "box_cheap":
+            bsm_cheap_box();
+            break;
+        case "box_stays":
+            if (GetDvarString("magic_chest_movable") == "0")
+            {
+                SetDvar("magic_chest_movable", "1");
+            }
+            else
+            {
+                SetDvar("magic_chest_movable", "0");
+            }
+            break;
+        case "box_all":
+            kinds = bsm_kinds();
+            foreach (kind in kinds)
+            {
+                if (kind == "wonder" || kind == "other")
+                {
+                    continue;
+                }
+                weapons = bsm_weapons_of(kind);
+                foreach (weapon in weapons)
+                {
+                    level.zombie_weapons[weapon].is_in_box = true;
+                }
+            }
+            self iprintlnbold("The mystery box now has every gun of this map");
+            break;
+        case "perk_limit":
+            if (level.perk_purchase_limit > 50)
+            {
+                level.perk_purchase_limit = 4;
+            }
+            else
+            {
+                level.perk_purchase_limit = 99;
+            }
+            break;
+        case "time":
+            before = bsm_time_scale(level.bsm_time);
+            level.bsm_time = level.bsm_time + 1;
+            if (level.bsm_time > 3)
+            {
+                level.bsm_time = 0;
+            }
+            SetSlowMotion(before, bsm_time_scale(level.bsm_time), 0.3);
+            break;
+        case "t_menu":
+            if (isdefined(self.bsm_target) && isdefined(self.bsm_target.bsm_started) && self.bsm_target != self)
+            {
+                if (isdefined(self.bsm_target.bsm_may) && self.bsm_target.bsm_may)
+                {
+                    self.bsm_target bsm_shut_out();
+                }
+                else
+                {
+                    self.bsm_target bsm_let_in();
+                }
+            }
+            break;
+        // Never leave a player with no weapon at all: some mods end the game
+        // for a player in that state.
         case "drop":
+            if (self GetWeaponsListPrimaries().size < 2)
+            {
+                self iprintlnbold("This is your only weapon");
+                break;
+            }
             weapon = self GetCurrentWeapon();
             if (isdefined(weapon) && weapon != level.weaponNone)
             {
@@ -1078,8 +1401,6 @@ bsm_run(action, arg)
             }
             break;
         case "takeall":
-            // Never leave a player with no weapon at all: some mods end the
-            // game for a player in that state.
             weapons = self GetWeaponsListPrimaries();
             foreach (weapon in weapons)
             {
@@ -1339,6 +1660,305 @@ bsm_pack_a_punch_all()
     }
 }
 
+// ------------------------------------------------------------ weapon lists
+
+bsm_kinds()
+{
+    return StrTok("ar,smg,lmg,shotgun,sniper,pistol,launcher,wonder,other", ",");
+}
+
+bsm_kind_name(kind)
+{
+    switch (kind)
+    {
+        case "ar": return "Assault rifles";
+        case "smg": return "Submachine guns";
+        case "lmg": return "Machine guns";
+        case "shotgun": return "Shotguns";
+        case "sniper": return "Sniper rifles";
+        case "pistol": return "Pistols";
+        case "launcher": return "Launchers";
+        case "wonder": return "Wonder weapons";
+    }
+    return "Other equipment";
+}
+
+bsm_kind(weapon)
+{
+    if (zm_weapons::is_wonder_weapon(weapon))
+    {
+        return "wonder";
+    }
+    if (weapon.isRiotShield || zm_utility::is_offhand_weapon(weapon) || zm_utility::is_melee_weapon(weapon) || zm_utility::is_hero_weapon(weapon))
+    {
+        return "other";
+    }
+    name = StrTok(weapon.name, "_")[0];
+    switch (name)
+    {
+        case "ar":
+        case "smg":
+        case "lmg":
+        case "shotgun":
+        case "sniper":
+        case "pistol":
+        case "launcher":
+            return name;
+    }
+    // Workshop maps name their weapons as they like.
+    switch (weapon.weapClass)
+    {
+        case "rifle": return "ar";
+        case "smg": return "smg";
+        case "mg": return "lmg";
+        case "spread": return "shotgun";
+        case "pistol": return "pistol";
+        case "rocketlauncher": return "launcher";
+    }
+    return "other";
+}
+
+// The weapons of one kind on this map; "mixed" stands for all guns.
+bsm_weapons_of(kind)
+{
+    found = [];
+    if (!isdefined(level.zombie_weapons))
+    {
+        return found;
+    }
+    weapons = GetArrayKeys(level.zombie_weapons);
+    foreach (weapon in weapons)
+    {
+        if (!isdefined(weapon) || weapon == level.weaponNone)
+        {
+            continue;
+        }
+        its = bsm_kind(weapon);
+        if (its == kind || (kind == "mixed" && its != "other" && its != "wonder"))
+        {
+            found[found.size] = weapon;
+        }
+    }
+    return found;
+}
+
+// Takes the player's guns and gives `count` others of a kind.
+bsm_hand_out(kind, count, upgraded)
+{
+    left = bsm_weapons_of(kind);
+    if (left.size == 0)
+    {
+        return;
+    }
+    held = self GetWeaponsListPrimaries();
+    foreach (weapon in held)
+    {
+        self TakeWeapon(weapon);
+    }
+    for (i = 0; i < count && left.size > 0; i++)
+    {
+        weapon = left[RandomInt(left.size)];
+        rest = [];
+        foreach (other in left)
+        {
+            if (other != weapon)
+            {
+                rest[rest.size] = other;
+            }
+        }
+        left = rest;
+        if (upgraded && zm_weapons::can_upgrade_weapon(weapon))
+        {
+            weapon = zm_weapons::get_upgrade_weapon(weapon);
+        }
+        self bsm_give_weapon(weapon);
+    }
+}
+
+// "zm_bgb_on_the_house" without its first letters, "fire_sale": as words.
+bsm_words(name)
+{
+    words = StrTok(name, "_");
+    text = "";
+    foreach (word in words)
+    {
+        if (text != "")
+        {
+            text = text + " ";
+        }
+        text = text + word;
+    }
+    return text;
+}
+
+// The names players know; the game's own name for weapons of Workshop maps.
+bsm_weapon_name(weapon)
+{
+    switch (weapon.name)
+    {
+        case "ar_standard": return "KN-44";
+        case "ar_accurate": return "ICR-1";
+        case "ar_cqb": return "HVK-30";
+        case "ar_damage": return "Man-O-War";
+        case "ar_longburst": return "M8A7";
+        case "ar_marksman": return "Sheiva";
+        case "ar_garand": return "M1 Garand";
+        case "ar_galil": return "Galil";
+        case "ar_m14": return "M14";
+        case "ar_m16": return "M16";
+        case "ar_stg44": return "STG-44";
+        case "ar_peacekeeper": return "Peacekeeper MK2";
+        case "ar_famas": return "FFAR";
+        case "ar_an94": return "AN-94";
+        case "smg_standard": return "Kuda";
+        case "smg_versatile": return "VMP";
+        case "smg_capacity": return "Weevil";
+        case "smg_fastfire": return "Vesper";
+        case "smg_burst": return "Pharo";
+        case "smg_longrange": return "Razorback";
+        case "smg_ppsh": return "PPSh-41";
+        case "smg_mp40": return "HG 40";
+        case "smg_mp40_1940": return "MP40";
+        case "smg_ak74u": return "AK-74u";
+        case "smg_thompson": return "Thompson";
+        case "smg_sten": return "Sten";
+        case "lmg_light": return "BRM";
+        case "lmg_cqb": return "Dingo";
+        case "lmg_slowfire": return "Gorgon";
+        case "lmg_heavy": return "48 Dredge";
+        case "lmg_rpk": return "RPK";
+        case "lmg_mg08": return "MG08";
+        case "shotgun_pump": return "KRM-262";
+        case "shotgun_semiauto": return "205 Brecci";
+        case "shotgun_fullauto": return "Haymaker 12";
+        case "shotgun_precision": return "Argus";
+        case "shotgun_energy": return "Banshii";
+        case "sniper_fastsemi": return "Drakon";
+        case "sniper_fastbolt": return "Locus";
+        case "sniper_powerbolt": return "SVG-100";
+        case "pistol_standard": return "MR6";
+        case "pistol_burst": return "RK5";
+        case "pistol_fullauto": return "L-CAR 9";
+        case "pistol_m1911": return "M1911";
+        case "pistol_c96": return "Mauser C96";
+        case "pistol_revolver38": return "Bloodhound";
+        case "launcher_standard": return "XM-53";
+        case "ray_gun": return "Ray Gun";
+        case "raygun_mark2": return "Ray Gun Mark II";
+        case "bowie_knife": return "Bowie knife";
+    }
+    return bsm_words(weapon.name);
+}
+
+// Paints the weapon in the player's hands. It lasts until they get another.
+bsm_paint(camo)
+{
+    if (camo < 0)
+    {
+        camo = 0;
+    }
+    if (camo > 138)
+    {
+        camo = 138;
+    }
+    self.bsm_camo = camo;
+    weapon = self GetCurrentWeapon();
+    if (isdefined(weapon) && weapon != level.weaponNone)
+    {
+        self UpdateWeaponOptions(weapon, self CalcWeaponOptions(camo, 0, 0));
+    }
+}
+
+// ------------------------------------------------------------------- places
+
+bsm_place(places, name, origin)
+{
+    // On the ground the zombies walk on, so nobody ends up inside a machine.
+    ground = GetClosestPointOnNavMesh(origin, 128, 32);
+    if (isdefined(ground))
+    {
+        place = SpawnStruct();
+        place.name = name;
+        place.origin = ground;
+        places[places.size] = place;
+    }
+    return places;
+}
+
+bsm_places()
+{
+    places = [];
+    if (isdefined(level.chests) && isdefined(level.chest_index) && isdefined(level.chests[level.chest_index]))
+    {
+        places = bsm_place(places, "Mystery box", level.chests[level.chest_index].origin);
+    }
+    machines = GetEntArray("pack_a_punch", "script_noteworthy");
+    if (machines.size > 0)
+    {
+        places = bsm_place(places, "Pack-a-Punch", machines[0].origin);
+    }
+    switches = GetEntArray("use_elec_switch", "targetname");
+    if (switches.size > 0)
+    {
+        places = bsm_place(places, "Power switch", switches[0].origin);
+    }
+    machines = GetEntArray("zombie_vending", "targetname");
+    foreach (machine in machines)
+    {
+        if (isdefined(machine.script_noteworthy))
+        {
+            places = bsm_place(places, bsm_perk_name(machine.script_noteworthy), machine.origin);
+        }
+    }
+    return places;
+}
+
+// The price of all mystery boxes: 10 points, or what it was before.
+bsm_cheap_box()
+{
+    if (!isdefined(level.chests))
+    {
+        return;
+    }
+    level.bsm_cheap_box = !(isdefined(level.bsm_cheap_box) && level.bsm_cheap_box);
+    foreach (chest in level.chests)
+    {
+        if (level.bsm_cheap_box)
+        {
+            chest.bsm_cost = chest.zombie_cost;
+            chest.zombie_cost = 10;
+            chest.old_cost = 10;
+        }
+        else if (isdefined(chest.bsm_cost))
+        {
+            chest.zombie_cost = chest.bsm_cost;
+            chest.old_cost = chest.bsm_cost;
+        }
+    }
+}
+
+bsm_time_scale(index)
+{
+    switch (index)
+    {
+        case 1: return 0.75;
+        case 2: return 0.5;
+        case 3: return 0.25;
+    }
+    return 1;
+}
+
+bsm_time_label(index)
+{
+    switch (index)
+    {
+        case 1: return "three quarters";
+        case 2: return "half";
+        case 3: return "a quarter";
+    }
+    return "normal";
+}
+
 // Moves every living zombie to the spot the player is looking at.
 bsm_zombies_to_crosshair()
 {
@@ -1503,6 +2123,7 @@ bsm_noclip_think()
     self endon("disconnect");
     self endon("bsm_noclip_off");
     anchor = Spawn("script_origin", self.origin);
+    anchor thread bsm_anchor_clean(self);
     self.bsm_anchor = anchor;
     self PlayerLinkTo(anchor);
     for (;;)
@@ -1513,6 +2134,14 @@ bsm_noclip_think()
             anchor.origin = anchor.origin + VectorScale(AnglesToForward(self GetPlayerAngles()), 40);
         }
     }
+}
+
+// Who leaves the server while flying leaves nothing behind.
+bsm_anchor_clean(player)
+{
+    self endon("death");
+    player waittill("disconnect");
+    self Delete();
 }
 
 // ------------------------------------------------------------------ save / load
@@ -1651,6 +2280,10 @@ bsm_read_save(slot)
             save.players[save.players.size] = p;
         }
     }
+    if (save.round < 1)
+    {
+        save.round = 1;
+    }
     return save;
 }
 
@@ -1731,6 +2364,11 @@ bsm_autoload(slot)
 bsm_autosave_watch()
 {
     level endon("end_game");
+    // This starts before the game has a round.
+    while (!isdefined(level.round_number))
+    {
+        wait 1;
+    }
     last = level.round_number;
     for (;;)
     {
@@ -1800,37 +2438,7 @@ bsm_restore_player(p)
         self zm_score::minus_to_player_score(self.score - p.score);
     }
 
-    if (p.weapons != "-")
-    {
-        held = self GetWeaponsListPrimaries();
-        foreach (h in held)
-        {
-            self TakeWeapon(h);
-        }
-        items = StrTok(p.weapons, ",");
-        last = undefined;
-        foreach (item in items)
-        {
-            parts = StrTok(item, ":");
-            weapon = bsm_weapon_from_name(parts[0]);
-            if (!isdefined(weapon) || weapon == level.weaponNone)
-            {
-                continue;
-            }
-            given = self bsm_give_weapon(weapon);
-            if (parts.size >= 3)
-            {
-                self SetWeaponAmmoClip(given, Int(parts[1]));
-                self SetWeaponAmmoStock(given, Int(parts[2]));
-            }
-            last = given;
-        }
-        if (isdefined(last))
-        {
-            self SwitchToWeapon(last);
-        }
-    }
-
+    // Perks before weapons: only Mule Kick makes room for a third one.
     if (p.perks != "-")
     {
         perks = StrTok(p.perks, ",");
@@ -1841,5 +2449,42 @@ bsm_restore_player(p)
                 self zm_perks::give_perk(perk, false);
             }
         }
+    }
+
+    // The saved weapons the server still has (one may be from a mod that is
+    // switched off now). If there is none, the player keeps what they hold.
+    weapons = [];
+    clips = [];
+    stocks = [];
+    if (p.weapons != "-")
+    {
+        items = StrTok(p.weapons, ",");
+        foreach (item in items)
+        {
+            parts = StrTok(item, ":");
+            weapon = bsm_weapon_from_name(parts[0]);
+            if (!isdefined(weapon) || weapon == level.weaponNone || parts.size < 3)
+            {
+                continue;
+            }
+            clips[weapons.size] = Int(parts[1]);
+            stocks[weapons.size] = Int(parts[2]);
+            weapons[weapons.size] = weapon;
+        }
+    }
+    if (weapons.size == 0)
+    {
+        return;
+    }
+    held = self GetWeaponsListPrimaries();
+    foreach (h in held)
+    {
+        self TakeWeapon(h);
+    }
+    for (i = 0; i < weapons.size; i++)
+    {
+        given = self bsm_give_weapon(weapons[i]);
+        self SetWeaponAmmoClip(given, clips[i]);
+        self SetWeaponAmmoStock(given, stocks[i]);
     }
 }

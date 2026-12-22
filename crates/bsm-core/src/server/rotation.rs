@@ -18,26 +18,114 @@ pub(super) fn rotation_file(env: &Env) -> PathBuf {
 
 /// Which map of a tool-driven rotation is up (counts on; taken modulo the length).
 pub fn rotation_index(env: &Env) -> usize {
-    fs::read_to_string(rotation_file(env)).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+    let noted = fsutil::read(&rotation_file(env)).unwrap_or_default();
+    String::from_utf8_lossy(&noted).trim().parse().unwrap_or(0)
 }
 
 pub fn set_rotation_index(env: &Env, index: usize) -> Result<()> {
     io_ctx(fs::create_dir_all(&env.data_dir), "create", &env.data_dir)?;
-    io_ctx(fs::write(rotation_file(env), index.to_string()), "write", &rotation_file(env))
+    fsutil::write_whole(&rotation_file(env), &index.to_string())
+}
+
+fn last_game_file(env: &Env) -> PathBuf {
+    env.data_dir.join("rotation-last-game.txt")
+}
+
+/// The last finished game the server wrote into its log, as `<id>;<map>`.
+/// This is asked every two seconds and the log grows for weeks, so only its
+/// end is read.
+fn last_game_in_log(env: &Env) -> Option<String> {
+    let end = fsutil::read_end(&crate::scores::log_file(&env.server_dir), 256 * 1024).ok()?;
+    let games = crate::scores::parse_log(&end);
+    games.last().map(|g| format!("{};{}", g.id, g.map))
+}
+
+/// Notes the last finished game in the log, so that [`game_ended`] only
+/// reports games that end after this point. Called on every server start.
+pub(super) fn remember_last_game(env: &Env) -> Result<()> {
+    io_ctx(fs::create_dir_all(&env.data_dir), "create", &env.data_dir)?;
+    fsutil::write_whole(&last_game_file(env), &last_game_in_log(env).unwrap_or_default())
+}
+
+/// True once for each game that finished since the last call (or since the
+/// server started). This is the signal for [`next_map`], and works whether
+/// or not the finished games are recorded on the scoreboard.
+pub fn game_ended(env: &Env) -> bool {
+    let Ok(seen) = fsutil::read(&last_game_file(env)) else {
+        // Nothing noted yet (the server was started by an older version):
+        // take the log as it is now, so an old game never counts as new.
+        let _ = remember_last_game(env);
+        return false;
+    };
+    match last_game_in_log(env) {
+        Some(last) if last != String::from_utf8_lossy(&seen).trim() => remember_last_game(env).is_ok(),
+        _ => false,
+    }
+}
+
+/// The autosave of the game that is on, or was when the server crashed: not
+/// one of a game that had ended already. None if that cannot be told, which
+/// takes the server's reports of finished games.
+pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
+    if !env.settings.autosave || !env.settings.reports_finished_games() {
+        return None;
+    }
+    // Written at every server start and at every end of a game.
+    let noted = fs::metadata(last_game_file(env)).and_then(|m| m.modified()).ok()?;
+    let noted = noted.duration_since(UNIX_EPOCH).ok()?.as_secs();
+    crate::saves::list(&env.server_dir).into_iter().find(|s| s.slot == "auto" && s.when > noted)
+}
+
+/// Goes through the rotation from the map after `now`, until one starts. A
+/// map with a damaged or missing file is skipped: at night nobody is there
+/// to press a button.
+pub(super) fn first_that_starts(
+    now: usize,
+    count: usize,
+    log: &dyn Fn(&str),
+    mut start: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    let mut failed = Error::other("The rotation is empty.");
+    for step in 1..=count {
+        match start((now + step) % count) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                log(&format!("This map could not be started: {e}"));
+                failed = e;
+            }
+        }
+    }
+    Err(failed)
+}
+
+/// Number of maps in a rotation that this program drives. None if the game
+/// rotates by itself or there is no rotation.
+pub(super) fn rotation_length(env: &Env) -> Result<Option<usize>> {
+    let sel = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id)?;
+    Ok(tool_rotates(&sel).then_some(1 + sel.more.len()))
+}
+
+/// Starts the stopped server on the next of so many maps.
+pub(super) fn start_next_map(env: &Env, maps: usize, log: &dyn Fn(&str)) -> Result<()> {
+    first_that_starts(rotation_index(env), maps, log, |index| {
+        set_rotation_index(env, index)?;
+        start_now(env, log).map(drop)
+    })
 }
 
 /// For a tool-driven rotation: moves to the next map by restarting the
 /// server. Returns false (and does nothing) when the game rotates by itself
 /// or there is no rotation.
 pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
-    let found = env.content();
-    let sel = content::select_list(&found, &env.settings.play_list(), &env.settings.mod_id)?;
-    if !tool_rotates(&sel) {
-        return Ok(false);
+    let Some(maps) = rotation_length(env)? else { return Ok(false) };
+    let _one = one_at_a_time(env);
+    let before = load_run(env);
+    stop_now(env, log)?;
+    let started = start_next_map(env, maps, log);
+    if let (Err(_), Some(before)) = (&started, &before) {
+        // As after a crash: nobody stopped this server on purpose, so whoever
+        // looks after it tries again in a moment.
+        save_run(env, before)?;
     }
-    let count = 1 + sel.more.len();
-    set_rotation_index(env, (rotation_index(env) + 1) % count)?;
-    stop(env, log)?;
-    start(env, log)?;
-    Ok(true)
+    started.map(|()| true)
 }

@@ -3,7 +3,6 @@
 
 use crate::error::{Error, Result};
 use crate::fsutil;
-use crate::paths::norm;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -24,6 +23,82 @@ pub const OFFICIAL_MAPS: [(&str, &str); 14] = [
     ("zm_sumpf", "Shi No Numa"),
     ("zm_asylum", "Verruckt"),
 ];
+
+/// The title of a map that belongs to the game.
+pub fn official_title(name: &str) -> Option<&'static str> {
+    OFFICIAL_MAPS.iter().find(|(map, _)| *map == name).map(|(_, title)| *title)
+}
+
+/// The add-on (DLC) of the game that a map belongs to. BOIII does not let
+/// anybody join who does not have the map. None: everybody with the game has
+/// it, or it is no map of the game.
+pub fn add_on(map: &str) -> Option<&'static str> {
+    Some(match map {
+        "zm_factory" => "The Giant Zombies Map",
+        "zm_castle" => "Awakening",
+        "zm_island" => "Eclipse",
+        "zm_stalingrad" => "Descent",
+        "zm_genesis" => "Salvation",
+        "zm_cosmodrome" | "zm_theater" | "zm_moon" | "zm_prototype" | "zm_tomb" | "zm_temple"
+        | "zm_sumpf" | "zm_asylum" => "Zombies Chronicles",
+        _ => return None,
+    })
+}
+
+/// An add-on of the game that players of a server need.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddOn {
+    pub name: &'static str,
+    /// The titles of the maps that need it.
+    pub maps: Vec<&'static str>,
+}
+
+impl AddOn {
+    /// `the add-on "Awakening" (for Der Eisendrache)`
+    pub fn words(&self) -> String {
+        format!("the add-on \"{}\" (for {})", self.name, self.maps.join(", "))
+    }
+}
+
+/// What players need to join a server, besides the game and BOIII.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Needed {
+    pub add_ons: Vec<AddOn>,
+    /// Workshop maps and the mod, as title and id.
+    pub workshop: Vec<(String, String)>,
+}
+
+/// What players of a server with these settings need. `maps` and `mods` are
+/// the ones on this PC.
+pub fn needed(maps: &[Item], mods: &[Item], s: &crate::settings::Settings) -> Needed {
+    let mut add_ons: Vec<AddOn> = Vec::new();
+    for map in s.play_list() {
+        let (Some(name), Some(title)) = (add_on(&map), official_title(&map)) else { continue };
+        match add_ons.iter_mut().find(|known| known.name == name) {
+            Some(known) if known.maps.contains(&title) => {}
+            Some(known) => known.maps.push(title),
+            None => add_ons.push(AddOn { name, maps: vec![title] }),
+        }
+    }
+    let workshop = played(maps, mods, s).into_iter().map(|item| (item.title.clone(), item.id.clone()));
+    Needed { add_ons, workshop: workshop.collect() }
+}
+
+/// The Workshop maps and the mod of a server with these settings.
+fn played<'a>(maps: &'a [Item], mods: &'a [Item], s: &crate::settings::Settings) -> Vec<&'a Item> {
+    let play_list = s.play_list();
+    let maps = play_list
+        .iter()
+        .filter_map(|name| maps.iter().find(|m| m.kind == Kind::WorkshopMap && m.name == *name));
+    let mods = mods.iter().filter(|m| !s.mod_id.is_empty() && m.id == s.mod_id);
+    let mut items: Vec<&Item> = Vec::new();
+    for item in maps.chain(mods) {
+        if !items.iter().any(|known| known.id == item.id) {
+            items.push(item);
+        }
+    }
+    items
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -166,7 +241,9 @@ pub fn scan(game_dir: Option<&Path>, server_zone: &Path, libraries: &[PathBuf]) 
         roots.push(g.join("usermaps"));
         roots.push(g.join("mods"));
     }
-    for lib in libraries {
+    // The library the game is in, also when Steam itself was not found.
+    let own_library = game_dir.and_then(|g| g.parent()?.parent()?.parent());
+    for lib in libraries.iter().map(PathBuf::as_path).chain(own_library) {
         roots.push(
             lib.join("steamapps").join("workshop").join("content").join(crate::steam::APP_BO3.to_string()),
         );
@@ -204,23 +281,28 @@ pub fn server_link(server_dir: &Path, item: &Item) -> PathBuf {
 
 /// Makes every workshop map and mod reachable from the server folder through
 /// a link. The content itself stays where Steam put it; nothing is copied.
-/// Returns how many links were created.
+/// A link left pointing at a folder that no longer exists (the Steam library
+/// was moved, or the item was reinstalled elsewhere) is replaced.
+/// Returns how many links were created or replaced.
 pub fn link_workshop(server_dir: &Path, content: &Content, log: &dyn Fn(&str)) -> u32 {
     let mut created = 0;
     for item in content.workshop_items() {
         let link = server_link(server_dir, item);
         if fs::symlink_metadata(&link).is_ok() {
-            // Already there (a link from before, or a real folder the user made).
-            if let Some(target) = fsutil::link_target(&link) {
-                if norm(&target) != norm(&item.path) && !target.is_dir() {
-                    log(&format!(
-                        "  note: {} points to a folder that no longer exists ({}).",
-                        link.display(),
-                        target.display()
-                    ));
+            // Already there: a working link, a link to another folder that
+            // still exists, or a real folder the user made. Those stay.
+            match fsutil::remove_dangling_link(&link) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    log(&format!("  note: could not replace a broken link: {e}"));
+                    continue;
                 }
             }
-            continue;
+            log(&format!(
+                "  Replaced a broken link for \"{}\" (its old folder no longer exists).",
+                item.title
+            ));
         }
         match fsutil::make_junction(&item.path, &link) {
             Ok(()) => created += 1,
@@ -238,6 +320,20 @@ pub struct Selection {
     pub mod_item: Option<Item>,
     /// Further maps of the rotation, played after `map`.
     pub more: Vec<Item>,
+    /// Maps of the rotation that are not on this PC any more. Left out.
+    pub missing: Vec<String>,
+}
+
+impl Content {
+    /// What players of a server with these settings need.
+    pub fn needed_by_players(&self, s: &crate::settings::Settings) -> Needed {
+        needed(&self.maps, &self.mods, s)
+    }
+
+    /// The Workshop maps and the mod of a server with these settings.
+    pub fn played_by(&self, s: &crate::settings::Settings) -> Vec<Item> {
+        played(&self.maps, &self.mods, s).into_iter().cloned().collect()
+    }
 }
 
 impl Selection {
@@ -271,7 +367,9 @@ impl Selection {
         }
     }
     /// Value of the `workshop_id` dvar, which tells joining players what to download.
-    /// (One id only: with several workshop maps in a rotation it names the first.)
+    /// (One id only: with several workshop maps in a rotation it names the first.
+    /// The BOIII of today does not need it: it tells players the id of the map
+    /// that is being played.)
     pub fn workshop_id(&self) -> String {
         match &self.mod_item {
             Some(m) => m.id.clone(),
@@ -304,22 +402,27 @@ pub fn select(content: &Content, map: &str, mod_id: &str) -> Result<Selection> {
             ))
         })?)
     };
-    Ok(Selection { map: map_item.clone(), mod_item, more: Vec::new() })
+    Ok(Selection { map: map_item.clone(), mod_item, more: Vec::new(), missing: Vec::new() })
 }
 
-/// Like [`select`], for a list of maps played in order.
+/// Like [`select`], for a list of maps played in order. A map that is not
+/// there is left out, as long as there is another one to play.
 pub fn select_list(content: &Content, maps: &[String], mod_id: &str) -> Result<Selection> {
-    let first = maps.first().map(String::as_str).unwrap_or("");
+    let (there, missing): (Vec<&String>, Vec<&String>) =
+        maps.iter().partition(|name| select(content, name, "").is_ok());
+    let first = there.first().or(missing.first()).map_or("", |name| name.as_str());
     let mut sel = select(content, first, mod_id)?;
-    for name in maps.iter().skip(1) {
+    for name in there.iter().skip(1) {
         sel.more.push(select(content, name, "")?.map);
     }
+    sel.missing = missing.into_iter().cloned().collect();
     Ok(sel)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::norm;
 
     fn workshop_item(
         root: &Path,
@@ -351,6 +454,26 @@ mod tests {
         );
         assert_eq!(clean_title("2^10 is big"), "20 is big");
         assert_eq!(clean_title("a^b"), "a^b");
+    }
+
+    #[test]
+    fn players_need_the_add_ons_of_all_maps_of_a_server() {
+        for (map, title) in OFFICIAL_MAPS {
+            assert_eq!(add_on(map).is_none(), map == "zm_zod", "{title}");
+        }
+        assert_eq!(add_on("zm_town"), None, "a Workshop map");
+
+        let mut s = crate::settings::Settings { map: "zm_zod".into(), ..Default::default() };
+        assert_eq!(needed(&[], &[], &s), Needed::default());
+        s.rotation = ["zm_moon", "zm_castle", "zm_zod", "zm_tomb", "zm_moon"].map(String::from).to_vec();
+        let words: Vec<String> = needed(&[], &[], &s).add_ons.iter().map(AddOn::words).collect();
+        assert_eq!(
+            words,
+            [
+                "the add-on \"Zombies Chronicles\" (for Moon, Origins)",
+                "the add-on \"Awakening\" (for Der Eisendrache)"
+            ]
+        );
     }
 
     #[test]
@@ -440,6 +563,54 @@ mod tests {
     }
 
     #[test]
+    fn broken_links_are_replaced_and_other_folders_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let old_lib = tmp.path().join("old");
+        let new_lib = tmp.path().join("new");
+        let item = |id: &str, path: PathBuf| Item {
+            kind: Kind::WorkshopMap,
+            id: id.into(),
+            name: format!("zm_{id}"),
+            title: format!("Map {id}"),
+            path,
+        };
+        let server = tmp.path().join("server");
+
+        // The Steam library moved: the old link now points nowhere.
+        let old = workshop_item(&old_lib, "10", "map", "zm_10", "Map 10", true);
+        let c = Content { maps: vec![item("10", old.clone())], mods: Vec::new() };
+        assert_eq!(link_workshop(&server, &c, &|_| {}), 1);
+        fs::remove_dir_all(&old_lib).unwrap();
+        let moved = workshop_item(&new_lib, "10", "map", "zm_10", "Map 10", true);
+
+        // A link to another folder that still exists, and a real folder the user made.
+        let other = workshop_item(&tmp.path().join("other"), "20", "map", "zm_20", "Map 20", true);
+        fsutil::make_junction(&other, &server.join("usermaps").join("20").join("zone")).unwrap();
+        let real = server.join("usermaps").join("30").join("zone");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("keep.txt"), b"mine").unwrap();
+
+        let c = Content {
+            maps: vec![
+                item("10", moved.clone()),
+                item("20", workshop_item(&new_lib, "20", "map", "zm_20", "Map 20", true)),
+                item("30", workshop_item(&new_lib, "30", "map", "zm_30", "Map 30", true)),
+            ],
+            mods: Vec::new(),
+        };
+        let lines = std::cell::RefCell::new(Vec::<String>::new());
+        assert_eq!(link_workshop(&server, &c, &|l| lines.borrow_mut().push(l.to_string())), 1);
+        let link = server.join("usermaps").join("10").join("zone");
+        assert_eq!(norm(&fsutil::link_target(&link).unwrap()), norm(&moved));
+        assert!(link.join("zm_10.ff").is_file());
+        assert!(lines.borrow().iter().any(|l| l.contains("broken link") && l.contains("Map 10")));
+        let kept = fsutil::link_target(&server.join("usermaps").join("20").join("zone")).unwrap();
+        assert_eq!(norm(&kept), norm(&other), "a link to a folder that exists is the user's choice");
+        assert_eq!(fs::read(real.join("keep.txt")).unwrap(), b"mine", "real folders are never touched");
+        assert!(!fsutil::is_reparse_point(&real));
+    }
+
+    #[test]
     fn selection_rules() {
         let official = Item {
             kind: Kind::OfficialMap,
@@ -485,7 +656,16 @@ mod tests {
             ("usermaps", "10"),
             "a workshop map anywhere in the rotation"
         );
-        assert!(select_list(&c, &["zm_zod".to_string(), "zm_moon".to_string()], "").is_err());
+        let list = |maps: &[&str], mod_id: &str| {
+            select_list(&c, &maps.iter().map(|m| m.to_string()).collect::<Vec<_>>(), mod_id)
+        };
+        // One that was removed does not keep the others from being played.
+        let s = list(&["zm_moon", "zm_town", "zm_zod"], "").unwrap();
+        assert_eq!((s.map.name.as_str(), s.more[0].name.as_str(), s.more.len()), ("zm_town", "zm_zod", 1));
+        assert_eq!(s.missing, ["zm_moon"]);
+        assert!(list(&["zm_moon"], "").unwrap_err().to_string().contains("zm_moon"));
+        assert!(list(&["zm_moon", "zm_sun"], "").is_err(), "nothing to play");
+        assert!(list(&["zm_zod", "zm_moon"], "99").is_err(), "the mod is needed for every map");
         let e = select(&c, "zm_zod", "99").unwrap_err().to_string();
         assert!(e.contains("99") && e.contains("20 (M)"), "{e}");
     }

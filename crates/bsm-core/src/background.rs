@@ -1,0 +1,172 @@
+//! The care for a running server after the window was closed: `bsm watch`
+//! without a console, until the server is stopped. A window that opens takes
+//! over again, and the setup program ends it for an update.
+
+use crate::caretaker::Caretaker;
+use crate::error::{io_ctx, Error, Result};
+use crate::signal::{self, Signal};
+use crate::{autopilot, fsutil, paths, proc};
+use sha1::{Digest, Sha1};
+use std::io::Write;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+pub const PROGRAM: &str = "bsm.exe";
+/// What [`start`] calls it with, after `watch`.
+pub const UNSEEN: &str = "--unseen";
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// How long one waits for another that has been asked to end. That one may be
+/// in the middle of starting a crashed server.
+const HAND_OVER: Duration = Duration::from_secs(60);
+/// Nobody reads more than this.
+const MOST_NOTES: u64 = 256 * 1024;
+
+/// Each data folder has a server of its own.
+fn sign(data_dir: &Path) -> String {
+    let folder = Sha1::digest(paths::norm(data_dir)).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    format!("BoiiiServerMaker-background-{folder}")
+}
+
+fn notes(data_dir: &Path) -> PathBuf {
+    data_dir.join("background.log")
+}
+
+/// Starts it. `programs` is the folder of this program.
+pub fn start(programs: &Path, data_dir: &Path) -> Result<()> {
+    let program = programs.join(PROGRAM);
+    if !program.is_file() {
+        return Err(Error::Other(format!("{} is missing, which looks after the server.", program.display())));
+    }
+    let mut watch = Command::new(&program);
+    // Not in the program folder, or that could not be removed.
+    watch.args(["watch", UNSEEN]).current_dir(data_dir).creation_flags(CREATE_NO_WINDOW);
+    watch.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // Or whoever reads what this program writes waits until the server stops.
+    proc::keep_std_handles_private();
+    io_ctx(watch.spawn(), "start", &program).map(drop)
+}
+
+/// For the one in the background itself: what tells it to end. None if there
+/// is another one already that stays.
+pub fn on_duty(data_dir: &Path) -> Option<Signal> {
+    let deadline = Instant::now() + HAND_OVER;
+    loop {
+        let duty = Signal::put_up(&sign(data_dir));
+        if duty.is_some() || Instant::now() >= deadline {
+            return duty;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+pub fn is_on(data_dir: &Path) -> bool {
+    signal::is_up(&sign(data_dir))
+}
+
+/// Asks the one in the background to end, which can take a moment. Returns
+/// false if there is none.
+pub fn relieve(data_dir: &Path) -> bool {
+    signal::touch(&sign(data_dir))
+}
+
+/// Writes down what it did, for the next window.
+pub fn note(data_dir: &Path, line: &str) {
+    let path = notes(data_dir);
+    if std::fs::metadata(&path).is_ok_and(|file| file.len() > MOST_NOTES) {
+        return;
+    }
+    if let Ok(mut file) = std::fs::File::options().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{} {}", autopilot::stamp(), line.replace("\r\n", "\n").replace('\n', " "));
+    }
+}
+
+/// What was written down since the last time.
+pub fn take_notes(data_dir: &Path) -> Vec<String> {
+    let Ok(text) = fsutil::read(&notes(data_dir)) else { return Vec::new() };
+    let _ = std::fs::remove_file(notes(data_dir));
+    String::from_utf8_lossy(&text).lines().map(str::to_string).collect()
+}
+
+/// For a window that opens: takes over from the one in the background.
+#[derive(Default)]
+pub struct TakeOver {
+    asked: bool,
+    done: bool,
+}
+
+impl TakeOver {
+    pub fn look(&mut self, care: &mut Caretaker, data_dir: &Path, log: &dyn Fn(&str)) {
+        if self.done {
+            return;
+        }
+        if !self.asked {
+            relieve(data_dir);
+            self.asked = true;
+        }
+        if !care.in_charge(data_dir) {
+            return;
+        }
+        self.done = true;
+        let notes = take_notes(data_dir);
+        if !notes.is_empty() {
+            log("--- While the window was closed ---");
+            notes.iter().for_each(|line| log(line));
+        }
+    }
+}
+
+/// Who looks after the server, for `bsm status`.
+pub fn who(data_dir: &Path) -> &'static str {
+    if is_on(data_dir) {
+        "Looked after in the background, also after a crash."
+    } else if fsutil::open_alone(&Caretaker::lock_file(data_dir)).is_err() {
+        "Looked after by the open window or bsm watch, also after a crash."
+    } else {
+        "Nobody looks after it: open the window app, or run bsm watch --background."
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn a_window_takes_over_and_reads_what_happened() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        assert!(!is_on(data) && !relieve(data));
+        assert!(who(data).starts_with("Nobody"));
+
+        let duty = on_duty(data).unwrap();
+        let mut unseen = Caretaker::default();
+        assert!(unseen.in_charge(data) && is_on(data) && !is_on(&data.join("other")));
+        note(data, "The server stopped\r\nunexpectedly.");
+        assert!(who(data).contains("background"));
+
+        let lines = RefCell::new(Vec::new());
+        let log = |line: &str| lines.borrow_mut().push(line.to_string());
+        let (mut window, mut take_over) = (Caretaker::default(), TakeOver::default());
+        take_over.look(&mut window, data, &log);
+        assert!(duty.is_touched(), "asked to end");
+        assert!(lines.borrow().is_empty(), "it has not ended yet");
+
+        drop((duty, unseen));
+        take_over.look(&mut window, data, &log);
+        take_over.look(&mut window, data, &log);
+        let lines = lines.into_inner();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[1].ends_with(" The server stopped unexpectedly."), "{lines:?}");
+        assert!(take_notes(data).is_empty());
+        assert!(who(data).contains("window"));
+    }
+
+    #[test]
+    fn it_says_when_the_program_is_missing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let error = start(tmp.path(), tmp.path()).unwrap_err().to_string();
+        assert!(error.contains("bsm.exe is missing"), "{error}");
+    }
+}

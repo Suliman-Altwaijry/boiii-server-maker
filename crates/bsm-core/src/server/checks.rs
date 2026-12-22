@@ -86,6 +86,19 @@ pub fn checks(env: &Env) -> Vec<Check> {
 
     out.push(if env.has_server_files() {
         Check { name: "Server files", state: Ok, detail: env.server_dir.display().to_string() }
+    } else if env.steamcmd_stopped_early() && env.steam_server_dir.is_none() {
+        Check {
+            name: "Server files",
+            state: Missing,
+            detail: "the download did not finish. Press \"Download with steamcmd\" again: it goes on where it stopped."
+                .into(),
+        }
+    } else if steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER).is_some() {
+        Check {
+            name: "Server files",
+            state: Todo,
+            detail: "Steam has not finished installing them yet (see Downloads in Steam)".into(),
+        }
     } else if let Some(s) = &env.steam_server_dir {
         Check {
             name: "Server files",
@@ -100,8 +113,12 @@ pub fn checks(env: &Env) -> Vec<Check> {
         }
     });
 
-    out.push(if env.client_exe().is_file() {
+    // While BOIII updates itself, its program has another name.
+    out.push(if env.client_exe().is_file() || outdated_exe(env).is_file() {
         Check { name: "BOIII client", state: Ok, detail: env.client_exe().display().to_string() }
+    } else if client_is_gone(env) {
+        let detail = "was in the server folder and is gone. An antivirus program may have removed it.";
+        Check { name: "BOIII client", state: Todo, detail: detail.into() }
     } else if let Some(src) = client_source(env) {
         Check { name: "BOIII client", state: Todo, detail: format!("will be copied from {}", src.display()) }
     } else {
@@ -168,9 +185,9 @@ pub fn checks(env: &Env) -> Vec<Check> {
     out.push(match content::select_list(&found, &env.settings.play_list(), &env.settings.mod_id) {
         Result::Ok(sel) => Check {
             name: "Selected",
-            state: Ok,
+            state: if sel.missing.is_empty() { Ok } else { Info },
             detail: format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 sel.map.label(),
                 if sel.more.is_empty() {
                     String::new()
@@ -180,7 +197,11 @@ pub fn checks(env: &Env) -> Vec<Check> {
                         sel.more.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ")
                     )
                 },
-                sel.mod_item.as_ref().map(|m| format!(" + mod {}", m.label())).unwrap_or_default()
+                sel.mod_item.as_ref().map(|m| format!(" + mod {}", m.label())).unwrap_or_default(),
+                match sel.missing.join(", ") {
+                    none if none.is_empty() => none,
+                    missing => format!(" (without {missing}: not on this PC any more)"),
+                }
             ),
         },
         Err(e) if env.has_server_files() || env.game_dir.is_some() => {
@@ -229,21 +250,27 @@ pub fn checks(env: &Env) -> Vec<Check> {
     if s.keep_perks {
         extras.push("perks kept when down".into());
     }
+    extras.extend(s.rules.summary());
+    if s.max_players > 4 {
+        extras.push(format!("up to {} players", s.max_players));
+    }
+    if !s.script_mods.is_empty() {
+        extras.push(format!("script mods: {}", s.script_mods.join(", ")));
+    }
     out.push(Check {
-        name: "Mod menu",
+        name: "Extras",
         state: Info,
         detail: if extras.is_empty() { "off (normal game)".into() } else { extras.join(", ") },
     });
 
-    let boiii_data = crate::paths::boiii_data_dir().join("data");
-    out.push(if boiii_data.is_dir() {
-        Check { name: "BOIII data", state: Ok, detail: boiii_data.display().to_string() }
-    } else {
+    out.push(if boiii_files::missing(&env.boiii_dir) {
         Check {
             name: "BOIII data",
             state: Info,
-            detail: "not present yet. BOIII downloads it on its first start (needs internet).".into(),
+            detail: "not there yet. Setup and the first start download it (8 MB).".into(),
         }
+    } else {
+        Check { name: "BOIII data", state: Ok, detail: env.boiii_dir.join("data").display().to_string() }
     });
     out
 }

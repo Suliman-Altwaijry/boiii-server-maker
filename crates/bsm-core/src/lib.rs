@@ -5,22 +5,51 @@
 //! path. Locations are discovered at run time (registry, `libraryfolders.vdf`)
 //! and the tool's own data lives in the per-user app data folder.
 
+pub mod antivirus;
+pub mod autopilot;
+pub mod autostart;
+pub mod background;
+pub mod boiii_files;
+pub mod caretaker;
 pub mod content;
+pub mod crash;
+pub mod discord;
 pub mod download;
 pub mod error;
+pub mod firewall;
 pub mod fsutil;
 pub mod game;
+pub mod game_crash;
+pub mod game_error;
+pub mod install;
+pub mod joining;
+pub mod left_out;
+mod natpmp;
 pub mod net;
 pub mod netcheck;
+pub mod newer;
 pub mod paths;
 pub mod payload;
+pub mod plain_path;
 pub mod proc;
+pub mod public;
+pub mod rcon;
+pub(crate) mod renewal;
+pub mod report;
+pub mod router;
+pub mod rules;
 pub mod saves;
 pub mod scores;
+pub mod script_errors;
+pub mod script_mods;
+pub mod sent_invite;
 pub mod server;
+pub mod server_log;
 pub mod settings;
+pub mod signal;
 pub mod steam;
 pub mod steamcmd;
+pub mod update;
 pub mod vdf;
 
 pub use error::{Error, Result};

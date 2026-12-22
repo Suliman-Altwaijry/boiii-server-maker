@@ -7,3 +7,5 @@
 *.ps1 text eol=crlf
 *.exe binary
 *.zip binary
+*.otf binary
+*.png binary

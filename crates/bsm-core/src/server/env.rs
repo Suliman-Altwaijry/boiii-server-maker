@@ -14,6 +14,8 @@ pub struct Env {
     pub steam_server_dir: Option<PathBuf>,
     /// Folder the server runs from.
     pub server_dir: PathBuf,
+    /// Folder where BOIII itself keeps its files.
+    pub boiii_dir: PathBuf,
 }
 
 impl Env {
@@ -30,7 +32,8 @@ impl Env {
             .or_else(|| steam::find_game(&libraries));
         let steam_server_dir = steam::find_steam_server(&libraries);
         let server_dir = settings.server_dir.clone().unwrap_or_else(|| default_server_dir(&data_dir));
-        Env { settings, data_dir, libraries, game_dir, steam_server_dir, server_dir }
+        let boiii_dir = crate::paths::boiii_data_dir();
+        Env { settings, data_dir, libraries, game_dir, steam_server_dir, server_dir, boiii_dir }
     }
 
     pub fn client_exe(&self) -> PathBuf {
@@ -49,7 +52,11 @@ impl Env {
         self.data_dir.join("logs")
     }
     pub fn has_server_files(&self) -> bool {
-        steam::is_server_dir(&self.server_dir)
+        steam::is_server_dir(&self.server_dir) && !self.steamcmd_stopped_early()
+    }
+    /// steamcmd began to download the server files and did not get to the end.
+    pub fn steamcmd_stopped_early(&self) -> bool {
+        self.server_dir.parent().is_some_and(crate::steamcmd::stopped_early)
     }
     /// Official and workshop maps, and mods, found on this PC.
     pub fn content(&self) -> Content {

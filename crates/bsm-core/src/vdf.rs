@@ -152,7 +152,12 @@ pub fn library_paths(text: &str) -> Vec<PathBuf> {
 
 /// `installdir` of an `appmanifest_<id>.acf`.
 pub fn acf_installdir(text: &str) -> Option<String> {
-    parse(text).get("AppState")?.get("installdir")?.as_str().map(|s| s.to_string())
+    acf_value(text, "installdir")
+}
+
+/// Any other text value of an `appmanifest_<id>.acf`.
+pub fn acf_value(text: &str, key: &str) -> Option<String> {
+    parse(text).get("AppState")?.get(key)?.as_str().map(|s| s.to_string())
 }
 
 #[cfg(test)]

@@ -1,8 +1,12 @@
 use crate::error::{io_ctx, Result};
+use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// The most maps in a rotation.
+pub const MAX_ROTATION: usize = 30;
 
 /// User choices. Folders are only stored when the user picked one by hand;
 /// otherwise they are discovered again on every run, so the settings file
@@ -52,6 +56,11 @@ pub struct Settings {
     /// Maps played one after another. Empty = only `map`. When a game ends
     /// the server loads the next one and starts again at the top after the last.
     pub rotation: Vec<String>,
+    /// The user has forwarded the port in the router. Often this PC cannot see
+    /// that, and the router is not asked.
+    pub port_forwarded: bool,
+    /// Show the server in BOIII's server list while it is public.
+    pub listed: bool,
     /// Write each finished game (round, kills, points per player) to the scoreboard.
     pub scoreboard: bool,
     /// Save the game to the slot "auto" at the start of every round.
@@ -59,6 +68,30 @@ pub struct Settings {
     /// Slot to continue from at the next server start (1, 2, 3 or auto). Empty = new game.
     /// Used once: the server start clears it.
     pub continue_save: String,
+    /// Address of a Discord webhook that shows the server's state. Whoever
+    /// knows it can write into that channel, so it is private like a password.
+    pub discord_webhook: String,
+    /// Also show how to join there: the address and the server password.
+    pub discord_invite: bool,
+    /// Ask GitHub once a day whether there is a newer version of this program.
+    pub look_for_updates: bool,
+    /// Restart the server once a day, at `restart_hour`, when nobody plays.
+    pub daily_restart: bool,
+    /// Hour of the day on this PC's clock, 0 to 23.
+    pub restart_hour: u8,
+    /// Stop the server after this many minutes without players. 0 = never.
+    pub stop_when_empty: u16,
+    /// Messages shown to the players in turn, one per line.
+    pub announcements: String,
+    /// Minutes between two of them. 0 = none.
+    pub announce_minutes: u16,
+    /// Weapon sets, mystery box and comforts for the players.
+    pub rules: crate::rules::Rules,
+    /// Script mods that are switched on, by the name of their folder (see
+    /// [`crate::script_mods`]). All of them run together.
+    pub script_mods: Vec<String>,
+    /// The first steps on the Host page are not needed any more.
+    pub guide_done: bool,
 }
 
 /// What a preset remembers: the game to host, not the server's identity
@@ -78,6 +111,8 @@ pub struct Preset {
     pub double_points: bool,
     pub keep_perks: bool,
     pub rotation: Vec<String>,
+    pub rules: crate::rules::Rules,
+    pub script_mods: Vec<String>,
 }
 
 impl Settings {
@@ -87,6 +122,49 @@ impl Settings {
             vec![self.map.clone()]
         } else {
             self.rotation.clone()
+        }
+    }
+
+    /// Makes `map` the map to host. A rotation always starts on its first map,
+    /// so a rotation that starts on another one is dropped: picking a map
+    /// means playing that map. Returns true if a rotation was dropped.
+    pub fn choose_map(&mut self, map: &str) -> bool {
+        let map = map.trim().to_lowercase();
+        let dropped = self.rotation.first().is_some_and(|first| first.trim().to_lowercase() != map);
+        if dropped {
+            self.rotation.clear();
+        }
+        self.map = map;
+        dropped
+    }
+
+    /// Only what a server reads when it starts. If this is not the same any
+    /// more, a running server needs a restart to follow.
+    pub fn at_start(&self) -> Settings {
+        let mut s = self.clone();
+        s.sanitize();
+        let d = Settings::default();
+        Settings {
+            game_dir: None,
+            server_dir: None,
+            steam_user: d.steam_user,
+            playit_address: d.playit_address,
+            use_playit: d.use_playit,
+            port_forwarded: d.port_forwarded,
+            // The running server is told at once.
+            listed: d.listed,
+            presets: d.presets,
+            continue_save: d.continue_save,
+            discord_webhook: d.discord_webhook,
+            discord_invite: d.discord_invite,
+            look_for_updates: d.look_for_updates,
+            daily_restart: d.daily_restart,
+            restart_hour: d.restart_hour,
+            stop_when_empty: d.stop_when_empty,
+            announcements: d.announcements,
+            announce_minutes: d.announce_minutes,
+            guide_done: d.guide_done,
+            ..s
         }
     }
 
@@ -105,6 +183,8 @@ impl Settings {
             double_points: self.double_points,
             keep_perks: self.keep_perks,
             rotation: self.rotation.clone(),
+            rules: self.rules.clone(),
+            script_mods: self.script_mods.clone(),
         }
     }
 
@@ -121,6 +201,8 @@ impl Settings {
         self.double_points = p.double_points;
         self.keep_perks = p.keep_perks;
         self.rotation = p.rotation.clone();
+        self.rules = p.rules.clone();
+        self.script_mods = p.script_mods.clone();
         self.sanitize();
     }
 
@@ -166,9 +248,22 @@ impl Default for Settings {
             use_playit: false,
             presets: BTreeMap::new(),
             rotation: Vec::new(),
+            port_forwarded: false,
+            listed: true,
             scoreboard: true,
             autosave: false,
             continue_save: String::new(),
+            discord_webhook: String::new(),
+            discord_invite: false,
+            look_for_updates: true,
+            daily_restart: false,
+            restart_hour: 5,
+            stop_when_empty: 0,
+            announcements: String::new(),
+            announce_minutes: 0,
+            rules: crate::rules::Rules::default(),
+            script_mods: Vec::new(),
+            guide_done: false,
         }
     }
 }
@@ -181,27 +276,16 @@ impl Settings {
     /// Missing file gives defaults. An unreadable file is kept as
     /// `settings.json.corrupt` and replaced by defaults so the tool still starts.
     pub fn load(data_dir: &Path) -> Settings {
-        let path = Self::file(data_dir);
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Settings::default();
-        };
-        match serde_json::from_str::<Settings>(&text) {
-            Ok(mut s) => {
-                s.sanitize();
-                s
-            }
-            Err(_) => {
-                let _ = fs::copy(&path, path.with_extension("json.corrupt"));
-                Settings::default()
-            }
-        }
+        let mut settings: Settings = fsutil::load_json(&Self::file(data_dir));
+        settings.sanitize();
+        settings
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
         let path = Self::file(data_dir);
         let text = serde_json::to_string_pretty(self)?;
-        io_ctx(fs::write(&path, text), "write", &path)
+        fsutil::write_whole(&path, &text)
     }
 
     pub fn sanitize(&mut self) {
@@ -217,6 +301,15 @@ impl Settings {
         if self.server_name.trim().is_empty() {
             self.server_name = "BOIII Zombies Server".into();
         }
+        self.restart_hour = self.restart_hour.min(23);
+        self.stop_when_empty = self.stop_when_empty.min(24 * 60);
+        self.announce_minutes = self.announce_minutes.min(24 * 60);
+        // Anything else is dropped, so that nothing is ever sent elsewhere.
+        self.discord_webhook = crate::discord::normalize(&self.discord_webhook).unwrap_or_default();
+        self.rules.sanitize();
+        self.script_mods.retain(|name| crate::script_mods::valid_name(name));
+        self.script_mods.sort();
+        self.script_mods.dedup();
         self.map = self.map.trim().to_lowercase();
         self.mod_id = self.mod_id.trim().to_string();
         self.menu_players = normalize_players(&self.menu_players);
@@ -229,7 +322,7 @@ impl Settings {
             .iter()
             .map(|m| m.trim().to_lowercase())
             .filter(|m| !m.is_empty())
-            .take(30)
+            .take(MAX_ROTATION)
             .collect();
         // With a rotation, the first map is the one the server starts on.
         if let Some(first) = self.rotation.first() {
@@ -252,9 +345,28 @@ impl Settings {
             || self.instakill_all
             || self.double_points
             || self.keep_perks
-            || self.scoreboard
+            || self.reports_finished_games()
             || self.autosave
             || !self.continue_save.is_empty()
+    }
+
+    /// True if the menu script must write each finished game into the server's
+    /// log: for the scoreboard, or because the rotation has a Workshop map and
+    /// this program changes the map itself when a game ends (see
+    /// `server::tool_rotates`). Official map names are never Workshop maps.
+    pub fn reports_finished_games(&self) -> bool {
+        let workshop_rotation = self.rotation.len() > 1
+            && self.rotation.iter().any(|m| !crate::content::OFFICIAL_MAPS.iter().any(|(name, _)| name == m));
+        self.scoreboard || workshop_rotation
+    }
+
+    /// What brings players to one UDP port only, so that the server cannot
+    /// simply use another one.
+    pub fn leads_to_the_port(&self) -> Option<&'static str> {
+        match self.tunnel_address() {
+            Some(_) => Some("your tunnel"),
+            None => self.port_forwarded.then_some("your router"),
+        }
     }
 
     /// Address to hand to friends through the tunnel, if one is set and switched on.
@@ -336,6 +448,26 @@ mod tests {
         assert!(loaded.any_script_option());
     }
 
+    #[test]
+    fn choosing_a_map_wins_over_a_rotation_that_starts_elsewhere() {
+        let rotation = vec!["zm_town".to_string(), "zm_zod".to_string()];
+        let mut s = Settings { rotation: rotation.clone(), ..Default::default() };
+        s.sanitize();
+        assert!(!s.choose_map(" ZM_Town "), "the rotation's own first map keeps the rotation");
+        assert_eq!((s.map.as_str(), &s.rotation), ("zm_town", &rotation));
+
+        assert!(s.choose_map("zm_factory"));
+        s.sanitize();
+        assert_eq!(
+            s.play_list(),
+            vec!["zm_factory".to_string()],
+            "the picked map is played, not the rotation"
+        );
+
+        assert!(!s.choose_map("zm_zod"), "no rotation, nothing dropped");
+        assert_eq!(s.map, "zm_zod");
+    }
+
     fn s_rotation_check() {
         let mut s =
             Settings { rotation: vec![" ZM_Town ".into(), "".into(), "zm_zod".into()], ..Default::default() };
@@ -373,6 +505,15 @@ mod tests {
         let mut off = s.clone();
         off.scoreboard = false;
         assert!(!off.any_script_option());
+        off.rotation = vec!["zm_zod".into(), "zm_factory".into()];
+        assert!(!off.reports_finished_games(), "the game rotates official maps itself");
+        off.rotation = vec!["zm_town".into()];
+        assert!(!off.reports_finished_games(), "one map is no rotation");
+        off.rotation = vec!["zm_zod".into(), "zm_town".into()];
+        assert!(
+            off.reports_finished_games() && off.any_script_option(),
+            "a Workshop rotation needs the game-over report"
+        );
         assert_eq!(s.play_list(), vec!["zm_zod".to_string()]);
         s_rotation_check();
 
