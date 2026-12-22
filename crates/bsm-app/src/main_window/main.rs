@@ -304,7 +304,7 @@ impl App {
             Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as HWND,
             _ => std::ptr::null_mut(),
         };
-        shell::set_icons(window);
+        bsm_core::window_icon::set(window);
         let mut app = App {
             window,
             saved: settings.clone(),
@@ -666,7 +666,7 @@ fn main() {
             .with_inner_size([1120.0, 800.0])
             .with_min_inner_size([940.0, 620.0])
             .with_drag_and_drop(true)
-            .with_icon(egui::IconData::default()); // none of egui's: see `shell::set_icons`
+            .with_icon(egui::IconData::default()); // none of egui's: see `window_icon`
         let options = eframe::NativeOptions { renderer, wgpu_options, viewport, ..Default::default() };
         // A mistake while it is open brings it back too: the server may need it.
         let before = errors.last().cloned();

@@ -12,7 +12,8 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, Error, APP_TITLE,
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
+    APP_TITLE,
 };
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
@@ -60,7 +61,6 @@ enum Msg {
 #[derive(Default)]
 struct App {
     window: nwg::Window,
-    icon: Option<nwg::Icon>,
     notice: nwg::Notice,
     mono: nwg::Font,
     labels: Vec<nwg::Label>,
@@ -683,11 +683,6 @@ fn refresh_msg(settings: Settings) -> Msg {
     }
 }
 
-/// The program icon that `build.rs` embedded as resource 1.
-fn embedded_icon() -> Option<nwg::Icon> {
-    nwg::EmbedResource::load(None).ok()?.icon(1, None)
-}
-
 fn build() -> Result<Rc<App>, nwg::NwgError> {
     let data = paths::data_dir();
     let settings = Settings::load(&data);
@@ -699,14 +694,15 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     *app.server_override.borrow_mut() = settings.server_dir.clone();
     *app.game_override.borrow_mut() = settings.game_dir.clone();
 
-    app.icon = embedded_icon();
     nwg::Window::builder()
-        .icon(app.icon.as_ref())
         .size((940, 774))
         .position((200, 40))
         .title(&format!("{APP_TITLE} {}", bsm_core::VERSION))
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE | nwg::WindowFlags::MINIMIZE_BOX)
         .build(&mut app.window)?;
+    if let Some(window) = app.window.handle.hwnd() {
+        window_icon::set(window.cast());
+    }
     nwg::Notice::builder().parent(&app.window).build(&mut app.notice)?;
     nwg::Font::builder().family("Consolas").size(15).build(&mut app.mono)?;
     nwg::FileDialog::builder()

@@ -19,7 +19,7 @@ use bsm_core::install::{self, Copy, Installed};
 use bsm_core::proc::ProcInfo;
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, background, paths, public, update, APP_NAME, APP_TITLE, VERSION};
+use bsm_core::{autostart, background, paths, public, update, window_icon, APP_NAME, APP_TITLE, VERSION};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -338,7 +338,6 @@ fn silent_log(text: &str) {
 #[derive(Default)]
 struct Ui {
     window: nwg::Window,
-    icon: Option<nwg::Icon>,
     labels: Vec<nwg::Label>,
     dir: nwg::TextInput,
     browse: nwg::Button,
@@ -355,21 +354,18 @@ fn checked(c: &nwg::CheckBox) -> bool {
     c.check_state() == nwg::CheckBoxState::Checked
 }
 
-/// The program icon that `build.rs` embedded as resource 1.
-fn embedded_icon() -> Option<nwg::Icon> {
-    nwg::EmbedResource::load(None).ok()?.icon(1, None)
-}
-
 fn install_window(defaults: Options, there: Option<Copy>) -> Result<(), nwg::NwgError> {
     let (purpose, button) = purpose(there.as_ref().map(|c| c.version.as_str()));
-    let mut ui = Ui { icon: embedded_icon(), ..Default::default() };
+    let mut ui = Ui::default();
     nwg::Window::builder()
-        .icon(ui.icon.as_ref())
         .size((580, 286))
         .position((300, 200))
         .title(&format!("{APP_TITLE} {VERSION} Setup"))
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE)
         .build(&mut ui.window)?;
+    if let Some(window) = ui.window.handle.hwnd() {
+        window_icon::set(window.cast());
+    }
     nwg::FileDialog::builder()
         .title("Install folder")
         .action(nwg::FileDialogAction::OpenDirectory)
