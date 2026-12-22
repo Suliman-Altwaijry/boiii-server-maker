@@ -366,6 +366,8 @@ bsm.exe does the same from a terminal:
 
 After "bsm public" the server is looked after in the background until "bsm
 stop". After "bsm start" that takes one more command: bsm watch --background
+"bsm status" names the last things that happened there, such as a crash and
+the start after it; "bsm log --background" shows all of it.
 
 Where things are kept
 ---------------------

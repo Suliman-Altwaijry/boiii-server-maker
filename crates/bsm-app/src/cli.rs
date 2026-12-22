@@ -56,7 +56,9 @@ Boiii Server Maker - command line
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
-                             --follow also the next ones, until Ctrl+C
+                             --follow also the next ones, until Ctrl+C.
+                             --background: instead, what the part in the background
+                             did: crashes, restarts, a new address
   bsm update                 Look for a newer version of this program
   bsm report                 Show what a bug report needs, without passwords, account
                              names and internet addresses
@@ -246,6 +248,9 @@ fn on_off(name: &str, v: &str) -> Result<bool, String> {
     }
 }
 
+const NO_NOTES: &str =
+    "Nothing yet, or the window app has it: it takes this over to its Log page when it opens.";
+
 fn log(line: &str) {
     println!("{line}");
 }
@@ -275,6 +280,11 @@ fn print_status(env: &Env) -> State {
             println!("{}", mended.explain());
         }
         println!("{}", background::who(&env.data_dir));
+    }
+    let lately = background::headlines(&env.data_dir, 3);
+    if !lately.is_empty() {
+        println!("Lately in the background (all of it: bsm log --background):");
+        lately.iter().for_each(|line| println!("  {line}"));
     }
     if let Some(report) = st.stopped_by.as_ref().and_then(|culprit| culprit.report.as_ref()) {
         println!("BOIII's report about it: {}", report.display());
@@ -670,6 +680,16 @@ fn run() -> Result<i32, Error> {
                 Some(n) => n.parse().map_err(|_| Error::other("usage: bsm log [LINES] [--follow]"))?,
                 None => 40,
             };
+            if args.background {
+                if args.follow {
+                    return Err(Error::other(
+                        "--follow goes with the server's own log, not with --background",
+                    ));
+                }
+                let notes = background::last_notes(&data, most);
+                println!("{}", if notes.is_empty() { NO_NOTES } else { &notes });
+                return Ok(0);
+            }
             let _ = server_output(&Env::new(settings, data, Vec::new()).logs_dir(), most, args.follow);
             Ok(0)
         }
