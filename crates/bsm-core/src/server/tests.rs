@@ -587,6 +587,16 @@ fn a_crashed_game_goes_on_only_from_its_own_autosave() {
     saved_at(now + 60);
     assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12));
 
+    // It goes on from there, and the PC restarts before anybody is back.
+    saved_at(now - 60);
+    let again = env_of(&f, Settings { continue_save: "auto".into(), ..env.settings.clone() });
+    remember_last_game(&again).unwrap();
+    same_game_again(&again);
+    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12), "still the same game");
+    remember_last_game(&env).unwrap();
+    same_game_again(&env);
+    assert_eq!(autosave_of_this_game(&env), None, "a new game");
+
     let off = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
     assert_eq!(autosave_of_this_game(&off), None);
 }

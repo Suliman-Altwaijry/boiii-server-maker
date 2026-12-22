@@ -578,7 +578,7 @@ pub fn extras_are_innocent(env: &Env, log: &dyn Fn(&str)) {
 }
 
 /// Then no saved game can be loaded either.
-fn menu_is_out(env: &Env) -> bool {
+pub(super) fn menu_is_out(env: &Env) -> bool {
     config::is_out(&left_out::list(&env.data_dir, &env.settings), &Part::Menu)
 }
 
@@ -694,6 +694,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     remove_plugin_logs(&env.server_dir);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
+    same_game_again(env);
     let arguments = launch_arguments(&env.settings, &sel);
     log(&format!("Starting: \"{}\" {arguments}", exe.display()));
     let start = || output::start_server(env, &exe, &arguments, &log_path, log);

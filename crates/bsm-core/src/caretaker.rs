@@ -82,6 +82,8 @@ pub struct Caretaker {
     players: PlayerWatch,
     pilot: Autopilot,
     discord: Discord,
+    /// Windows is shutting down.
+    ending: bool,
     /// The players at the last look, for Discord.
     names: Vec<String>,
     /// The map being played and its title.
@@ -137,6 +139,9 @@ impl Caretaker {
     ) -> Option<Players> {
         if !self.in_charge(&env.data_dir) {
             return self.players.look(env, status, want_players, None);
+        }
+        if self.waits_for_the_end(proc::windows_is_ending(), log) {
+            return None;
         }
         self.look_at_the_settings(&env.data_dir, log);
         let run = server::load_run(env);
@@ -354,6 +359,18 @@ impl Caretaker {
             log(&format!("ERROR: {e}"));
         }
         true
+    }
+
+    /// Windows ends the server before the PC goes off, which is no crash. One
+    /// more start now would leave the players' last round behind: they go on
+    /// only from a save that is newer than the server. If somebody stops the
+    /// shutdown, the care goes on.
+    fn waits_for_the_end(&mut self, ending: bool, log: &dyn Fn(&str)) -> bool {
+        if ending && !self.ending {
+            log("--- Windows is shutting down ---");
+        }
+        self.ending = ending;
+        ending
     }
 
     /// Starts a crashed or frozen server again. Returns true if it did
@@ -706,6 +723,16 @@ mod tests {
         );
         assert_eq!((looks, said.borrow().len()), (5, 1));
         assert!(said.borrow()[0].contains("a mistake"));
+    }
+
+    #[test]
+    fn nothing_is_started_while_windows_shuts_down() {
+        let said = std::cell::RefCell::new(0);
+        let log = |_: &str| *said.borrow_mut() += 1;
+        let mut care = Caretaker::default();
+        let looks = [false, true, true, false, true].map(|ending| care.waits_for_the_end(ending, &log));
+        assert_eq!(looks, [false, true, true, false, true]);
+        assert_eq!(said.into_inner(), 2, "once for each time");
     }
 
     #[test]

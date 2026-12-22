@@ -208,6 +208,14 @@ pub fn keep_std_handles_private() {
     }
 }
 
+/// Windows is shutting down, or signing the user out, and ends one program
+/// after the other.
+pub fn windows_is_ending() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    // SAFETY: only asks for a number.
+    unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) != 0 }
+}
+
 /// Keeps the PC from going to sleep by itself for as long as the calling
 /// thread runs, or until it is called with false. The screen may still turn off.
 pub fn keep_awake(on: bool) {
@@ -278,6 +286,11 @@ mod tests {
         assert!(same_file(&real.join("A.EXE"), &real.join("a.exe")));
         assert!(!same_file(&link.join("a.exe"), &real.join("b.exe")));
         assert!(!same_file(&real.join("missing.exe"), &real.join("a.exe")));
+    }
+
+    #[test]
+    fn windows_is_not_ending_now() {
+        assert!(!windows_is_ending());
     }
 
     #[test]

@@ -76,6 +76,22 @@ pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
     crate::saves::list(&env.server_dir).into_iter().find(|s| s.slot == "auto" && s.when > noted)
 }
 
+/// A server that starts with the autosave plays the same game again. So the
+/// game counts from that save on: if this server ends too before a round is
+/// over (nobody was back yet, and the PC restarted once more), the save is
+/// still the one to go on from. Called after [`remember_last_game`].
+pub(super) fn same_game_again(env: &Env) {
+    if env.settings.continue_save != "auto" || menu_is_out(env) {
+        return;
+    }
+    let saves = crate::saves::list(&env.server_dir);
+    let Some(save) = saves.iter().find(|save| save.slot == "auto") else { return };
+    let before = UNIX_EPOCH + Duration::from_secs(save.when.saturating_sub(1));
+    let noted = fs::File::options().write(true).open(last_game_file(env));
+    // Without it the players begin a new game, as before.
+    let _ = noted.and_then(|file| file.set_modified(before));
+}
+
 /// Goes through the rotation from the map after `now`, until one starts. A
 /// map with a damaged or missing file is skipped: at night nobody is there
 /// to press a button.

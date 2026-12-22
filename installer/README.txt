@@ -71,6 +71,9 @@ meanwhile.
 the server is started again in the background, as soon as you have signed in
 to Windows. If it was public, it is public again. An icon near the clock
 shows that it runs; the window opens only if the server does not start.
+Windows also restarts by itself for updates. It signs you in afterwards and
+locks the PC if this is on: Windows Settings > Accounts > Sign-in options,
+"Use my sign-in info to automatically finish setting up after an update".
 Uninstalling this program takes the entry out of the startup apps. In a
 terminal: bsm autostart on
 
