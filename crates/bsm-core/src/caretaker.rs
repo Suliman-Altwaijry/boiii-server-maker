@@ -62,6 +62,9 @@ pub struct Caretaker {
     /// Held open by the one in charge.
     lock: Option<File>,
     watchdog: Watchdog,
+    /// The daily restart has stopped the server and could not start it. Until
+    /// it runs again it is looked after as if it were public.
+    unfinished: bool,
     awake: bool,
     renewed: Option<Instant>,
     /// Server port the router was last asked for.
@@ -112,7 +115,10 @@ impl Caretaker {
             proc::keep_awake(awake);
             self.awake = awake;
         }
-        if open.is_none() && !self.every_server {
+        if status.state == State::Running {
+            self.unfinished = false;
+        }
+        if open.is_none() && !self.every_server && !self.unfinished {
             self.watchdog = Watchdog::default();
         } else if self.repair(env, status, open, log) {
             return None;
@@ -187,7 +193,12 @@ impl Caretaker {
             }
             Some(Step::Restart) => {
                 log("--- Daily restart: nobody is playing ---");
-                server::restart(&Env::discover(env.settings.clone()), log)
+                let done = server::restart(&Env::discover(env.settings.clone()), log);
+                if done.is_err() {
+                    self.unfinished = true;
+                    self.watchdog.restart_failed(Instant::now());
+                }
+                done
             }
             Some(Step::Stop) => {
                 log(&format!(
@@ -222,6 +233,7 @@ impl Caretaker {
                 true
             }
             (Care::GiveUp, _) => {
+                self.unfinished = false;
                 log("ERROR: the server keeps crashing, so it is not started again.");
                 if open.is_some() {
                     log("It is closed to the internet.");
@@ -259,7 +271,7 @@ impl Caretaker {
     }
 }
 
-fn count_players(status: &Status) -> u32 {
+pub fn count_players(status: &Status) -> u32 {
     let number = |key: &str| status.info.get(key).and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
     number("clients").max(number("bots"))
 }
@@ -390,6 +402,12 @@ impl Watchdog {
     /// was asleep, not frozen.
     const LONGEST_STEP: Duration = Duration::from_secs(10);
 
+    /// Somebody else has just stopped the server to start it again, and it did
+    /// not start.
+    fn restart_failed(&mut self, now: Instant) {
+        *self = Watchdog { restarting: true, restarts: vec![now], ..Watchdog::default() };
+    }
+
     /// `run` is what the last start noted down; stopping the server on
     /// purpose removes it. Only a server that this window saw running is
     /// started again, so opening the program after a reboot starts nothing.
@@ -518,6 +536,11 @@ mod tests {
         assert_eq!(wait(&mut dog, 6, start), Some((2, Care::Restart { again: false, frozen: false })));
         assert_eq!(dog.look(None, State::Stopped, start), Care::Nothing);
         assert_eq!(wait(&mut dog, 6, start), None);
+
+        // The daily restart did not get it going: tried again, a little later.
+        let mut dog = Watchdog::default();
+        dog.restart_failed(start);
+        assert_eq!(wait(&mut dog, 7, start), Some((5, Care::Restart { again: true, frozen: false })));
 
         // Frozen after it had answered. Loading a map is no reason yet.
         let mut dog = Watchdog::default();

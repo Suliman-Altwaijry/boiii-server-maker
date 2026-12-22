@@ -5,6 +5,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
 use eframe::egui::{self, RichText};
 
@@ -49,7 +50,9 @@ impl App {
         if let Some(why) = &self.players_error {
             icon_label(ui, icons::WARNING, why, 14.0, WARN);
         } else if self.players.is_empty() {
-            muted(ui, NOBODY);
+            // The number is known before the names are.
+            let here = self.status.as_ref().map_or(0, count_players);
+            muted(ui, if here > 0 { "Asking the server who is playing ..." } else { NOBODY });
         }
         if !self.players.is_empty() {
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {
