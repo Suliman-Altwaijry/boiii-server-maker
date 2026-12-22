@@ -1440,3 +1440,36 @@ fn a_server_that_closed_by_itself_is_told_from_one_that_was_stopped() {
     assert_eq!(Status { log: None, ..gone.clone() }.closed(true), None, "stopped on purpose");
     assert_eq!(Status { state: State::Starting, pid: Some(1), ..gone }.closed(true), None);
 }
+
+#[test]
+fn a_client_that_an_antivirus_program_took_is_not_called_a_missing_setup() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut env = Env::new(Settings::default(), tmp.path().join("data"), Vec::new());
+    env.server_dir = tmp.path().join("server");
+    env.boiii_dir = tmp.path().join("boiii");
+    fs::create_dir_all(&env.server_dir).unwrap();
+    fs::write(env.server_dir.join(SERVER_EXE), "MZ").unwrap();
+    // Never there: that is a setup which was not run.
+    assert!(!client_is_gone(&env));
+    assert!(matches!(start_now(&env, &|_| {}), Err(Error::Other(_))));
+
+    fs::write(env.client_exe(), "MZ").unwrap();
+    ensure_client(&env, SetupOptions::default(), &|_| {}).unwrap();
+    assert!(!client_is_gone(&env));
+    fs::remove_file(env.client_exe()).unwrap();
+    assert!(client_is_gone(&env));
+    match start_now(&env, &|_| {}) {
+        Err(Error::Blocked(why)) => assert!(why.contains("boiii.exe") && why.contains("antivirus"), "{why}"),
+        other => panic!("{other:?}"),
+    }
+    let check = checks(&env).into_iter().find(|c| c.name == "BOIII client").unwrap();
+    assert!(check.detail.contains("antivirus"), "{}", check.detail);
+
+    // While BOIII updates itself, the program has another name.
+    fs::write(outdated_exe(&env), "MZ").unwrap();
+    assert!(!client_is_gone(&env));
+    fs::remove_file(outdated_exe(&env)).unwrap();
+    // Another folder has nothing to do with it.
+    env.server_dir = tmp.path().join("other");
+    assert!(!client_is_gone(&env));
+}

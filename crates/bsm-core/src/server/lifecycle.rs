@@ -592,9 +592,13 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         )));
     }
     end_broken_update(env, log);
+    if client_is_gone(env) {
+        return Err(antivirus::gone(&env.client_exe()));
+    }
     if !env.has_server_files() || !env.client_exe().is_file() {
         return Err(Error::Other("The server is not set up yet. Run Setup first.".into()));
     }
+    note_client(env);
     let env = &use_free_port(env, log)?;
     // Map, mod and menu options may have changed since setup.
     let sel = prepare_content(env, log)?;
@@ -660,6 +664,9 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             break;
         }
         if replacements.is_empty() {
+            if client_is_gone(env) {
+                return Err(antivirus::gone(&exe));
+            }
             let error = server.last_words();
             let error = error.map(|code| format!(" Windows error 0x{code:08X}.")).unwrap_or_default();
             let tail = log_tail(&log_path, 15);

@@ -2,6 +2,7 @@
 //! system's own HTTP stack as a second attempt), so the tool needs no bundled
 //! TLS library.
 
+use crate::antivirus;
 use crate::error::{io_ctx, Error, Result};
 use sha2::{Digest, Sha256};
 use std::ffi::c_void;
@@ -273,7 +274,16 @@ pub fn fetch_client(dest: &Path, work_dir: &Path, log: &dyn Fn(&str)) -> Result<
 
     log(&format!("Downloading the BOIII client from {url}"));
     let tmp = work_dir.join("boiii.exe.download");
-    download(&url, &tmp).map_err(|e| Error::NeedClient(format!("{e} You can also download boiii.exe yourself from {CLIENT_PAGE} and put it in the server folder.")))?;
+    download(&url, &tmp).map_err(|e| match e {
+        e @ Error::Blocked(_) => e,
+        e => Error::NeedClient(format!(
+            "{e} You can also download boiii.exe yourself from {CLIENT_PAGE} and put it in the server folder."
+        )),
+    })?;
+    if let Err(e) = antivirus::let_through(&tmp) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
 
     let verdict = (|| {
         if !looks_like_program(&tmp) {

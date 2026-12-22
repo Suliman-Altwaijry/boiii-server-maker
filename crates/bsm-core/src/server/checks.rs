@@ -116,6 +116,9 @@ pub fn checks(env: &Env) -> Vec<Check> {
     // While BOIII updates itself, its program has another name.
     out.push(if env.client_exe().is_file() || outdated_exe(env).is_file() {
         Check { name: "BOIII client", state: Ok, detail: env.client_exe().display().to_string() }
+    } else if client_is_gone(env) {
+        let detail = "was in the server folder and is gone. An antivirus program may have removed it.";
+        Check { name: "BOIII client", state: Todo, detail: detail.into() }
     } else if let Some(src) = client_source(env) {
         Check { name: "BOIII client", state: Todo, detail: format!("will be copied from {}", src.display()) }
     } else {

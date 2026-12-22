@@ -212,15 +212,24 @@ pub fn ensure_client(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Resul
     if dest.is_file() {
         if !fsutil::looks_zeroed(&dest) {
             log(&format!("BOIII client present: {}", dest.display()));
+            note_client(env);
             return Ok(());
         }
         // Zero-filled: it can never start, so replace it.
         log("The BOIII client in the server folder is damaged; replacing it.");
         io_ctx(fs::remove_file(&dest), "remove", &dest)?;
     }
+    // A scanner that took it away once does so again, a moment after it is back.
+    let taken = client_is_gone(env);
+    let patience = if taken { SCANNER } else { Duration::ZERO };
+    if taken {
+        log("boiii.exe was in the server folder and is gone. An antivirus program may have removed it.");
+    }
     if let Some(src) = client_source(env).filter(|p| !fsutil::looks_zeroed(p)) {
         log(&format!("Copying the BOIII client from {}", src.display()));
         fsutil::copy_file(&src, &dest, &mut |_| {})?;
+        antivirus::stays(&dest, patience)?;
+        note_client(env);
         return Ok(());
     }
     if !opts.download_client {
@@ -232,7 +241,32 @@ pub fn ensure_client(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Resul
     }
     crate::download::fetch_client(&dest, &env.data_dir.join("tmp"), log)?;
     log(&format!("BOIII client saved to {}", dest.display()));
+    antivirus::stays(&dest, patience)?;
+    note_client(env);
     Ok(())
+}
+
+/// How long a scanner gets to take the program away again.
+const SCANNER: Duration = Duration::from_secs(4);
+
+/// Holds the path of `boiii.exe` once it was in the server folder.
+fn client_note(env: &Env) -> PathBuf {
+    env.data_dir.join("boiii-was-here.txt")
+}
+
+/// Only helps to say later what went wrong, so an error is no reason to stop.
+pub(super) fn note_client(env: &Env) {
+    let (note, exe) = (client_note(env), env.client_exe().display().to_string());
+    if !fs::read_to_string(&note).is_ok_and(|before| before == exe) {
+        let _ = fs::create_dir_all(&env.data_dir).map(|()| fsutil::write_whole(&note, &exe));
+    }
+}
+
+/// `boiii.exe` was in the server folder, which is still there without it.
+pub(super) fn client_is_gone(env: &Env) -> bool {
+    let exe = env.client_exe();
+    let was_here = fs::read_to_string(client_note(env)).is_ok_and(|note| note == exe.display().to_string());
+    was_here && env.has_server_files() && !exe.exists() && !outdated_exe(env).exists()
 }
 
 /// Step 3: Zombies fast files (`*zm_*.ff`, `*zm_*.fd`) from the user's own

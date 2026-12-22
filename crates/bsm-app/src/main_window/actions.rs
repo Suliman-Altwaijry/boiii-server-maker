@@ -452,7 +452,13 @@ impl App {
 // Jobs: these run on a worker thread (see `App::run_job`).
 
 /// Asks the user a yes/no question from a worker thread and waits for the answer.
-fn ask(tx: &Sender<Message>, wake: &egui::Context, title: &str, text: String, yes: &'static str) -> bool {
+pub(crate) fn ask(
+    tx: &Sender<Message>,
+    wake: &egui::Context,
+    title: &str,
+    text: String,
+    yes: &'static str,
+) -> bool {
     let (reply_tx, reply_rx) = channel();
     let question = Message::AskYesNo { title: title.to_string(), text, yes, no: "Cancel", reply: reply_tx };
     let _ = tx.send(question);

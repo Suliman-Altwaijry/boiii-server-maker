@@ -291,6 +291,16 @@ folder with the right size but damaged content. Stop the server and press
 file with the Steam install and the game and replaces the damaged ones.
 Your own settings, logs and player data are left alone.
 
+If your antivirus program blocks boiii.exe
+------------------------------------------
+BOIII changes the game while it runs, and some scanners take that for
+something bad. They block boiii.exe or remove it, and the server cannot start.
+Whether you trust it is your decision. This program downloads it only from
+BOIII's own page: https://github.com/Ezz-lol/boiii-free/releases/latest
+If you do: Windows Security > Virus & threat protection > Protection history,
+choose the entry, then Actions > Allow or Restore. Start the server again
+afterwards. The antivirus program can stay on.
+
 If a friend cannot get in
 -------------------------
 Ask what BOIII says to them, and look for it on the Friends page under "A

@@ -10,6 +10,8 @@ pub enum Error {
     NeedGame(String),
     /// No `boiii.exe` was found and it could not be downloaded.
     NeedClient(String),
+    /// An antivirus program has blocked or removed a file.
+    Blocked(String),
     Other(String),
 }
 
@@ -24,9 +26,11 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NeedServerFiles(m) | Error::NeedGame(m) | Error::NeedClient(m) | Error::Other(m) => {
-                f.write_str(m)
-            }
+            Error::NeedServerFiles(m)
+            | Error::NeedGame(m)
+            | Error::NeedClient(m)
+            | Error::Blocked(m)
+            | Error::Other(m) => f.write_str(m),
         }
     }
 }
@@ -47,5 +51,8 @@ impl From<serde_json::Error> for Error {
 
 /// Adds the path to an I/O error, which otherwise only says "Access is denied".
 pub fn io_ctx<T>(r: std::io::Result<T>, what: &str, path: &std::path::Path) -> Result<T> {
-    r.map_err(|e| Error::Other(format!("{what} {}: {e}", path.display())))
+    r.map_err(|e| match crate::antivirus::is_behind(&e) {
+        true => crate::antivirus::blocked(path),
+        false => Error::Other(format!("{what} {}: {e}", path.display())),
+    })
 }

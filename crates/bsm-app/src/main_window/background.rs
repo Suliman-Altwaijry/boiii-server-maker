@@ -4,6 +4,8 @@
 //! settings and reports through [`Message`]s, which [`App::handle_messages`]
 //! applies at the start of the next frame.
 
+use crate::actions::ask;
+use crate::shell::open_url;
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::left_out::{self, LeftOut};
@@ -14,7 +16,7 @@ use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
-use bsm_core::{crash, net, paths, proc, saves, scores, script_mods, Error, APP_TITLE};
+use bsm_core::{antivirus, crash, net, paths, proc, saves, scores, script_mods, Error, APP_TITLE};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -301,8 +303,15 @@ impl App {
                 let _ = log_tx.send(Message::Log(line.to_string()));
                 log_ctx.request_repaint();
             };
-            if let Err(e) = crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
-                let _ = tx.send(Message::Error(e.to_string()));
+            match crash::contained(|| job(&env, &log, &tx)).and_then(|result| result) {
+                Err(Error::Blocked(why)) => {
+                    log(&format!("ERROR: {why}"));
+                    if ask(&tx, &ctx, antivirus::TITLE, why.replace("\r\n", "\n"), "Open Windows Security") {
+                        open_url(antivirus::HISTORY);
+                    }
+                }
+                Err(e) => drop(tx.send(Message::Error(e.to_string()))),
+                Ok(()) => {}
             }
             if let Ok(found) = crash::contained(|| scan_pc(settings)) {
                 let _ = tx.send(Message::Discovered(found));

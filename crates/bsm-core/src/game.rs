@@ -5,7 +5,7 @@
 use crate::error::{io_ctx, Error, Result};
 use crate::plain_path::Way;
 use crate::server::{self, Env, CLIENT_EXE};
-use crate::{fsutil, net, proc};
+use crate::{antivirus, fsutil, net, proc};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -77,6 +77,7 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
             io_ctx(std::fs::remove_file(&exe), "replace", &exe)?;
         }
         fsutil::copy_file(&source, &exe, &mut |_| {})?;
+        antivirus::let_through(&exe)?;
     }
 
     let status = server::status(env);
