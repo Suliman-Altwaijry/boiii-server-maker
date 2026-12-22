@@ -3,6 +3,7 @@
 //! messages are the ones that BOIII's client shows.
 
 use crate::content::Needed;
+use crate::net;
 use crate::settings::Settings;
 
 /// From where the server can be reached with the invite that is shown.
@@ -14,6 +15,11 @@ pub enum Reach {
     Home,
     Internet,
     Tunnel,
+}
+
+/// Whether BOIII's server list shows the server.
+pub fn is_listed(s: &Settings, reach: Reach) -> bool {
+    s.listed && reach == Reach::Internet
 }
 
 impl Reach {
@@ -42,6 +48,7 @@ pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<
     let mut add = |seen, help: String| all.push(Obstacle { seen, help });
 
     add("\"No response\"", no_response(port, reach));
+    add("Nothing: the console does not open", no_console(s, reach));
     add("\"Missing DLC map\" or \"Missing workshop/map dependencies\"", missing(needed));
     add(
         "\"Invalid protocol\" or \"Invalid sub-protocol\"",
@@ -73,11 +80,23 @@ pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<
     all
 }
 
+fn no_console(s: &Settings, reach: Reach) -> String {
+    let mut help =
+        "It is the key under Esc, whatever is printed on it: ~ on an English keyboard, ^ on a German one, \
+                    ² on a French one. They press it in the game's main menu."
+            .to_string();
+    if is_listed(s, reach) {
+        help.push_str(&format!(" Or they {}", net::in_the_browser(s)));
+    }
+    help
+}
+
 fn no_response(port: u16, reach: Reach) -> String {
     match reach {
         Reach::Nowhere => "The server is not running. Start it, and they try again.".into(),
         Reach::Home => "Only your home network and a VPN reach this server now. For friends anywhere else, use \
-                        \"Go public\" and send them the new invite."
+                        \"Go public\" and send them the new invite. If it is somebody in your home, the Windows Firewall \
+                        of this PC may keep them out: \"Check network\" on the Friends page tells you."
             .into(),
         Reach::Internet => "Send them the invite again: your internet address changes now and then. Somebody in \
                             your own home uses the address of this PC in your network instead, because many \
@@ -169,6 +188,17 @@ mod tests {
         s.use_playit = true;
         assert_eq!(Reach::of(&s, true, true), Reach::Tunnel, "the invite has the address of the tunnel");
         assert!(help(&s, Reach::Tunnel, "No response").unwrap().contains("UDP port 27017"));
+    }
+
+    #[test]
+    fn the_server_list_is_a_way_in_only_for_a_server_that_is_in_it() {
+        let mut s = Settings { server_name: "Ali's".into(), ..Default::default() };
+        let console = |s: &Settings, reach| help(s, reach, "console does not open").unwrap();
+        assert!(console(&s, Reach::Internet).contains("Or they open the server browser"));
+        assert!(!console(&s, Reach::Home).contains("browser"));
+        assert!(!console(&s, Reach::Tunnel).contains("browser"));
+        s.listed = false;
+        assert!(!console(&s, Reach::Internet).contains("browser"));
     }
 
     #[test]

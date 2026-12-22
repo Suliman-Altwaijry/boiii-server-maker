@@ -27,20 +27,20 @@
 
 ## Release assets
 
-1. Raise the version in `Cargo.toml`, run `cargo test --workspace --locked` and `cargo xtask package` on Windows, and commit the changed `Cargo.lock`.
+1. Give the release its number, for example `cargo xtask version 0.52.0`. That changes `Cargo.toml`, `Cargo.lock` and the README, and turns "Unreleased" in `CHANGELOG.md` into the number. `cargo xtask notes` shows what the release will say. Then run `cargo test --workspace --locked` and `cargo xtask package` on Windows, and commit.
 2. Smoke-test the generated installer and installed application. Record which in-game checks were actually performed; see [testing notes](TESTING.md).
 3. Push a tag with the same version:
 
    ```powershell
-   git tag v0.51.0
-   git push origin v0.51.0
+   git tag v0.52.0
+   git push origin v0.52.0
    ```
 
-   The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip and their SHA-256 checksums. It stops if the tag and `Cargo.toml` disagree.
-4. Open the draft on GitHub, describe the changes and known limitations, and press **Publish release**.
+   The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip, their SHA-256 checksums, and the changes from `CHANGELOG.md`. It stops if the tag and `Cargo.toml` disagree, or if the changelog has nothing about this version.
+4. Open the draft on GitHub, read it through, add known limitations, and press **Publish release**.
 
 Once the release is public, the app tells everybody with an older version about it, within a day. It asks for the newest release of the `repository` in `Cargo.toml`: change that line if the project moves. Drafts and pre-releases are not announced.
 
 To publish by hand instead, create the release yourself and attach the files from `dist` rather than committing them.
 
-Verify the origin and redistribution terms of bundled third-party assets, including the community lobby script, before public distribution. Do not include game files or downloaded BOIII client binaries.
+`LICENSES.txt`, which is packed with the programs, is written at every build from the packages in `Cargo.lock`. Verify the origin and redistribution terms of other bundled assets, including the community lobby script, before public distribution. Do not include game files or downloaded BOIII client binaries.

@@ -81,9 +81,10 @@ impl App {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let icon = egui::Image::from_bytes("bytes://window-icon.png", ICON_PNG);
-                ui.add(icon.fit_to_exact_size(egui::vec2(40.0, 40.0)).rounding(Rounding::same(8.0)));
+                ui.add(icon.fit_to_exact_size(egui::vec2(48.0, 48.0)));
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
                     ui.label(RichText::new("Boiii").size(21.0).strong().color(Color32::WHITE));
                     ui.label(RichText::new("Server Maker").size(14.0).color(MUTED));
                 });
@@ -179,8 +180,11 @@ impl App {
             return;
         }
         self.tab = tab;
-        if tab == Tab::Setup {
-            self.refresh(ctx);
+        match tab {
+            Tab::Host => self.look_at_startup(),
+            Tab::Setup => self.refresh(ctx),
+            Tab::Friends => self.look_at_firewall(ctx),
+            _ => {}
         }
     }
 
@@ -448,14 +452,43 @@ impl App {
         });
     }
 
-    /// Names the Workshop map or mod that is out of date.
-    /// The provider has given out another address.
+    /// Friends would only see "No response", and nothing here would say why.
+    fn kept_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.";
+        notice(ui, icons::SHIELD, text, WARN, |ui| {
+            self.let_friends_in_button(ui, actions);
+            if button(ui, icons::CLOSE, "Not now").clicked() {
+                actions.push(Action::LeaveFirewall);
+            }
+        });
+    }
+
+    pub(crate) fn let_friends_in_button(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let hint = "Adds a rule to the Windows Firewall that lets players reach the server program \
+                    (boiii.exe), and nothing else. Windows asks for your permission first.";
+        if button_if(ui, self.busy.is_none(), icons::PERSON, "Let friends in").on_hover_text(hint).clicked() {
+            actions.push(Action::LetFriendsIn);
+        }
+    }
+
+    /// The provider has given out another address, or the router at home.
     fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let (Some(old), Some(open)) = (&self.old_invite, self.open_to_internet()) else { return };
-        let text = "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
-                    friends the new one.";
+        let Some(old) = &self.old_invite else { return };
+        let (text, now) = match (self.open_to_internet(), bsm_core::net::preferred(&self.addresses)) {
+            (Some(open), _) => (
+                "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
+                 friends the new one.",
+                open.address.clone(),
+            ),
+            (None, Some(here)) => (
+                "The server is at another address in your home now, and the invite you sent leads nowhere. Send \
+                 your friends the new one.",
+                format!("{}:{}", here.ip, self.server_port()),
+            ),
+            _ => return,
+        };
         notice(ui, icons::MAIL, text, WARN, |ui| {
-            let hint = format!("Before: {old}. Now: {}.", open.address);
+            let hint = format!("Before: {old}. Now: {now}.");
             if button(ui, icons::COPY, "Copy new invite").on_hover_text(hint).clicked() {
                 actions.push(Action::CopyInvite);
             }
@@ -472,6 +505,7 @@ impl App {
         });
     }
 
+    /// Names the Workshop map or mod that is out of date.
     fn newer_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         // One is enough at a time; those that only need a restart come first.
         let here = self.newer.iter().find(|newer| newer.here);
@@ -498,6 +532,14 @@ impl App {
     /// Says what a restart of the server would mend: a map that ended, parts
     /// that are left out, or settings that it does not follow yet.
     pub(crate) fn restart_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if let Some(damage) = &self.damage {
+            notice(ui, icons::WARNING, damage, WARN, |ui| {
+                let hint = "Writes the settings that this window shows into the file.";
+                if button(ui, icons::SAVE, "Write it now").on_hover_text(hint).clicked() {
+                    actions.push(Action::MendSettings);
+                }
+            });
+        }
         if let Some(culprit) = self.culprit() {
             return self.culprit_notice(ui, culprit, actions);
         }
@@ -507,6 +549,9 @@ impl App {
         }
         if self.running() {
             self.mended_notice(ui, actions);
+            if self.kept_out {
+                self.kept_out_notice(ui, actions);
+            }
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }

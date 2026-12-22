@@ -78,6 +78,9 @@ fn command(exe: &Path, replace_block: bool, system32: &Path) -> Result<(PathBuf,
 /// Lets the server program receive players, on every kind of network. Waits
 /// for the user's answer to Windows' administrator question.
 pub fn allow(exe: &Path, replace_block: bool) -> Result<Answer> {
+    if crate::router::is_trial() {
+        return Err(Error::other("This is a trial with a stand-in router, so the firewall stays as it is."));
+    }
     let system32 =
         crate::paths::system32().ok_or_else(|| Error::other("The Windows folder was not found."))?;
     let (file, arguments) = command(&rule_path(exe), replace_block, &system32)?;

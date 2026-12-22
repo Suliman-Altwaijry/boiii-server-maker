@@ -14,6 +14,7 @@ use crate::rcon::{self, Player};
 use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
+use crate::settings::Settings;
 use crate::{content, crash, fsutil, net, proc};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,8 @@ pub struct Caretaker {
     title: (String, String),
     scripts: Watch,
     versions: newer::Watch,
+    /// What was wrong with the settings file at the last look, and whether that was said.
+    damage: Option<(String, bool)>,
     /// Parts that ended the map once and were given another chance, and when.
     warned: Vec<(Part, Instant)>,
 }
@@ -128,6 +131,7 @@ impl Caretaker {
         if !self.in_charge(&env.data_dir) {
             return self.players.look(env, status, want_players, None);
         }
+        self.look_at_the_settings(&env.data_dir, log);
         let run = server::load_run(env);
         let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
         if awake != self.awake {
@@ -166,6 +170,21 @@ impl Caretaker {
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
+    }
+
+    /// Says when somebody has damaged the settings file. Not at the first look:
+    /// it may be written just now.
+    fn look_at_the_settings(&mut self, data_dir: &Path, log: &dyn Fn(&str)) {
+        let before = self.damage.take();
+        self.damage = Settings::damage(data_dir).map(|damage| match before {
+            Some((known, told)) if known == damage => {
+                if !told {
+                    log(&format!("ERROR: {damage}"));
+                }
+                (damage, true)
+            }
+            _ => (damage, false),
+        });
     }
 
     /// Whether players would lose their game, or find nobody at home, if this

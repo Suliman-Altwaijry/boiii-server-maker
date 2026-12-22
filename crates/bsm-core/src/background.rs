@@ -20,6 +20,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// How long one waits for another that has been asked to end. That one may be
 /// in the middle of starting a crashed server.
 const HAND_OVER: Duration = Duration::from_secs(60);
+/// How long a new one takes at most to begin; an antivirus program may look
+/// at it first.
+const BEGINNING: Duration = Duration::from_secs(15);
 /// Nobody reads more than this.
 const MOST_NOTES: u64 = 256 * 1024;
 
@@ -46,6 +49,32 @@ pub fn start(programs: &Path, data_dir: &Path) -> Result<()> {
     // Or whoever reads what this program writes waits until the server stops.
     proc::keep_std_handles_private();
     io_ctx(watch.spawn(), "start", &program).map(drop)
+}
+
+/// Sees to it that somebody looks after the server from now on: a window or
+/// `bsm watch` that does already, or else a new one in the background.
+pub fn make_sure(programs: &Path, data_dir: &Path) -> Result<()> {
+    if is_looked_after(data_dir) {
+        return Ok(());
+    }
+    start(programs, data_dir)?;
+    let deadline = Instant::now() + BEGINNING;
+    while !is_on(data_dir) {
+        if Instant::now() >= deadline {
+            return Err(Error::other("The part of this program that looks after the server did not start."));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+pub fn is_looked_after(data_dir: &Path) -> bool {
+    is_on(data_dir) || somebody_else(data_dir)
+}
+
+/// A window or `bsm watch` is in charge.
+fn somebody_else(data_dir: &Path) -> bool {
+    fsutil::open_alone(&Caretaker::lock_file(data_dir)).is_err()
 }
 
 /// For the one in the background itself: what tells it to end. None if there
@@ -121,7 +150,7 @@ impl TakeOver {
 pub fn who(data_dir: &Path) -> &'static str {
     if is_on(data_dir) {
         "Looked after in the background, also after a crash."
-    } else if fsutil::open_alone(&Caretaker::lock_file(data_dir)).is_err() {
+    } else if somebody_else(data_dir) {
         "Looked after by the open window or bsm watch, also after a crash."
     } else {
         "Nobody looks after it: open the window app, or run bsm watch --background."
@@ -166,7 +195,21 @@ mod tests {
     #[test]
     fn it_says_when_the_program_is_missing() {
         let tmp = tempfile::tempdir().unwrap();
-        let error = start(tmp.path(), tmp.path()).unwrap_err().to_string();
-        assert!(error.contains("bsm.exe is missing"), "{error}");
+        for error in [start(tmp.path(), tmp.path()), make_sure(tmp.path(), tmp.path())] {
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("bsm.exe is missing"), "{error}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_started_where_somebody_looks_after_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        // There is no program here that could be started.
+        let mut window = Caretaker::default();
+        assert!(window.in_charge(tmp.path()) && make_sure(tmp.path(), tmp.path()).is_ok());
+        drop(window);
+        assert!(make_sure(tmp.path(), tmp.path()).is_err());
+        let _duty = on_duty(tmp.path()).unwrap();
+        assert!(make_sure(tmp.path(), tmp.path()).is_ok());
     }
 }

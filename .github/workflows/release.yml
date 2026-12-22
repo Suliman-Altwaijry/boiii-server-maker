@@ -31,6 +31,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - name: Take the release notes from the changelog
+        run: cargo xtask notes > notes.md
       - name: Run tests
         run: cargo test --workspace --locked
       - name: Build the installer and the portable zip
@@ -41,6 +43,6 @@ jobs:
         run: |
           cd dist
           sha256sum BoiiiServerMakerSetup.exe BoiiiServerMaker-portable.zip > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-file ../notes.md \
             --title "Boiii Server Maker ${GITHUB_REF_NAME#v}" \
             BoiiiServerMakerSetup.exe BoiiiServerMaker-portable.zip SHA256SUMS.txt

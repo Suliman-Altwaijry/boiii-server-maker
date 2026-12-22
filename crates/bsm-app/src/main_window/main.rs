@@ -27,6 +27,7 @@ mod widgets;
 use actions::Action;
 use background::Message;
 use bsm_core::content::{Item, Needed};
+use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -55,7 +56,7 @@ use widgets::icon_label;
 use widgets::keyboard;
 use windows_sys::Win32::Foundation::HWND;
 
-/// The window icon; the same artwork is embedded in the .exe by `build.rs`.
+/// The icon at the top left; the window's own one is in the .exe (`build.rs`).
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,8 +189,14 @@ struct App {
     window: HWND,
     /// Settings as edited in the window.
     settings: Settings,
-    /// Settings as last written to disk; compared with `settings` to autosave.
+    /// `settings` as they were when they were last saved; compared with them to autosave.
     saved: Settings,
+    /// What the settings file had in it when this window last wrote or read it.
+    on_disk: Settings,
+    /// What is wrong with the settings file, if it cannot be read.
+    damage: Option<String>,
+    /// The settings were changed elsewhere, so the maps and mods may be others.
+    look_again: bool,
     /// Why the edited settings cannot be saved yet, shown under the page.
     settings_error: Option<String>,
 
@@ -221,6 +228,10 @@ struct App {
     mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
+    /// The Windows Firewall keeps everybody else out, as far as that was looked at.
+    kept_out: bool,
+    /// A look at the firewall is going on.
+    firewall_looked_at: Arc<AtomicBool>,
     /// A newer version of this program.
     update: Option<String>,
     /// What had the keyboard's focus before a dialog came up.
@@ -300,8 +311,19 @@ impl App {
             Ok(RawWindowHandle::Win32(handle)) => handle.hwnd.get() as HWND,
             _ => std::ptr::null_mut(),
         };
+        bsm_core::window_icon::set(window as isize);
+        let exe = std::env::current_exe().unwrap_or_default();
+        let mut log = vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())];
+        if autostart::follow(&exe, &data) {
+            log.push(
+                "This program was moved. \"Start with Windows\" opens it from its new folder now.".into(),
+            );
+        }
         let mut app = App {
             window,
+            on_disk: settings.clone(),
+            damage: None,
+            look_again: false,
             saved: settings.clone(),
             settings,
             tab,
@@ -320,14 +342,16 @@ impl App {
             newer: Vec::new(),
             mended: None,
             old_invite: None,
+            kept_out: false,
+            firewall_looked_at: Arc::default(),
             update: update::known(&data),
             left_out: Vec::new(),
             focus: None,
             message: String::new(),
-            starts_with_windows: std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe)),
+            starts_with_windows: false,
             players_visible: Arc::default(),
             last_state: None,
-            log: vec![format!("{APP_TITLE} {VERSION} - data folder: {}", data.display())],
+            log,
             busy: None,
             closing: None,
             close_anyway: false,
@@ -360,6 +384,7 @@ impl App {
             files_came: false,
             wants_public: false,
         };
+        app.look_at_startup();
         app.start_status_poller(cc.egui_ctx.clone());
         app.start_server_log(cc.egui_ctx.clone());
         app.start_update_look(cc.egui_ctx.clone());
@@ -401,6 +426,10 @@ impl App {
         net::connect_command(&ip, port, &self.settings.password)
     }
 
+    fn reach(&self) -> Reach {
+        Reach::of(&self.settings, self.running(), self.open_to_internet().is_some())
+    }
+
     /// Who cannot use that command.
     fn limit_of_invite(&self) -> Option<&'static str> {
         if self.settings.tunnel_address().is_some() || self.open_to_internet().is_some() {
@@ -409,14 +438,22 @@ impl App {
         net::limit_of_invite(net::preferred(&self.addresses)?.kind)
     }
 
+    /// It can be switched off in Windows too.
+    fn look_at_startup(&mut self) {
+        self.starts_with_windows = std::env::current_exe().is_ok_and(|exe| autostart::is_on(&exe));
+    }
+
     /// The invite is on the clipboard, on its way to the friends.
-    fn invite_was_copied(&mut self) {
+    fn invite_was_copied(&mut self, ctx: &egui::Context) {
         if self.settings.tunnel_address().is_none() {
             if let Some(open) = self.open_to_internet() {
                 sent_invite::note(&paths::data_dir(), &open.address);
+            } else if let Some(here) = net::preferred(&self.addresses) {
+                sent_invite::note_at_home(&paths::data_dir(), here, self.server_port());
             }
         }
         self.old_invite = None;
+        self.look_at_firewall(ctx);
     }
 
     /// Some jobs should not end halfway, such as opening the router's port, and
@@ -504,7 +541,11 @@ impl App {
         match server::validate_settings(&s) {
             Ok(()) => {
                 self.settings_error = None;
+                self.follow_file();
+                let mut s = self.settings.clone();
+                s.sanitize();
                 if s.save(&paths::data_dir()).is_ok() {
+                    self.on_disk = s;
                     self.saved = self.settings.clone();
                 }
             }
@@ -592,21 +633,22 @@ impl eframe::App for App {
         }
         self.run_queued_action(ctx);
         self.autosave();
+        if self.look_again && self.busy.is_none() && self.settings_error.is_none() {
+            self.refresh(ctx);
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if self.settings == self.saved {
+            return;
+        }
+        self.follow_file();
         let mut s = self.settings.clone();
         s.sanitize();
         if server::validate_settings(&s).is_ok() {
             let _ = s.save(&paths::data_dir());
         }
     }
-}
-
-fn window_icon() -> Option<Arc<egui::IconData>> {
-    let image = image::load_from_memory(ICON_PNG).ok()?.into_rgba8();
-    let (width, height) = image.dimensions();
-    Some(Arc::new(egui::IconData { rgba: image.into_raw(), width, height }))
 }
 
 /// Starts the classic window when this one cannot be shown.
@@ -659,14 +701,12 @@ fn main() {
     crash::write_down(paths::data_dir());
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
-        let mut viewport = egui::ViewportBuilder::default()
+        let viewport = egui::ViewportBuilder::default()
             .with_title(format!("{APP_TITLE} {VERSION}"))
             .with_inner_size([1120.0, 800.0])
             .with_min_inner_size([940.0, 620.0])
-            .with_drag_and_drop(true);
-        if let Some(icon) = window_icon() {
-            viewport = viewport.with_icon(icon);
-        }
+            .with_drag_and_drop(true)
+            .with_icon(egui::IconData::default()); // none of egui's: see `window_icon`
         let options = eframe::NativeOptions { renderer, wgpu_options, viewport, ..Default::default() };
         // A mistake while it is open brings it back too: the server may need it.
         let before = errors.last().cloned();

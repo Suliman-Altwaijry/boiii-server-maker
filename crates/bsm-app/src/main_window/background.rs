@@ -52,9 +52,11 @@ pub enum Message {
     StartedWith(Option<Box<Settings>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
-    /// The internet address in the invite that the user copied, if the server
-    /// is not there any more.
+    /// The address in the invite that the user copied, if the server is not
+    /// there any more.
     OldInvite(Option<String>),
+    /// Whether the Windows Firewall keeps everybody else out.
+    KeptOut(bool),
     /// The newer version of this program, if there is one.
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
@@ -85,8 +87,10 @@ pub enum Message {
     Scores(Vec<scores::Game>),
     /// The list of saved games changed.
     Saves(Vec<saves::Save>),
-    /// The server moved to this port, and it is saved already.
-    Port(u16),
+    /// The settings file is not what it was: this window wrote it, or somebody else.
+    SettingsFile,
+    /// What is wrong with it, if it cannot be read.
+    Damage(Option<String>),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
@@ -129,12 +133,20 @@ fn shorten<T>(log: &mut Vec<T>) {
 }
 
 impl App {
-    /// The server was moved to another port, by something else than the box on
-    /// the Host page.
-    fn follow_port(&mut self, port: u16) {
-        if port != self.saved.port {
-            self.settings.port = port;
-            self.saved.port = port;
+    /// Takes over what others have written into the settings file: `bsm` in a
+    /// terminal, a second window, or the server when it moves to another port.
+    /// Otherwise the next change here would undo it.
+    pub(crate) fn follow_file(&mut self) {
+        let Some(now) = Settings::read(&paths::data_dir()).filter(|now| *now != self.on_disk) else { return };
+        let before = std::mem::replace(&mut self.on_disk, now.clone());
+        let saved = self.saved.clone();
+        self.settings.take_over(&saved, &before, &now);
+        self.saved.take_over(&saved, &before, &now);
+        // Those two are changed by a start of the server.
+        let started = Settings { port: now.port, continue_save: now.continue_save.clone(), ..before };
+        if started != now {
+            self.log.push("The settings were changed outside this window, and are used here too.".into());
+            self.look_again = true;
         }
     }
 
@@ -156,6 +168,8 @@ impl App {
         let mut last_errors = 0;
         let mut last_newer = Vec::new();
         let mut last_mended = None;
+        let mut last_file = None;
+        let (mut last_damage, mut told_damage) = (None, None);
         let players_visible = self.players_visible.clone();
         let mut look = move || {
             let data = paths::data_dir();
@@ -174,7 +188,11 @@ impl App {
                 let _ = tx.send(Message::Public(open.clone()));
                 last_open = open.clone();
             }
-            let old_invite = sent_invite::outdated(&env, open.as_ref());
+            let old_invite = match &open {
+                Some(open) => sent_invite::outdated(&env, Some(open)),
+                None if status.state == server::State::Stopped => None,
+                None => sent_invite::outdated_at_home(&env, status.port, &last_addresses),
+            };
             if old_invite != last_old_invite {
                 let _ = tx.send(Message::OldInvite(old_invite.clone()));
                 last_old_invite = old_invite;
@@ -190,11 +208,18 @@ impl App {
                 last_players = Some(players);
             }
 
-            // A restart moves the server when another program has taken its port.
-            let port = Settings::load(&env.data_dir).port;
-            if port != env.settings.port {
-                let _ = tx.send(Message::Port(port));
+            let file = Settings::read(&env.data_dir);
+            if file.is_some() && file != last_file {
+                let _ = tx.send(Message::SettingsFile);
+                last_file = file;
             }
+            // Not at the first look: it may be written just now.
+            let damage = Settings::damage(&env.data_dir);
+            if damage == last_damage && damage != told_damage {
+                let _ = tx.send(Message::Damage(damage.clone()));
+                told_damage = damage.clone();
+            }
+            last_damage = damage;
 
             let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
                 let started = proc::since_1970(process.created);
@@ -252,6 +277,36 @@ impl App {
         std::thread::spawn(move || {
             let log = |line: &str| drop(tx.send(Message::Log(line.to_string())));
             caretaker::keep_looking(log, &mut look);
+        });
+    }
+
+    /// Looks whether the Windows Firewall keeps friends out of the running
+    /// server, for somebody who is about to invite them. While it does, it looks
+    /// again: Windows asks about the server too, and may get its answer late.
+    pub(crate) fn look_at_firewall(&self, ctx: &egui::Context) {
+        let tunnel = self.settings.tunnel_address().is_some();
+        if !self.running() || tunnel || self.firewall_looked_at.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (tx, ctx, looked_at) = (self.tx.clone(), ctx.clone(), self.firewall_looked_at.clone());
+        std::thread::spawn(move || {
+            let mut told = None;
+            for _ in 0..10 {
+                let data = paths::data_dir();
+                let env = Env::new(Settings::load(&data), data, Vec::new());
+                let runs = server::status(&env).state != server::State::Stopped;
+                let kept_out = runs && public::is_kept_from_players(&env);
+                // Told once: "Not now" stays until the next look.
+                if told.replace(kept_out) != Some(kept_out) {
+                    let _ = tx.send(Message::KeptOut(kept_out));
+                    ctx.request_repaint();
+                }
+                if !kept_out {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(30));
+            }
+            looked_at.store(false, Ordering::Relaxed);
         });
     }
 
@@ -335,16 +390,23 @@ impl App {
         if self.busy.is_some() {
             return;
         }
+        self.follow_file();
+        self.look_again = false; // that comes at the end of every job
         let mut settings = self.settings.clone();
         settings.sanitize();
         if let Err(e) = server::validate_settings(&settings) {
             self.dialog = Some(Dialog::notice("Check the settings", e.to_string()));
             return;
         }
-        if let Err(e) = settings.save(&paths::data_dir()) {
-            self.dialog = Some(Dialog::notice(APP_TITLE, e.to_string()));
-            return;
+        // One that cannot be read stays until there is something new to save.
+        let data = paths::data_dir();
+        if settings != self.on_disk || !Settings::file(&data).is_file() {
+            if let Err(e) = settings.save(&data) {
+                self.dialog = Some(Dialog::notice(APP_TITLE, e.to_string()));
+                return;
+            }
         }
+        self.on_disk = settings.clone();
         self.saved = settings.clone();
         self.busy = Some(title.to_string());
         self.log.push(format!("--- {title} ---"));
@@ -427,6 +489,7 @@ impl App {
                 }
                 Message::Public(open) => self.public = open,
                 Message::OldInvite(address) => self.old_invite = address,
+                Message::KeptOut(kept_out) => self.kept_out = kept_out,
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
@@ -490,18 +553,16 @@ impl App {
                     self.scores = games;
                     self.toast("A finished game was added to the scoreboard");
                 }
-                Message::Port(port) => self.follow_port(port),
+                Message::SettingsFile => self.follow_file(),
+                Message::Damage(damage) => self.damage = damage,
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Message::Done => {
-                    // The server start uses up "continue from save"; take that from the file.
-                    let disk = Settings::load(&paths::data_dir());
-                    self.settings.continue_save = disk.continue_save.clone();
-                    self.saved.continue_save = disk.continue_save;
-                    self.follow_port(disk.port);
+                    // The server start uses up "continue from save".
+                    self.follow_file();
                     self.busy = None;
                     self.net_check_running = false;
                 }

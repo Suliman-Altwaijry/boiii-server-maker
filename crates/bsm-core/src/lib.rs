@@ -51,6 +51,7 @@ pub mod steam;
 pub mod steamcmd;
 pub mod update;
 pub mod vdf;
+pub mod window_icon;
 
 pub use error::{Error, Result};
 

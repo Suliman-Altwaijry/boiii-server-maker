@@ -1,8 +1,10 @@
 use crate::error::{io_ctx, Result};
 use crate::fsutil;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The most maps in a rotation.
@@ -268,17 +270,107 @@ impl Default for Settings {
     }
 }
 
+/// See [`Settings::take_over`]. The game rules and the presets are compared
+/// one by one.
+fn merge(
+    mine: &mut Map<String, Value>,
+    saved: &Map<String, Value>,
+    before: &Map<String, Value>,
+    now: &Map<String, Value>,
+) {
+    for key in before.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
+        let (was, is) = (before.get(key), now.get(key));
+        if was == is {
+            continue;
+        }
+        if let (
+            Some(Value::Object(mine)),
+            Some(Value::Object(saved)),
+            Some(Value::Object(was)),
+            Some(Value::Object(is)),
+        ) = (mine.get_mut(key), saved.get(key), was, is)
+        {
+            merge(mine, saved, was, is);
+        } else if mine.get(key) == saved.get(key) {
+            match is {
+                Some(value) => drop(mine.insert(key.clone(), value.clone())),
+                None => drop(mine.remove(key)),
+            }
+        }
+    }
+}
+
 impl Settings {
     pub fn file(data_dir: &Path) -> PathBuf {
         data_dir.join("settings.json")
     }
 
-    /// Missing file gives defaults. An unreadable file is kept as
-    /// `settings.json.corrupt` and replaced by defaults so the tool still starts.
+    /// The settings as they were the last time that the file could be read.
+    fn last_good(data_dir: &Path) -> PathBuf {
+        data_dir.join("settings-last-good.json")
+    }
+
+    /// A missing file gives the defaults. A damaged one is kept as
+    /// `settings.json.corrupt`, and the settings from before that are used: a
+    /// server that is started again must not lose its password.
     pub fn load(data_dir: &Path) -> Settings {
-        let mut settings: Settings = fsutil::load_json(&Self::file(data_dir));
+        let (path, last_good) = (Self::file(data_dir), Self::last_good(data_dir));
+        let mut settings: Settings = match fsutil::read(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Settings::default(),
+            Err(_) => fsutil::load_json(&last_good),
+            Ok(text) => match fsutil::parse_json(&text) {
+                Ok(settings) => {
+                    if !fsutil::read(&last_good).is_ok_and(|before| before == text) {
+                        let _ = fsutil::write_whole(&last_good, &String::from_utf8_lossy(&text));
+                    }
+                    settings
+                }
+                Err(_) => {
+                    fsutil::keep_damaged(&path, &text);
+                    fsutil::load_json(&last_good)
+                }
+            },
+        };
         settings.sanitize();
         settings
+    }
+
+    /// What is wrong with the file, if it cannot be read.
+    pub fn damage(data_dir: &Path) -> Option<String> {
+        let why = match fsutil::read(&Self::file(data_dir)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return None,
+            Err(e) => e.to_string(),
+            Ok(text) => fsutil::parse_json::<Settings>(&text).err()?.to_string(),
+        };
+        Some(format!(
+            "settings.json cannot be read ({why}). The settings from before that are used, and the next change \
+             writes the file again. What is in it now is kept in settings.json.corrupt."
+        ))
+    }
+
+    /// What is in the file now. None if there is none, or if it cannot be read,
+    /// for example because somebody is just editing it.
+    pub fn read(data_dir: &Path) -> Option<Settings> {
+        let text = fsutil::read(&Self::file(data_dir)).ok()?;
+        let mut settings: Settings = fsutil::parse_json(&text).ok()?;
+        settings.sanitize();
+        Some(settings)
+    }
+
+    /// Takes over what somebody else has written into the file: `bsm` in a
+    /// terminal, a second window, or the server when it moves to another port.
+    /// The file was `before` and is `now`. What was changed here since `saved`
+    /// stays as it is.
+    pub fn take_over(&mut self, saved: &Settings, before: &Settings, now: &Settings) {
+        let as_map = |settings: &Settings| match serde_json::to_value(settings) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        let mut mine = as_map(self);
+        merge(&mut mine, &as_map(saved), &as_map(before), &as_map(now));
+        if let Ok(merged) = serde_json::from_value(Value::Object(mine)) {
+            *self = merged;
+        }
     }
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
@@ -389,11 +481,82 @@ mod tests {
     }
 
     #[test]
+    fn changes_from_elsewhere_are_taken_over_and_edits_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(Settings::read(dir.path()).is_none());
+        let mut before = Settings { password: "old".into(), ..Default::default() };
+        before.presets.insert("Friday".into(), Preset::default());
+        before.presets.insert("Hard".into(), Preset::default());
+        before.save(dir.path()).unwrap();
+
+        // Somebody types in the window, and `bsm` writes the file meanwhile.
+        let mut window = Settings { server_name: "Half a na".into(), ..before.clone() };
+        window.rules.counter = true;
+        window.presets.insert("Mine".into(), Preset::default());
+        let mut now = Settings { password: "new".into(), server_name: "Theirs".into(), ..before.clone() };
+        now.rules.weapon_set = "smg".into();
+        now.game_dir = Some("D:\\Games".into());
+        now.presets.remove("Hard");
+        now.presets.insert("Theirs".into(), Preset::default());
+        now.save(dir.path()).unwrap();
+        assert_eq!(Settings::read(dir.path()).as_ref(), Some(&now));
+
+        let mut merged = window.clone();
+        merged.take_over(&before, &before, &now);
+        assert_eq!((merged.password.as_str(), merged.server_name.as_str()), ("new", "Half a na"));
+        assert!(merged.rules.counter && merged.rules.weapon_set == "smg");
+        assert_eq!(merged.game_dir, now.game_dir);
+        assert_eq!(merged.presets.keys().collect::<Vec<_>>(), ["Friday", "Mine", "Theirs"]);
+
+        // What was the same before is not touched, although the window has something else.
+        let mut same = window.clone();
+        same.take_over(&before, &before, &before);
+        assert_eq!(same, window);
+        // Without an edit it is simply the file.
+        let mut idle = before.clone();
+        idle.take_over(&before, &before, &now);
+        assert_eq!(idle, now);
+
+        // An editor that is not done with the file.
+        fs::write(Settings::file(dir.path()), "{\"port\": 27").unwrap();
+        assert!(Settings::read(dir.path()).is_none());
+    }
+
+    #[test]
     fn corrupt_file_falls_back_to_defaults() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(Settings::file(dir.path()), "{ not json").unwrap();
         assert_eq!(Settings::load(dir.path()), Settings::default());
         assert!(dir.path().join("settings.json.corrupt").exists());
+    }
+
+    #[test]
+    fn a_damaged_file_does_not_cost_the_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let (data, file) = (dir.path(), Settings::file(dir.path()));
+        assert!(Settings::damage(data).is_none(), "there is none yet");
+        let good = Settings { password: "zombies".into(), port: 27030, ..Default::default() };
+        good.save(data).unwrap();
+        assert_eq!(Settings::load(data), good);
+        assert!(Settings::damage(data).is_none());
+
+        // Edited by hand, and a comma is gone.
+        let text = fs::read_to_string(&file).unwrap().replacen(',', "", 1);
+        fs::write(&file, &text).unwrap();
+        assert_eq!(Settings::load(data), good);
+        let why = Settings::damage(data).unwrap();
+        assert!(why.contains("line 3") && why.contains("settings.json.corrupt"), "{why}");
+        assert_eq!(fs::read_to_string(data.join("settings.json.corrupt")).unwrap(), text);
+
+        // The next save is good again, and is what counts from then on.
+        let new = Settings { port: 27031, ..good };
+        new.save(data).unwrap();
+        assert_eq!(Settings::load(data), new);
+        fs::write(&file, "").unwrap();
+        assert_eq!(Settings::load(data), new);
+        // Whoever deletes the file wants to begin anew.
+        fs::remove_file(&file).unwrap();
+        assert_eq!(Settings::load(data), Settings::default());
     }
 
     #[test]

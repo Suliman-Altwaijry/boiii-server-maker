@@ -14,7 +14,7 @@ bsm-core = { path = "../bsm-core" }
 winreg = "0.52"
 mslnk = "0.1"
 native-windows-gui = { version = "1.0.13", default-features = false, features = [
-    "file-dialog", "high-dpi", "embed-resource",
+    "file-dialog", "high-dpi",
 ] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",

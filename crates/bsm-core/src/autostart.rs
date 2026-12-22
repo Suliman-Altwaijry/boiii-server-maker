@@ -6,14 +6,18 @@
 
 use crate::error::{Error, Result};
 use crate::server::{self, Env, State};
+use crate::settings::Settings;
 use crate::{net, public};
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, Prefix};
 use std::time::{Duration, Instant};
 use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
 use winreg::RegKey;
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+/// What the user switched off in Windows itself, in Task Manager or Settings.
+/// The entry stays in the list then, and nothing starts.
+const MARKS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const NAME: &str = "BoiiiServerMaker";
 
 /// The action the main window carries out when Windows opens it (`--do resume`).
@@ -21,32 +25,100 @@ pub const ACTION: &str = "resume";
 
 /// True if Windows opens this program (`exe`, the main window) at sign-in.
 pub fn is_on(exe: &Path) -> bool {
-    RegKey::predef(HKEY_CURRENT_USER).open_subkey(RUN_KEY).is_ok_and(|run| entry_of(&run, exe))
+    Startup::open(KEY_READ).is_ok_and(|startup| startup.is_on(exe))
 }
 
 pub fn set(exe: &Path, on: bool) -> Result<()> {
-    let changed = RegKey::predef(HKEY_CURRENT_USER)
-        .create_subkey_with_flags(RUN_KEY, KEY_READ | KEY_SET_VALUE)
-        .and_then(|(run, _)| write(&run, exe, on));
+    let changed = Startup::open(KEY_READ | KEY_SET_VALUE).and_then(|startup| startup.write(exe, on));
     changed.map_err(|e| Error::Other(format!("The list of startup apps could not be changed: {e}")))
+}
+
+/// The folder of the portable version was moved, or its new version unpacked
+/// somewhere else: Windows would look for the program where it was. Returns
+/// true if it opens `exe` from now on.
+pub fn follow(exe: &Path, data_dir: &Path) -> bool {
+    // A copy that nobody has used yet has no server to start.
+    Settings::file(data_dir).is_file()
+        && Startup::open(KEY_READ | KEY_SET_VALUE).and_then(|startup| startup.follow(exe)).unwrap_or(false)
 }
 
 fn command(exe: &Path) -> String {
     format!("\"{}\" --do {ACTION}", exe.display())
 }
 
-fn entry_of(run: &RegKey, exe: &Path) -> bool {
-    run.get_value::<String, _>(NAME).is_ok_and(|entry| entry.eq_ignore_ascii_case(&command(exe)))
+/// The program in an entry that [`command`] wrote.
+fn program(entry: &str) -> Option<&Path> {
+    let (program, rest) = entry.strip_prefix('"')?.split_once('"')?;
+    (rest == format!(" --do {ACTION}")).then_some(Path::new(program))
 }
 
-/// Switching it off leaves the entry of another copy of this program alone.
-fn write(run: &RegKey, exe: &Path, on: bool) -> io::Result<()> {
-    if on {
-        run.set_value(NAME, &command(exe))
-    } else if entry_of(run, exe) {
-        run.delete_value(NAME)
-    } else {
-        Ok(())
+/// Not if it is on a drive that is not plugged in, or on another PC: it may
+/// still be there.
+fn is_gone(program: &Path) -> bool {
+    let Some(Component::Prefix(drive)) = program.components().next() else { return false };
+    let drive_is_here = || program.ancestors().last().is_some_and(Path::exists);
+    matches!(drive.kind(), Prefix::Disk(_)) && drive_is_here() && !program.exists()
+}
+
+struct Startup {
+    run: RegKey,
+    /// Windows adds this one when it needs it.
+    marks: Option<RegKey>,
+}
+
+impl Startup {
+    fn open(rights: u32) -> io::Result<Self> {
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let run = match rights {
+            KEY_READ => user.open_subkey(RUN_KEY)?,
+            _ => user.create_subkey_with_flags(RUN_KEY, rights)?.0,
+        };
+        Ok(Startup { run, marks: user.open_subkey_with_flags(MARKS_KEY, rights).ok() })
+    }
+
+    fn entry(&self) -> Option<String> {
+        self.run.get_value(NAME).ok()
+    }
+
+    fn entry_of(&self, exe: &Path) -> bool {
+        self.entry().is_some_and(|entry| entry.eq_ignore_ascii_case(&command(exe)))
+    }
+
+    /// Its first byte is odd for an entry that is switched off.
+    fn is_switched_off(&self) -> bool {
+        let mark = self.marks.as_ref().and_then(|marks| marks.get_raw_value(NAME).ok());
+        mark.is_some_and(|mark| mark.bytes.first().is_some_and(|first| first & 1 == 1))
+    }
+
+    fn is_on(&self, exe: &Path) -> bool {
+        self.entry_of(exe) && !self.is_switched_off()
+    }
+
+    /// Switching it off leaves the entry of another copy of this program alone.
+    fn write(&self, exe: &Path, on: bool) -> io::Result<()> {
+        if on {
+            self.run.set_value(NAME, &command(exe))?;
+        } else if self.entry_of(exe) {
+            self.run.delete_value(NAME)?;
+        } else {
+            return Ok(());
+        }
+        // Or a new entry would be off from the beginning.
+        match &self.marks {
+            Some(marks) if self.is_switched_off() => marks.delete_value(NAME),
+            _ => Ok(()),
+        }
+    }
+
+    fn follow(&self, exe: &Path) -> io::Result<bool> {
+        let entry = self.entry().unwrap_or_default();
+        let Some(old) = program(&entry) else { return Ok(false) };
+        if old.file_name() != exe.file_name() || !is_gone(old) {
+            return Ok(false);
+        }
+        // One that is switched off stays that way.
+        self.run.set_value(NAME, &command(exe))?;
+        Ok(!self.is_switched_off())
     }
 }
 
@@ -94,23 +166,88 @@ pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use winreg::enums::REG_BINARY;
+    use winreg::RegValue;
 
     /// In a registry file of its own: the real list of startup apps is not touched.
+    fn startup(folder: &Path) -> Startup {
+        let hive = RegKey::load_app_key(folder.join("hive"), true).unwrap();
+        let (run, _) = hive.create_subkey("run").unwrap();
+        Startup { run, marks: Some(hive.create_subkey("marks").unwrap().0) }
+    }
+
+    /// What Task Manager writes.
+    fn mark(startup: &Startup, first: u8) {
+        let mut bytes = vec![0; 12];
+        bytes[0] = first;
+        let mark = RegValue { bytes, vtype: REG_BINARY };
+        startup.marks.as_ref().unwrap().set_raw_value(NAME, &mark).unwrap();
+    }
+
     #[test]
     fn the_startup_entry_is_set_and_taken_back() {
         let tmp = tempfile::tempdir().unwrap();
-        let run = RegKey::load_app_key(tmp.path().join("hive"), true).unwrap();
+        let startup = startup(tmp.path());
         let (here, other) = (Path::new(r"C:\Games & more\B.exe"), Path::new(r"D:\Copy\B.exe"));
-        assert!(!entry_of(&run, here));
-        write(&run, here, false).unwrap(); // nothing to do
+        assert!(!startup.is_on(here));
+        startup.write(here, false).unwrap(); // nothing to do
 
-        write(&run, here, true).unwrap();
-        assert!(entry_of(&run, here) && !entry_of(&run, other));
-        assert_eq!(run.get_value::<String, _>(NAME).unwrap(), "\"C:\\Games & more\\B.exe\" --do resume");
-        write(&run, other, false).unwrap();
-        assert!(entry_of(&run, here), "another copy does not take it away");
+        startup.write(here, true).unwrap();
+        assert!(startup.is_on(here) && !startup.is_on(other));
+        assert_eq!(startup.entry().unwrap(), "\"C:\\Games & more\\B.exe\" --do resume");
+        assert_eq!(program(&startup.entry().unwrap()), Some(here));
+        startup.write(other, false).unwrap();
+        assert!(startup.is_on(here), "another copy does not take it away");
 
-        write(&run, here, false).unwrap();
-        assert!(run.get_raw_value(NAME).is_err());
+        startup.write(here, false).unwrap();
+        assert!(startup.entry().is_none());
+    }
+
+    #[test]
+    fn switched_off_in_windows_is_off_until_it_is_switched_on_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        let startup = startup(tmp.path());
+        let exe = Path::new(r"C:\B.exe");
+        startup.write(exe, true).unwrap();
+        mark(&startup, 2);
+        assert!(startup.is_on(exe));
+        mark(&startup, 3);
+        assert!(!startup.is_on(exe) && startup.entry_of(exe));
+        startup.write(exe, true).unwrap();
+        assert!(startup.is_on(exe));
+
+        // Nor does an old mark keep a new entry off.
+        mark(&startup, 3);
+        startup.write(exe, false).unwrap();
+        assert!(startup.entry().is_none() && !startup.is_switched_off());
+        // Without the list of marks everything is on.
+        let startup = Startup { marks: None, ..startup };
+        startup.write(exe, true).unwrap();
+        assert!(startup.is_on(exe));
+    }
+
+    #[test]
+    fn a_program_that_was_moved_is_started_from_its_new_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let startup = startup(tmp.path());
+        let (old, new) = (tmp.path().join(r"old\B.exe"), tmp.path().join(r"new\B.exe"));
+        assert!(!startup.follow(&new).unwrap(), "it was never on");
+        startup.write(&old, true).unwrap();
+        assert!(!startup.follow(&tmp.path().join("other.exe")).unwrap());
+        assert!(startup.follow(&new).unwrap() && startup.is_on(&new));
+
+        // The other copy is still there, or its drive is not.
+        std::fs::create_dir(tmp.path().join("old")).unwrap();
+        std::fs::write(&old, "").unwrap();
+        startup.write(&old, true).unwrap();
+        assert!(!startup.follow(&new).unwrap() && startup.is_on(&old));
+        let elsewhere = Path::new(r"\\nowhere.invalid\share\B.exe");
+        startup.write(elsewhere, true).unwrap();
+        assert!(!startup.follow(&new).unwrap() && startup.is_on(elsewhere));
+
+        std::fs::remove_file(&old).unwrap();
+        startup.write(&old, true).unwrap();
+        mark(&startup, 3);
+        assert!(!startup.follow(&new).unwrap() && startup.entry_of(&new) && !startup.is_on(&new));
     }
 }

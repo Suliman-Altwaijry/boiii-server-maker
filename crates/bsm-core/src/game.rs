@@ -169,7 +169,8 @@ pub fn how_to_join(launched: &Launched, server_running: bool) -> String {
         s.push_str("Note: the server is not running yet. Press \"2. Start server\" and wait until it says RUNNING.\r\n");
     }
     s.push_str(&format!(
-        "To join your server: wait for the game's main menu, press the ~ key (console), paste with Ctrl+V and press Enter.\r\nThe command is:  {}",
+        "To join your server: wait for the game's main menu, press {} for the console, paste with Ctrl+V and press Enter.\r\nThe command is:  {}",
+        net::CONSOLE_KEY,
         launched.plan.connect
     ));
     s

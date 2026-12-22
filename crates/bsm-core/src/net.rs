@@ -1,6 +1,8 @@
 //! Server query, port checks and the addresses friends can use to join.
 
 use crate::content::Needed;
+use crate::script_errors::without_colours;
+use crate::settings::Settings;
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -199,7 +201,10 @@ pub fn addresses() -> Vec<Addr> {
     reachable(out, default_local_ip())
 }
 
-/// Text a player pastes into the BOIII console (`~` key).
+/// Opens the game's console. Many keyboards have another sign there.
+pub const CONSOLE_KEY: &str = "~ (the key under Esc)";
+
+/// Text a player pastes into the BOIII console.
 pub fn connect_command(ip: &str, port: u16, password: &str) -> String {
     connect_to(&format!("{ip}:{port}"), password)
 }
@@ -213,8 +218,20 @@ pub fn connect_to(address: &str, password: &str) -> String {
     }
 }
 
+/// How to join a server that is in BOIII's server list, without the console.
+pub fn in_the_browser(s: &Settings) -> String {
+    let password =
+        if s.password.is_empty() { String::new() } else { format!(" The password is: {}", s.password) };
+    format!(
+        "open the server browser in BOIII, choose Zombies, look for \"{}\" and join.{password}",
+        without_colours(&s.server_name)
+    )
+}
+
 /// What to send to somebody who has never joined: what they need, and how.
-pub fn message_for_friends(server: &str, map: &str, command: &str, needed: &Needed) -> String {
+/// `listed`: BOIII's server list shows the server.
+pub fn message_for_friends(s: &Settings, map: &str, command: &str, needed: &Needed, listed: bool) -> String {
+    let server = without_colours(&s.server_name);
     let mut text = format!(
         "Join my Black Ops III Zombies server \"{server}\" ({map})\r\n\r\n\
          1. You need Black Ops III on Steam and the BOIII client: {}\r\n",
@@ -243,8 +260,11 @@ pub fn message_for_friends(server: &str, map: &str, command: &str, needed: &Need
         step += 1;
     }
     text.push_str(&format!(
-        "{step}. Start BOIII, press ~ in the main menu, paste this and press Enter:\r\n\r\n{command}\r\n"
+        "{step}. Start BOIII, press {CONSOLE_KEY} in the main menu, paste this and press Enter:\r\n\r\n{command}\r\n"
     ));
+    if listed {
+        text.push_str(&format!("\r\nOr without the console: {}\r\n", in_the_browser(s)));
+    }
     text
 }
 
@@ -283,7 +303,7 @@ pub fn limit_of_invite(kind: AddrKind) -> Option<&'static str> {
 pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
     let mut s = String::new();
     s.push_str("HOW FRIENDS JOIN\r\n\r\n");
-    s.push_str("In BOIII they open the console with the ~ key and type one of these:\r\n\r\n");
+    s.push_str("In BOIII they press ~ (the key under Esc) in the main menu and type one of these:\r\n\r\n");
     if addrs.is_empty() {
         s.push_str("  (no network address found on this PC)\r\n");
     }
@@ -305,9 +325,9 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
     s.push_str(&format!(
         "\r\nWINDOWS FIREWALL\r\nThe first time the server starts, Windows may ask whether boiii.exe may \
          communicate on the network. Choose Allow (private networks, and public if you use a VPN adapter). \
-         If you never saw the question and friends time out, add an inbound rule yourself: \
-         Windows Security > Firewall > Advanced settings > Inbound Rules > New Rule > Port > UDP {port} > Allow. \
-         \"Go public\" adds a rule for you.\r\n"
+         If you never saw the question and friends time out, press \"Let friends in\" in the window app or run \
+         bsm firewall, which add a rule, as \"Go public\" does. By hand: \
+         Windows Security > Firewall > Advanced settings > Inbound Rules > New Rule > Port > UDP {port} > Allow.\r\n"
     ));
     s.push_str(&format!(
         "\r\nOVER THE INTERNET WITHOUT A VPN\r\n\"Go public\" does this in one step: it asks your router to open the \
@@ -333,20 +353,25 @@ mod tests {
     #[test]
     fn friends_get_all_they_need() {
         let command = connect_to("1.2.3.4:27017", "brains");
-        let plain = message_for_friends("Ali's", "The Giant", &command, &Needed::default());
+        let mut s =
+            Settings { server_name: "^1Ali's".into(), password: "brains".into(), ..Default::default() };
+        let plain = message_for_friends(&s, "The Giant", &command, &Needed::default(), false);
         assert!(plain.contains("\"Ali's\" (The Giant)") && plain.contains("\r\n2. Start BOIII"), "{plain}");
         assert!(plain.ends_with("\r\npassword brains; connect 1.2.3.4:27017\r\n"));
         let mut needed =
             Needed { workshop: vec![("TOWN".into(), "1624257987".into())], ..Default::default() };
-        let more = message_for_friends("Ali's", "TOWN", &command, &needed);
+        let more = message_for_friends(&s, "TOWN", &command, &needed, false);
         assert!(more.contains("TOWN: https://steamcommunity.com/sharedfiles/filedetails/?id=1624257987\r\n"));
         assert!(more.contains("\r\n2. Get this") && more.contains("\r\n3. Start BOIII"), "{more}");
         let maps = vec!["Moon", "Origins"];
         needed.add_ons.push(crate::content::AddOn { name: "Zombies Chronicles", maps });
-        let all = message_for_friends("Ali's", "Moon", &command, &needed);
+        let all = message_for_friends(&s, "Moon", &command, &needed, true);
         assert!(all.contains("\r\n2. You need this add-on"), "{all}");
         assert!(all.contains("\r\n   Zombies Chronicles (for Moon, Origins)\r\n3. Get this"), "{all}");
         assert!(all.contains("\r\n4. Start BOIII"), "{all}");
+        assert!(all.ends_with("look for \"Ali's\" and join. The password is: brains\r\n"), "{all}");
+        s.password.clear();
+        assert!(in_the_browser(&s).ends_with("and join."));
     }
 
     #[test]

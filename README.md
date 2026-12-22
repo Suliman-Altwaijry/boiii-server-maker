@@ -40,7 +40,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Automation** | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
 
-Only **Go public** changes firewall or router settings, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
+Only **Go public** changes the router, only **Go public** and **Let friends in** change the firewall, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ Only **Go public** changes firewall or router settings, and only after you agree
 
 1. Open **Boiii Server Maker** and choose a map on the **Host** page.
 2. Press **Go public** and answer its question. The first time also prepares the server folder, which takes a few minutes. If the free server files (about 5 GB) are missing, the app gets them through Steam first.
-3. Send your friends the invite, which is in the clipboard now. They open the console at the game's main menu with `~`, paste it with **Ctrl+V** and press **Enter**.
+3. Send your friends the invite, which is in the clipboard now. At the game's main menu they open the console with `~` (the key under Esc, whatever your keyboard prints on it), paste it with **Ctrl+V** and press **Enter**.
 4. Press **Play** to join on this PC the same way.
 
 **Host at home only:** press **Start server** instead, wait for **Running**, and use **Copy invite**.
@@ -82,9 +82,9 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 - asks for the port again every 10 minutes, and as soon as the network is back (a router forgets it when it restarts);
 - says when your internet address has changed and friends need a new invite.
 
-**You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm watch` does the same, or `bsm watch --background`.
+**You can close the window.** It asks whether the server shall go on. If so, a small program without a window (`bsm.exe`) looks after it until the server is stopped or you open the window again, which then shows what happened meanwhile. From a terminal, `bsm public` starts that program by itself. For a server that you started with `bsm start`, use `bsm watch --background`, or `bsm watch` to see what it does.
 
-**For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it.
+**For a server that is always on,** switch on **Start with Windows** on the Host page (off by default). After you sign in to Windows, the window opens and starts the server again, public if it was public. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
 
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
@@ -115,7 +115,8 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe maps                                      # maps this PC can host
 .\bsm.exe setup --map zm_zod --port 27017           # prepare the server
 .\bsm.exe start --wait 180                          # start it, for home
-.\bsm.exe public                                    # start it, open to the internet
+.\bsm.exe public                                    # start it, open to the internet, and look after it
+.\bsm.exe firewall                                  # let friends at home through the Windows Firewall
 .\bsm.exe join                                      # the invite, and help if a friend cannot get in
 .\bsm.exe watch --background                        # start it again after a crash, without a window
 .\bsm.exe players                                   # who is in the game
@@ -132,13 +133,15 @@ Run these commands from the installed application folder in PowerShell:
 
 Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow`, and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
 
+You can edit `settings.json` there by hand, also while the window is open. If it cannot be read afterwards, the app says in which line, and goes on with the settings from before.
+
 For portable mode, create an empty `portable.txt` beside the executables. The app then uses a `data` folder beside them. Set `BSM_DATA_DIR` to override either location, including for isolated testing.
 
 SteamCMD sign-in takes place in its own window. The app requests the account name; passwords and Steam Guard approval are handled by SteamCMD.
 
 ## Limitations and troubleshooting
 
-- **A friend cannot get in:** the Friends page has a card for that, and so has `bsm join`. Look for the words that BOIII shows your friend ("No response", "Missing DLC map", "Invalid sub-protocol" and others); it says what to do about them on your server. Every map except Shadows of Evil needs an add-on (DLC) of the game or a Workshop download, and BOIII lets nobody in without it. **Copy a message for friends** lists what they need.
+- **A friend cannot get in:** the Friends page has a card for that, and so has `bsm join`. Look for the words that BOIII shows your friend ("No response", "Missing DLC map", "Invalid sub-protocol" and others); it says what to do about them on your server. Every map except Shadows of Evil needs an add-on (DLC) of the game or a Workshop download, and BOIII lets nobody in without it. **Copy a message for friends** lists what they need. While your server is public and in BOIII's server list, the message also says how to join from the server browser, without the console.
 - **New versions of Workshop maps:** a player with a newer version than the server cannot join. The app says when a map or mod is out of date. Once Steam has updated it on this PC, the server restarts with it when nobody is playing, or press **Restart now**.
 - **Workshop rotation:** a known BOIII 3.0.0 issue can crash the dedicated server when leaving a Workshop map. For rotations containing Workshop maps, the app restarts the server on the next map, also when you closed the window and let it go on. Players rejoin with the same invite. Official-only rotations use the game's rotation system.
 - **Save coverage:** saves restore the round, power, and supported player state, including points, weapons, ammo, attachments, and perks. Doors, buildables, Easter egg progress, GobbleGums, shields, and other equipment are not saved. Players are matched by name.
@@ -148,6 +151,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **"No map" or "Crashed" at the top of the window:** the server runs, but nobody can join. The notice below says why, as far as BOIII says it: a mistake in a script, a crash, too much for the game (a big map with many mods), or a damaged file. Its buttons are the way out.
 - **It stays at "Starting", or "The server closed by itself":** the notice shows what BOIII warns about, for example a map or a file that is missing. "Repair files" stops the server and replaces what is damaged or missing. A large Workshop map can take some minutes on a slow PC.
 - **"Your internet address has changed":** many providers give out a new one every day or when the router restarts. The invite you sent leads nowhere then, and neither does the server in your friends' Favorites. Press **Copy new invite** and send it again. A tunnel (Friends page) keeps its address, and with **Also show how to join** on the Automation page, Discord always shows the current one.
+- **"The server is at another address in your home now":** the router has given this PC another address. Press **Copy new invite**. To keep it from happening again, give this PC a fixed address in the router's settings (often called DHCP reservation).
 - **New versions of this app:** the window asks GitHub once a day for the number of the newest release and shows a button when yours is older. GitHub sees your internet address, as every website does. Switch it off on the Setup page under **New versions of this app**; **Look now** there, or `bsm update`, asks at once.
 - **Antivirus programs:** some take `boiii.exe` for something bad, because it changes the game while that runs, and block or remove it. The app says so and opens Windows Security for you. Whether you trust the file is your decision; the app downloads it only from [BOIII's release page](https://github.com/Ezz-lol/boiii-free/releases/latest). It does not change your antivirus program, and that can stay on.
 - **Folder names in any language:** BOIII itself cannot read letters that are not in the PC's language for older programs. If your Windows account or the server folder has some, the server, "Play" and steamcmd are started through a link with a plain name in `C:\ProgramData\BoiiiServerMaker`. If BOIII ends at once when you open it yourself, try "Play".
@@ -192,7 +196,7 @@ The installer also updates the copy that is there, in its own folder and with th
 | `assets/branding` | App icon and banner sources (SVG/HTML) with the rendered PNG/ICO files; see `render.py`. |
 | `crates/bsm-app` | Main desktop interface (`src/main_window`), classic fallback (`src/classic.rs`), and CLI (`src/cli.rs`). |
 | `crates/bsm-setup` | Per-user installer and uninstaller. |
-| `xtask` | Release build and installer packaging. |
+| `xtask` | Release build, installer packaging, version number, release notes and licenses. |
 | `installer/README.txt` | User guide bundled with the installer. |
 | `docs` | Testing notes, publishing checklist, and the pictures of this page. |
 | `docs/menu-selftest` | Integration helpers for a bot in an actual game server. |

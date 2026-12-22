@@ -2,6 +2,7 @@
 
 use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
+use bsm_core::firewall::Answer;
 use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
@@ -21,11 +22,16 @@ Boiii Server Maker - command line
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
+                             It is looked after in the background until bsm stop
+  bsm firewall               Let players through the Windows Firewall, for a server at
+                             home too (bsm public does it as well). Windows asks for
+                             your permission
   bsm watch                  Look after the running server until it is stopped (Ctrl+C
                              ends this, not the server): start it again after a crash,
                              keep the router port open, change workshop maps, keep
                              banned players out, and do what the Automation page of
-                             the window app says. The window app does the same.
+                             the window app says. The window app does the same,
+                             and so does bsm public.
                              --background: go on without this terminal
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
@@ -278,6 +284,10 @@ fn print_status(env: &Env) -> State {
         if let Some(old) = sent_invite::outdated(env, Some(&open)) {
             println!("Note: the last invite had {old}. Send friends the new one: bsm join");
         }
+    } else if st.state != State::Stopped {
+        if let Some(old) = sent_invite::outdated_at_home(env, st.port, &net::addresses()) {
+            println!("Note: the last invite for your home had {old}. Send friends the new one: bsm join");
+        }
     }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
@@ -320,15 +330,23 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
         Err(e) => return missing_files(e),
     };
     println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
-    let Some(address) = &report.address else { return Ok(3) };
-    println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
-    println!("\nbsm stop ends it. After a crash or a router restart somebody has to look after it: leave the window app open, or run bsm watch --background.");
-    Ok(0)
+    if let Some(address) = &report.address {
+        println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
+    }
+    // Many routers close the port again after an hour or two when nobody asks.
+    println!();
+    match background::make_sure(&paths::exe_dir(), &env.data_dir) {
+        Ok(()) => {
+            println!("{} You can close this terminal. bsm stop ends it.", background::who(&env.data_dir))
+        }
+        Err(e) => println!("{e}\n{} bsm stop ends the server.", background::who(&env.data_dir)),
+    }
+    Ok(if report.address.is_some() { 0 } else { 3 })
 }
 
-/// Looks after the server until it is stopped on purpose.
 const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm start, or bsm public.";
 
+/// Looks after the server until it is stopped on purpose.
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     let mut care = Caretaker::that_stays_up();
@@ -428,7 +446,7 @@ fn message_for_friends(env: &Env, port: u16) -> String {
     let command = net::connect_to(&address.unwrap_or_else(|| format!("127.0.0.1:{port}")), &s.password);
     let content = env.content();
     let title = content.maps.iter().find(|m| m.name == s.map).map_or(s.map.clone(), |m| m.title.clone());
-    net::message_for_friends(&s.server_name, &title, &command, &content.needed_by_players(s))
+    net::message_for_friends(s, &title, &command, &content.needed_by_players(s), public::is_announced(env))
 }
 
 fn names_of(choices: &[rules::Choice]) -> String {
@@ -437,6 +455,9 @@ fn names_of(choices: &[rules::Choice]) -> String {
 
 fn run() -> Result<i32, Error> {
     let data = paths::data_dir();
+    if let Some(damage) = Settings::damage(&data) {
+        eprintln!("Note: {damage}\n");
+    }
     let mut settings = Settings::load(&data);
     let args = parse(&mut settings).map_err(Error::other)?;
     settings.sanitize();
@@ -576,6 +597,20 @@ fn run() -> Result<i32, Error> {
                 Err(e) => missing_files(e),
             }
         }
+        "firewall" => {
+            let env = Env::discover(settings);
+            if let Err(e) = server::server_files_at_hand(&env) {
+                return missing_files(e);
+            }
+            match public::let_players_in(&env, &log)? {
+                Answer::Added => println!("The Windows Firewall lets players reach the server."),
+                Answer::Declined => {
+                    println!("Nothing was changed: Windows did not get your permission.");
+                    return Ok(2);
+                }
+            }
+            Ok(0)
+        }
         "public" => {
             server::validate_settings(&settings)?;
             settings.save(&data)?;
@@ -588,6 +623,13 @@ fn run() -> Result<i32, Error> {
             public::close(&env, &log);
             // Another one if that was taken.
             env.settings.port = server::start(&env, &log)?.port;
+            let alone = || {
+                if !background::is_looked_after(&data) {
+                    println!(
+                        "After a crash it stays down, unless somebody looks after it: bsm watch --background"
+                    );
+                }
+            };
             if let Some(secs) = args.wait {
                 let time = Duration::from_secs(secs);
                 let st = if args.mend {
@@ -605,8 +647,12 @@ fn run() -> Result<i32, Error> {
                     let without = left_out::names(&parts);
                     println!("Start without {without}: bsm start --wait {secs} --mend");
                 }
+                if st.state == State::Running {
+                    alone();
+                }
                 return Ok(if st.state == State::Running { 0 } else { 3 });
             }
+            alone();
             Ok(0)
         }
         "watch" if args.unseen => watch_unseen(&data),
@@ -783,6 +829,8 @@ fn run() -> Result<i32, Error> {
                     net::connect_to(&open.address, &env.settings.password)
                 );
                 sent_invite::note(&env.data_dir, &open.address);
+            } else if let Some(here) = net::preferred(&net::addresses()) {
+                sent_invite::note_at_home(&env.data_dir, here, port);
             }
             println!(
                 "{}",
@@ -796,6 +844,9 @@ fn run() -> Result<i32, Error> {
                 if let Some(limit) = net::preferred(&addresses).and_then(|a| net::limit_of_invite(a.kind)) {
                     println!("Note: {} (bsm public)\n", limit);
                 }
+            }
+            if running && public::is_kept_from_players(&env) {
+                println!("Note: the Windows Firewall keeps everybody else out, also friends in your home. (bsm firewall)\n");
             }
             let needed = env.content().needed_by_players(&env.settings);
             println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));
