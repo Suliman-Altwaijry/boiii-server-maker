@@ -86,7 +86,8 @@ Options (saved for next time):
   --scoreboard on|off  Record finished games (see: bsm scores)
   --listed on|off      Show a public server in BOIII's server list
   --forwarded on|off   You opened the port in your router yourself
-  --autosave on|off  Save the game at the start of every round (slot auto)
+  --autosave on|off  Save the game at the start of every round (slot auto), and go
+                     on from there after a crash or a restart of the PC
   --continue SLOT    (start) Continue from saved game 1, 2, 3 or auto
   --menu on|off      In-game mod menu (hold AIM and press MELEE)
   --menu-players L   Names allowed to open the menu, comma separated; \"all\" = everyone

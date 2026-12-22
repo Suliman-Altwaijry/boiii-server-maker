@@ -447,13 +447,14 @@ impl Settings {
     }
 
     /// True if the menu script must write each finished game into the server's
-    /// log: for the scoreboard, or because the rotation has a Workshop map and
+    /// log: for the scoreboard, to know whether an autosave belongs to a game
+    /// that is over (see `server::restart_crashed`), or because the rotation has a Workshop map and
     /// this program changes the map itself when a game ends (see
     /// `server::tool_rotates`). Official map names are never Workshop maps.
     pub fn reports_finished_games(&self) -> bool {
         let workshop_rotation = self.rotation.len() > 1
             && self.rotation.iter().any(|m| !crate::content::OFFICIAL_MAPS.iter().any(|(name, _)| name == m));
-        self.scoreboard || workshop_rotation
+        self.scoreboard || self.autosave || workshop_rotation
     }
 
     /// What brings players to one UDP port only, so that the server cannot
@@ -672,6 +673,8 @@ mod tests {
         let mut off = s.clone();
         off.scoreboard = false;
         assert!(!off.any_script_option());
+        let autosave = Settings { autosave: true, ..off.clone() };
+        assert!(autosave.reports_finished_games(), "or a crash would end the game all the same");
         off.rotation = vec!["zm_zod".into(), "zm_factory".into()];
         assert!(!off.reports_finished_games(), "the game rotates official maps itself");
         off.rotation = vec!["zm_town".into()];

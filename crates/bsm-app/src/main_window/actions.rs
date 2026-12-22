@@ -55,6 +55,8 @@ pub enum Action {
     StopAndClose,
     /// The user has read that the server was started again.
     MendedRead,
+    /// Save every round, so that the next crash does not cost the game.
+    Autosave,
     /// Uses again what was left out.
     UseAgain,
     /// Windows was started: start the server the way it was.
@@ -175,6 +177,7 @@ impl App {
                 let env = Env::new(self.settings.clone(), paths::data_dir(), Vec::new());
                 std::thread::spawn(move || drop(server::mended_is_read(&env)));
             }
+            Action::Autosave => self.settings.autosave = true,
             Action::UseAgain => match left_out::use_all_again(&paths::data_dir()) {
                 Ok(()) if !self.running() => self.left_out.clear(),
                 Ok(()) => self.perform(ctx, Action::Restart),

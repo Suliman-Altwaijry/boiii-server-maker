@@ -526,6 +526,7 @@ fn only_a_public_server_is_in_the_server_list() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced,
+        round: None,
         mended: None,
     };
     save_run(&env, &run(true)).unwrap();
@@ -614,6 +615,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     // The note is gone: stopped on purpose.
@@ -638,6 +640,7 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended,
     };
     fs::create_dir_all(&env.data_dir).unwrap();
@@ -656,6 +659,9 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
     assert!((once.times, once.frozen) == (1, false) && once.at > 1_700_000_000);
     let said = once.explain();
     assert!(said.contains("stopped unexpectedly and was started again at "), "{said}");
+    assert!(said.ends_with("for a new game."), "{said}");
+    let said = Mended { round: Some(12), ..once }.explain();
+    assert!(said.ends_with("go on from round 12."), "{said}");
 
     // Again, before anybody looked.
     save_run(&env, &run(3, None)).unwrap();
@@ -694,6 +700,7 @@ fn a_map_change_that_fails_is_tried_again() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     save_run(&env, &run).unwrap();
@@ -1115,6 +1122,7 @@ fn says_which_script_ended_the_map() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     lifecycle::save_run(&env, &run).unwrap();
@@ -1179,6 +1187,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     fs::create_dir_all(&f.data).unwrap();
@@ -1237,6 +1246,7 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     fs::create_dir_all(&f.data).unwrap();
@@ -1327,6 +1337,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         log: PathBuf::from("x.log"),
         console_password: String::new(),
         announced: false,
+        round: None,
         mended: None,
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
@@ -1400,6 +1411,7 @@ fn the_port_that_the_server_really_got_counts() {
         log: log.clone(),
         console_password: String::new(),
         announced: true,
+        round: None,
         mended: None,
     };
     save_run(&env, &run).unwrap();

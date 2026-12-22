@@ -505,6 +505,12 @@ impl App {
             if button(ui, icons::DONE, "OK").clicked() {
                 actions.push(Action::MendedRead);
             }
+            if mended.round.is_none() && !self.settings.autosave {
+                let hint = "If it happens again, the players go on from their last round.";
+                if button(ui, icons::SAVE, "Save every round").on_hover_text(hint).clicked() {
+                    actions.push(Action::Autosave);
+                }
+            }
         });
     }
 

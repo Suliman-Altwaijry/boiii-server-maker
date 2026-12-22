@@ -67,7 +67,7 @@ pub fn game_ended(env: &Env) -> bool {
 /// one of a game that had ended already. None if that cannot be told, which
 /// takes the server's reports of finished games.
 pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
-    if !env.settings.autosave || !env.settings.reports_finished_games() {
+    if !env.settings.autosave {
         return None;
     }
     // Written at every server start and at every end of a game.
@@ -90,6 +90,15 @@ pub(super) fn same_game_again(env: &Env) {
     let noted = fs::File::options().write(true).open(last_game_file(env));
     // Without it the players begin a new game, as before.
     let _ = noted.and_then(|file| file.set_modified(before));
+}
+
+/// The round of the saved game that this start goes on from.
+pub(super) fn saved_round(env: &Env) -> Option<u32> {
+    let slot = &env.settings.continue_save;
+    if slot.is_empty() || menu_is_out(env) {
+        return None;
+    }
+    crate::saves::list(&env.server_dir).iter().find(|save| save.slot == *slot).map(|save| save.round)
 }
 
 /// Goes through the rotation from the map after `now`, until one starts. A

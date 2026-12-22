@@ -789,6 +789,7 @@ mod tests {
             log: PathBuf::new(),
             console_password: String::new(),
             announced: false,
+            round: None,
             mended: None,
         }
     }
