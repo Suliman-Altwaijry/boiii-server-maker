@@ -352,7 +352,7 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
         format_checks(&all)
     );
     assert!(all.iter().any(|c| c.name == "Extras"
-        && c.detail.contains("menu for ali,bob")
+        && c.detail.contains("menu for ali, bob")
         && c.detail.contains("god mode")));
 
     // Workshop map without a mod: fs_game "usermaps", the map's own id.
@@ -526,6 +526,7 @@ fn only_a_public_server_is_in_the_server_list() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -534,6 +535,20 @@ fn only_a_public_server_is_in_the_server_list() {
     note_announced(&env, false).unwrap();
     assert!(!load_run(&env).unwrap().announced);
     assert!(fs::read_to_string(env.cfg_path()).unwrap().contains(silent));
+    // The same for who may open the mod menu.
+    let lines = |s: &Settings| crate::trusted::config_lines(s).unwrap();
+    let everybody = lines(&env.settings);
+    let mut chosen = env.settings.clone();
+    chosen.trust(crate::trusted::Trusted::new("11000010a2b3c4d", "Nova").unwrap());
+    let only_nova = lines(&chosen);
+    assert!(fs::read_to_string(env.cfg_path()).unwrap().contains(&everybody.join("\n")));
+    save_run(&env, &RunInfo { menu: everybody.clone(), ..run(false) }).unwrap();
+    note_menu(&env, &everybody, &only_nova).unwrap();
+    assert_eq!(load_run(&env).unwrap().menu, only_nova);
+    let text = fs::read_to_string(env.cfg_path()).unwrap();
+    assert!(text.contains(&only_nova.join("\n")) && !text.contains("bsm_menu_only \"0\""));
+    note_menu(&env, &everybody, &everybody).unwrap();
+    assert_eq!(load_run(&env).unwrap().menu, only_nova, "another start of the server meanwhile");
     // One that an older version started said nothing about it, and was announced.
     let old = serde_json::to_string(&run(false)).unwrap().replace(",\"announced\":false", "");
     fs::write(env.run_file(), old).unwrap();
@@ -621,6 +636,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -647,6 +663,7 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended,
         since: None,
@@ -717,6 +734,7 @@ fn a_map_change_that_fails_is_tried_again() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -819,6 +837,7 @@ fn after_a_crash_the_same_map_comes_back() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -866,7 +885,9 @@ fn menu_script_is_complete_and_matches_the_config() {
     // Every dvar the config writes is read by the script, and the other way round.
     for dvar in [
         "bsm_menu",
+        "bsm_menu_only",
         "bsm_menu_players",
+        "bsm_trusted",
         "bsm_god",
         "bsm_ammo",
         "bsm_start_points",
@@ -1230,6 +1251,7 @@ fn says_which_script_ended_the_map() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -1296,6 +1318,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -1356,6 +1379,7 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -1448,6 +1472,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         log: PathBuf::from("x.log"),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,
@@ -1523,6 +1548,7 @@ fn the_port_that_the_server_really_got_counts() {
         log: log.clone(),
         console_password: String::new(),
         announced: true,
+        menu: Vec::new(),
         round: None,
         mended: None,
         since: None,

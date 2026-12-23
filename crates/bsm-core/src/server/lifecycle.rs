@@ -17,6 +17,10 @@ pub struct RunInfo {
     /// It tells BOIII's server list about itself. Older versions always did.
     #[serde(default = "yes")]
     pub announced: bool,
+    /// What it knows about who may open the mod menu, as in its config. Empty:
+    /// it has none, or an older version started it, whose script would not listen.
+    #[serde(default)]
+    pub menu: Vec<String>,
     /// The round of the saved game it goes on from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<u32>,
@@ -301,6 +305,19 @@ pub fn load_run(env: &Env) -> Option<RunInfo> {
 /// a stop, it would make the server look crashed.
 pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
     fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(run)?)
+}
+
+/// Notes who may open the mod menu now. In the config, too: see [`note_announced`].
+pub(crate) fn note_menu(env: &Env, told: &[String], wanted: &[String]) -> Result<()> {
+    let _one = one_at_a_time(env);
+    if let Some(run) = load_run(env).filter(|run| run.menu == told) {
+        save_run(env, &RunInfo { menu: wanted.to_vec(), ..run })?;
+        let path = env.cfg_path();
+        let config = io_ctx(fs::read_to_string(&path), "read", &path)?;
+        let config = config.replacen(&told.join("\n"), &wanted.join("\n"), 1);
+        io_ctx(fs::write(&path, config), "write", &path)?;
+    }
+    Ok(())
 }
 
 /// The user has read that the server had crashed.
@@ -825,6 +842,11 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
         announced,
+        menu: if env.settings.menu && !menu_is_out(env) {
+            crate::trusted::config_lines(&env.settings)?
+        } else {
+            Vec::new()
+        },
         round: saved_round(env),
         mended: None,
         since: None,

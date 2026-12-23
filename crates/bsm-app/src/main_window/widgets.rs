@@ -157,7 +157,12 @@ pub fn button_if(ui: &mut egui::Ui, enabled: bool, icon: char, text: &str) -> Re
 
 /// A small square button that is only an icon. `hint` says what it does.
 pub fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: char, hint: &str) -> Response {
-    let button = egui::Button::new(with_icon(icon, "", 14.5, INK)).min_size(egui::vec2(30.0, 28.0));
+    icon_button_in(ui, enabled, icon, hint, INK)
+}
+
+/// The same in a colour that says something, too.
+pub fn icon_button_in(ui: &mut egui::Ui, enabled: bool, icon: char, hint: &str, color: Color32) -> Response {
+    let button = egui::Button::new(with_icon(icon, "", 14.5, color)).min_size(egui::vec2(30.0, 28.0));
     let before = ui.spacing().button_padding;
     ui.spacing_mut().button_padding = egui::vec2(5.0, 3.0);
     let response = add_button(ui, enabled, button).on_hover_text(hint);

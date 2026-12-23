@@ -285,7 +285,7 @@ impl App {
         s.game_dir = self.game_override.borrow().clone();
         s.mod_id = mod_id(&self.mod_box.selection_string().unwrap_or_default());
         s.menu = is_checked(&self.menu);
-        s.menu_players = self.menu_players.text();
+        s.name_menu_players(&self.menu_players.text());
         s.god_all = is_checked(&self.god);
         s.ammo_all = is_checked(&self.ammo);
         s.start_perks = is_checked(&self.perks);
@@ -943,7 +943,12 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     check(&mut app.menu, "In-game mod menu (AIM + MELEE)", settings.menu, 125, 203, 240)?;
     label("Only for players:", 385, 204, 110)?;
     input(&mut app.menu_players, &settings.menu_players, 500, 203, 180, false)?;
-    label("(names, comma separated; empty = all)", 690, 204, 240)?;
+    let who = if settings.trusted.is_empty() {
+        "(names, comma separated; empty = all)"
+    } else {
+        "(and those chosen in the window app)"
+    };
+    label(who, 690, 204, 240)?;
 
     label("For everyone", 10, 236, 110)?;
     check(&mut app.god, "God mode", settings.god_all, 125, 235, 100)?;

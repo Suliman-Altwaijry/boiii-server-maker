@@ -163,6 +163,8 @@ pub struct Plan {
     has_password: bool,
     menu: bool,
     menu_for_everyone: bool,
+    /// Somebody is let into the menu by a name, which others can take.
+    menu_by_name: bool,
 }
 
 /// Looks at what has to change. Changes nothing. Takes a few seconds.
@@ -187,7 +189,8 @@ pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
         listed: settings.listed,
         has_password: !settings.password.is_empty(),
         menu: settings.menu,
-        menu_for_everyone: settings.menu_players.is_empty(),
+        menu_for_everyone: settings.menu_is_for_everybody(),
+        menu_by_name: !settings.menu_players.is_empty(),
     }
 }
 
@@ -252,11 +255,12 @@ impl Plan {
         if self.strangers_get_the_menu() {
             s.push_str(
                 "- The mod menu is open to EVERYONE: strangers could use every cheat, kick players and end \
-                 the game. Set a password, switch the menu off, or list the names that may use it.\n",
+                 the game. Set a password, switch the menu off, or choose who may open it (Mod menu page).\n",
             );
-        } else if self.menu && !self.has_password {
+        } else if self.menu && self.menu_by_name && !self.has_password {
             s.push_str(
-                "- The mod menu checks player names only, and a stranger can use the same name. A password is safer.\n",
+                "- The mod menu goes by names, and a stranger can use the same name. Choose your friends from \
+                 those who have played here instead (Mod menu page), or set a password.\n",
             );
         }
         s.push_str("- This PC stays awake while the server is public.\n");
@@ -986,6 +990,7 @@ mod tests {
             has_password: true,
             menu: false,
             menu_for_everyone: true,
+            menu_by_name: false,
         }
     }
 
@@ -1015,9 +1020,11 @@ mod tests {
         let open_menu = Plan { menu: true, has_password: false, ..a_plan() };
         assert!(open_menu.question().unwrap().contains("open to EVERYONE"));
         assert_eq!(Plan { has_password: true, ..open_menu.clone() }.question(), None);
-        let names = Plan { menu_for_everyone: false, ..open_menu };
-        assert_eq!(names.question(), None);
-        assert!(Plan { agreed_before: false, ..names }.question().unwrap().contains("same name"));
+        let chosen = Plan { menu_for_everyone: false, ..open_menu };
+        assert_eq!(chosen.question(), None);
+        let first = Plan { agreed_before: false, ..chosen };
+        assert!(!first.question().unwrap().contains("mod menu"), "nobody can copy an id");
+        assert!(Plan { menu_by_name: true, ..first }.question().unwrap().contains("same name"));
     }
 
     fn env_in(dir: &std::path::Path, settings: Settings) -> Env {

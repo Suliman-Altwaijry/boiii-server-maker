@@ -7,6 +7,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
+use bsm_core::trusted::{self, Trusted};
 use bsm_core::{autopilot, departures, visits};
 use eframe::egui::{self, RichText};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -67,6 +68,7 @@ impl App {
             }
         }
         if !self.players.is_empty() {
+            let mut key_of = None;
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {
                 for player in &self.players {
                     icon_label(ui, icons::PERSON, shown_name(&player.name), 15.0, INK);
@@ -74,6 +76,14 @@ impl App {
                     chip(ui, icons::NETWORK, &text, color);
                     ui.horizontal(|ui| {
                         let name = shown_name(&player.name);
+                        if self.settings.menu && !player.is_bot() {
+                            let has_it = self.settings.is_trusted(&player.id);
+                            let hint = self.key_hint(name, has_it);
+                            let color = if has_it { GOOD } else { MUTED };
+                            if icon_button_in(ui, true, icons::KEY, &hint, color).clicked() {
+                                key_of = Some(player.clone());
+                            }
+                        }
                         let kick = icon_button(ui, idle, icons::KICK, "Remove. They can join again.");
                         if named(kick, &format!("Remove {name}. They can join again.")).clicked() {
                             actions.push(Action::Kick(player.clone()));
@@ -86,6 +96,9 @@ impl App {
                     ui.end_row();
                 }
             });
+            if let Some(player) = key_of {
+                self.turn_key(&player);
+            }
             ui.add_space(4.0);
             self.message_row(ui, idle, actions);
         }
@@ -94,6 +107,28 @@ impl App {
         }
         self.who_left(ui);
         self.banned_list(ui, actions);
+    }
+
+    fn key_hint(&self, name: &str, has_it: bool) -> String {
+        if has_it {
+            format!("{name} can open the mod menu. Click to take that back.")
+        } else if self.settings.menu_is_for_everybody() {
+            format!("Everybody can open the mod menu. Click to let only {name}, and whom you add.")
+        } else {
+            format!("Let {name} open the mod menu.")
+        }
+    }
+
+    /// Lets this player open the mod menu, or not any more.
+    fn turn_key(&mut self, player: &Player) {
+        let before = self.settings.clone();
+        if self.settings.is_trusted(&player.id) {
+            self.settings.distrust(&player.id);
+        } else if let Some(one) = Trusted::new(&player.id, &player.name) {
+            self.settings.trust(one);
+        }
+        let who = trusted::who(&self.settings);
+        self.toast_with_undo(format!("Who can open the mod menu now: {who}."), &before);
     }
 
     /// The last ones, so that nobody has to guess where a player went.

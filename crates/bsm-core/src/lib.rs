@@ -59,6 +59,7 @@ pub mod signal;
 pub mod steam;
 pub mod steamcmd;
 pub mod tray;
+pub mod trusted;
 pub mod update;
 pub mod vdf;
 pub mod visits;

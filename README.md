@@ -34,7 +34,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. Gets missing server files through Steam or SteamCMD. |
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
-| **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You can limit it to certain player names. |
+| **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |
 | **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. |
 | **Automation** | Daily restart, stop when empty, timed messages, a page for your phone, and one Discord message that always shows the state of the server. |
@@ -90,7 +90,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
-> **Before you open a server to strangers,** set a password or leave the mod menu off: with the menu on and no names listed, every player can use it, and names can be copied.
+> **Before you open a server to strangers,** set a password, or choose who may open the mod menu: at first, every player can. Press the key next to a friend in the Players list on the Host page, pick them on the Mod menu page from those who have played here, or use `bsm trust NAME`. They are known by the ID of their game, which BOIII checks when they join, so nobody gets in with a copied name. That counts at once, also while the server runs. (A name you only type goes by the name, and anybody can take it.)
 
 The server's remote console gets a new random password at every start, known only to this PC. To use your own admin tool, put `set rcon_password "..."` into `servermaker_custom.cfg`; the app then uses the same one.
 

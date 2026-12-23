@@ -4,11 +4,18 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
-use bsm_core::net;
+use bsm_core::{net, trusted};
 use eframe::egui::{self, RichText};
 
-const MENU_PLAYERS_HINT: &str = "Player names separated by commas. Leave it empty and every player on the \
-    server can open the menu. In the game you can let single players in under Players.";
+const EVERYBODY_HINT: &str = "Every player can use every cheat in it. In the game, the menu's page \
+    \"Players\" keeps single ones out.";
+const CHOSEN_HINT: &str = "They are known by the id of their game, so nobody gets in with a copied name. \
+    The Players list on the Host page has a key for that, too. It counts at once.";
+const NAMES_HINT: &str = "For somebody who has not been here yet. Separate names with commas. Anybody can \
+    take such a name: once your friend is here, choose them above instead.";
+const NOBODY_HINT: &str = "Nobody can open it yet. Choose somebody who has played here, or type a name.";
+/// So many people are offered.
+const OFFERED: usize = 20;
 
 /// Button, what it does in the menu, and the other way to press it.
 const CONTROLS: [(&str, &str, &str); 5] = [
@@ -44,21 +51,14 @@ impl App {
     }
 
     fn mod_menu_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let settings = &mut self.settings;
-        switch_row(ui, &mut settings.menu, "Mod menu", "Open it in the game: hold AIM and press MELEE.");
-        if !settings.menu {
+        let menu = &mut self.settings.menu;
+        switch_row(ui, menu, "Mod menu", "Open it in the game: hold AIM and press MELEE.");
+        if !*menu {
             return;
         }
 
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("Only for");
-            let players = egui::TextEdit::singleline(&mut settings.menu_players)
-                .desired_width(300.0)
-                .hint_text(example("everyone"));
-            named(ui.add(players), "Players who may open the mod menu");
-        });
-        muted(ui, MENU_PLAYERS_HINT);
+        self.who_may_open_it(ui);
         ui.add_space(4.0);
 
         inset(ui, |ui| {
@@ -88,6 +88,72 @@ impl App {
                 ui.end_row();
             }
         });
+    }
+
+    fn who_may_open_it(&mut self, ui: &mut egui::Ui) {
+        let only = !self.settings.menu_is_for_everybody();
+        ui.horizontal(|ui| {
+            ui.label("Who can open it");
+            if ui.radio(!only, "Everybody").clicked() && only {
+                let before = self.settings.clone();
+                self.settings.open_menu_for_everybody();
+                self.toast_with_undo("Everybody can open the mod menu now.", &before);
+            }
+            if ui.radio(only, "Only people I choose").clicked() {
+                self.settings.menu_only = true;
+            }
+        });
+        if self.settings.menu_is_for_everybody() {
+            muted(ui, EVERYBODY_HINT);
+            return;
+        }
+        // With one name typed, it stays so while the name is changed.
+        self.settings.menu_only = true;
+
+        let known = trusted::known(&self.players, self.visits.iter().rev());
+        let mut not_any_more = None;
+        for one in &self.settings.trusted {
+            ui.horizontal(|ui| {
+                let name = trusted::label(one, &known);
+                icon_label(ui, icons::KEY, &name, 14.5, GOOD);
+                let hint = format!("Take the mod menu away from {name}");
+                if icon_button(ui, true, icons::CLOSE, &hint).clicked() {
+                    not_any_more = Some(one.id.clone());
+                }
+            });
+        }
+        if let Some(id) = not_any_more {
+            self.settings.distrust(&id);
+        }
+        let others = known.iter().filter(|one| !self.settings.is_trusted(&one.id)).take(OFFERED);
+        let others: Vec<&trusted::Trusted> = others.collect();
+        if !others.is_empty() {
+            let mut chosen = None;
+            let choice = egui::ComboBox::from_id_salt("trusted").width(260.0);
+            let choice = choice.selected_text("Add somebody who played here").show_ui(ui, |ui| {
+                for one in others {
+                    if ui.selectable_label(false, trusted::label(one, &known)).clicked() {
+                        chosen = Some(one.clone());
+                    }
+                }
+            });
+            named(choice.response, "Add somebody who played here");
+            if let Some(one) = chosen {
+                self.settings.trust(one);
+            }
+        }
+        muted(ui, CHOSEN_HINT);
+        ui.horizontal(|ui| {
+            ui.label("By name");
+            let names = egui::TextEdit::singleline(&mut self.settings.menu_players)
+                .desired_width(300.0)
+                .hint_text(example("Nova, Moth"));
+            named(ui.add(names), "Names of players who may open the mod menu").on_hover_text(NAMES_HINT);
+        });
+        muted(ui, NAMES_HINT);
+        if trusted::who(&self.settings) == "nobody" {
+            icon_label(ui, icons::WARNING, NOBODY_HINT, 14.0, WARN);
+        }
     }
 
     fn everyone_card(&mut self, ui: &mut egui::Ui) {

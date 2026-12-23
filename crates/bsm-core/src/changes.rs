@@ -27,7 +27,7 @@ const GROUPS: [&str; 2] = ["rules", "presets"];
 const NOT_NOTED: [&str; 2] = ["continue_save", "guide_done"];
 
 /// What a person reads for a setting, in the words of the window.
-const NAMES: [(&str, &str); 58] = [
+const NAMES: [(&str, &str); 60] = [
     ("game_dir", "Folder of Black Ops III"),
     ("server_dir", "Folder of the server"),
     ("port", "UDP port"),
@@ -38,7 +38,9 @@ const NAMES: [(&str, &str); 58] = [
     ("steam_user", "Steam login name"),
     ("mod_id", "Workshop mod"),
     ("menu", "Mod menu"),
-    ("menu_players", "Players who may open the mod menu"),
+    ("menu_only", "Mod menu only for chosen people"),
+    ("menu_players", "Names that may open the mod menu"),
+    ("trusted", "People who may open the mod menu"),
     ("god_all", "God mode"),
     ("ammo_all", "Infinite ammo"),
     ("start_points", "Starting points"),
@@ -255,7 +257,12 @@ impl Step {
             (_, Value::Bool(on)) => if *on { "switched on" } else { "switched off" }.to_string(),
             (Value::Array(before), Value::Array(after)) => {
                 let all = |list: &[Value]| -> Vec<String> {
-                    list.iter().map(|entry| title(entry.as_str().unwrap_or_default())).collect()
+                    let name = |entry: &Value| match entry.get("name").and_then(Value::as_str) {
+                        Some("") => "somebody without a name".to_string(),
+                        Some(person) => person.to_string(),
+                        None => title(entry.as_str().unwrap_or_default()),
+                    };
+                    list.iter().map(name).collect()
                 };
                 difference(&all(before), &all(after))
             }
@@ -288,7 +295,6 @@ impl Step {
                 0 => "none".into(),
                 days => hours::days_text(days),
             },
-            ("menu_players", Value::String(names)) if names.is_empty() => "everybody".into(),
             (_, Value::String(text)) if text.trim().is_empty() => "nothing".into(),
             ("map" | "mod_id", Value::String(name)) => title(name),
             (_, Value::String(text)) => format!("\"{}\"", short(text)),

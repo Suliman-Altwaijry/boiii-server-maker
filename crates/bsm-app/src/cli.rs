@@ -11,8 +11,8 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
-    phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, update,
-    visits, Error,
+    phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, trusted,
+    update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -52,6 +52,10 @@ Boiii Server Maker - command line
   bsm kick NUMBER            Remove a player (the number is shown by: bsm players)
   bsm ban NUMBER             Remove a player for good; the window app or bsm watch
                              keeps them out while it runs. Undo with: bsm unban NAME
+  bsm trust [NAME|everybody] Who can open the mod menu in the game. Names somebody who
+                             is or was here: they are known by the id of their game,
+                             so nobody gets in with a copied name. Undo with:
+                             bsm distrust NAME
   bsm say TEXT               Show a message to everybody in the game
   bsm maps                   List the maps this PC can host (official and workshop)
   bsm mods                   List the workshop mods found on this PC
@@ -215,12 +219,11 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--menu" => settings.menu = on_off("--menu", &value("--menu")?)?,
             "--menu-players" => {
                 let v = value("--menu-players")?;
-                settings.menu_players = if v.eq_ignore_ascii_case("all") || v.eq_ignore_ascii_case("everyone")
-                {
-                    String::new()
+                if ["all", "everyone"].iter().any(|all| v.eq_ignore_ascii_case(all)) {
+                    settings.open_menu_for_everybody();
                 } else {
-                    v
-                };
+                    settings.name_menu_players(&v);
+                }
             }
             "--god" => settings.god_all = on_off("--god", &value("--god")?)?,
             "--ammo" => settings.ammo_all = on_off("--ammo", &value("--ammo")?)?,
@@ -891,6 +894,46 @@ fn run() -> Result<i32, Error> {
             let found = found.ok_or_else(|| Error::other(format!("\"{name}\" is not banned.")))?;
             rcon::unban(&data, &found.id)?;
             println!("{} may join again.", found.name);
+            Ok(0)
+        }
+        "trust" | "distrust" => {
+            let whom = args.positional.join(" ");
+            let trust = args.command == "trust";
+            if ["all", "everyone", "everybody"].iter().any(|all| whom.eq_ignore_ascii_case(all)) && trust {
+                settings.open_menu_for_everybody();
+            } else if !whom.is_empty() && trust {
+                let here = server::console(&Env::discover(settings.clone())).and_then(|c| c.players());
+                let known = trusted::known(&here.unwrap_or_default(), visits::list(&data).iter());
+                settings.trust(trusted::find(&known, &whom)?);
+            } else if !whom.is_empty() {
+                let id = trusted::find(&settings.trusted, &whom);
+                let id = id.map_err(|_| Error::other(format!("\"{whom}\" is not on the list.")))?.id;
+                settings.distrust(&id);
+            } else if !trust {
+                return Err(Error::other("usage: bsm distrust NAME"));
+            }
+            if !whom.is_empty() {
+                settings.save(&data)?;
+            }
+            if !settings.menu {
+                println!("The mod menu is switched off (bsm start --menu on).");
+            }
+            println!("Who can open the mod menu in the game: {}.", trusted::who(&settings));
+            for one in &settings.trusted {
+                println!("  {:<20} id {}", one.shown(), one.id);
+            }
+            if !settings.menu_players.is_empty() {
+                println!("  By name, which anybody can take: {}", settings.menu_players);
+            }
+            if !whom.is_empty() {
+                if background::is_looked_after(&data) {
+                    println!("Saved. A running server knows it in a few seconds.");
+                } else if trusted::tell(&Env::discover(settings))? {
+                    println!("Saved, and the server knows it.");
+                } else {
+                    println!("Saved.");
+                }
+            }
             Ok(0)
         }
         "say" => {

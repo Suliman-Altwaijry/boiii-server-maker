@@ -223,11 +223,7 @@ pub fn checks(env: &Env) -> Vec<Check> {
     let s = &env.settings;
     let mut extras = Vec::new();
     if s.menu {
-        extras.push(if s.menu_players.is_empty() {
-            "menu for everyone".to_string()
-        } else {
-            format!("menu for {}", s.menu_players)
-        });
+        extras.push(format!("menu for {}", crate::trusted::who(s)));
     }
     if s.god_all {
         extras.push("god mode for all".into());

@@ -55,14 +55,13 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str, announ
         return Err(Error::other("The remote console needs a password."));
     }
     let console_password = cfg_quote(console_password, "The remote console password")?;
-    let menu_players =
-        cfg_quote(&crate::settings::normalize_players(&s.menu_players), "The list of menu players")?;
+    let menu = crate::trusted::config_lines(s)?.join("\n");
     let on = |b: bool| if b { 1 } else { 0 };
     let workshop_id = sel.workshop_id();
     let rules = s.rules.config_lines()?;
     let script_options = format!(
         "set bsm_menu \"{}\"\n\
-         set bsm_menu_players {menu_players}\n\
+         {menu}\n\
          set bsm_god \"{}\"\n\
          set bsm_ammo \"{}\"\n\
          set bsm_start_points \"{}\"\n\

@@ -12,11 +12,12 @@ use std::net::Ipv4Addr;
 /// Lines taken from the end of each log.
 const LINES: usize = 80;
 /// Never put into a report, whatever they hold.
-const PRIVATE_SETTINGS: [&str; 8] = [
+const PRIVATE_SETTINGS: [&str; 9] = [
     "password",
     "steam_user",
     "playit_address",
     "menu_players",
+    "trusted",
     "server_name",
     "presets",
     "discord_webhook",
@@ -250,6 +251,7 @@ mod tests {
             steam_user: "samsaccount".into(),
             server_name: "Sams house".into(),
             menu_players: "Alex".into(),
+            trusted: vec![crate::trusted::Trusted { id: "11000010a2b3c4d".into(), name: "Nova".into() }],
             port: 27044,
             ..Default::default()
         };
@@ -279,6 +281,8 @@ mod tests {
             "samsaccount",
             "Sams house",
             "Alex",
+            "Nova",
+            "11000010a2b3c4d",
             "Moth",
             "51.235.8.110",
             "an older one",

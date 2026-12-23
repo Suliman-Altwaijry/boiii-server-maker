@@ -92,8 +92,8 @@ find it. "Show in BOIII's server list" (Friends page) keeps it out. A server
 that is not public, or that uses a tunnel, is never in the list.
 
 Strangers can join a public server without a password. Set a password, or
-leave the mod menu off: with the menu on and "Only for" empty, everyone can
-use every cheat, and a name on the list can be copied by a stranger.
+choose who may open the mod menu: at first, everyone can use every cheat.
+See "Who can open it" below.
 
 Somebody misbehaves? While the server runs, the Host page lists the players:
 "Kick" removes one, "Ban" also removes them whenever they come back ("Allow
@@ -313,8 +313,12 @@ Fly: switch it on, then hold SPRINT to move where you look. Fly and
 "Teleport to crosshair" can take you outside the map; the game normally
 kills players there, so both switch that off for you until you respawn.
 
-"Only for" limits the menu to the names you list (comma separated).
-Leave it empty and every player on the server can open it.
+Who can open it: everybody, or only people you choose. Press the key next to a
+player in the Players list (Host page), or pick them on the Mod menu page from
+those who have played here. They are known by the id of their game, so nobody
+gets in with a copied name. It counts at once, also while the server runs. A
+name that you type goes by the name only, and anybody can take that.
+Also: bsm trust NAME, bsm distrust NAME, bsm trust everybody
 
 The switches under "For every player, from the start" work without the
 menu: god mode, infinite ammo, all perks, insta-kill, double points, keep

@@ -33,8 +33,12 @@ pub struct Settings {
     pub mod_id: String,
     /// In-game mod menu (hold AIM and press MELEE).
     pub menu: bool,
-    /// Player names allowed to open the menu, separated by commas. Empty = everyone.
+    /// Only those in the next two lists may open it (see [`crate::trusted`]).
+    /// Always so if one of them has somebody in it.
+    pub menu_only: bool,
+    /// Player names, separated by commas.
     pub menu_players: String,
+    pub trusted: Vec<crate::trusted::Trusted>,
     /// God mode for every player.
     pub god_all: bool,
     /// Infinite ammo for every player.
@@ -120,6 +124,7 @@ pub struct Preset {
     pub map: String,
     pub mod_id: String,
     pub menu: bool,
+    pub menu_only: bool,
     pub menu_players: String,
     pub god_all: bool,
     pub ammo_all: bool,
@@ -171,6 +176,9 @@ impl Settings {
             port_forwarded: d.port_forwarded,
             // The running server is told at once.
             listed: d.listed,
+            menu_only: d.menu_only,
+            menu_players: d.menu_players,
+            trusted: d.trusted,
             presets: d.presets,
             continue_save: d.continue_save,
             discord_webhook: d.discord_webhook,
@@ -200,6 +208,7 @@ impl Settings {
             map: self.map.clone(),
             mod_id: self.mod_id.clone(),
             menu: self.menu,
+            menu_only: self.menu_only && self.trusted.is_empty(),
             menu_players: self.menu_players.clone(),
             god_all: self.god_all,
             ammo_all: self.ammo_all,
@@ -218,6 +227,7 @@ impl Settings {
         self.map = p.map.clone();
         self.mod_id = p.mod_id.clone();
         self.menu = p.menu;
+        self.menu_only = p.menu_only;
         self.menu_players = p.menu_players.clone();
         self.god_all = p.god_all;
         self.ammo_all = p.ammo_all;
@@ -262,7 +272,9 @@ impl Default for Settings {
             steam_user: String::new(),
             mod_id: String::new(),
             menu: false,
+            menu_only: false,
             menu_players: String::new(),
+            trusted: Vec::new(),
             god_all: false,
             ammo_all: false,
             start_points: 0,
@@ -445,6 +457,8 @@ impl Settings {
         self.map = self.map.trim().to_lowercase();
         self.mod_id = self.mod_id.trim().to_string();
         self.menu_players = normalize_players(&self.menu_players);
+        crate::trusted::clean(&mut self.trusted);
+        self.menu_only = !self.menu_is_for_everybody();
         self.start_points = self.start_points.min(10_000_000);
         if !crate::saves::valid_slot(self.continue_save.trim()) {
             self.continue_save.clear();

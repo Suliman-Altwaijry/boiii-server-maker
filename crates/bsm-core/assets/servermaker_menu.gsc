@@ -2,7 +2,12 @@
 //
 // Switched on by dvars that Boiii Server Maker writes into the server config:
 //   bsm_menu          1 = players can open the mod menu
-//   bsm_menu_players  lower-case player names separated by commas; empty = everyone
+//   bsm_menu_only     1 = only for the people in the next two; 0 = for everyone
+//   bsm_menu_players  lower-case player names separated by commas; ~ = a space
+//   bsm_trusted       how many people are let in by their id, whatever they call
+//                     themselves: bsm_trusted_1, _2 ... Each holds one id in all the
+//                     ways the game may write it, with | between them
+//   bsm_menu_change   anything new here: look again who may open the menu
 //   bsm_god           1 = every player is invulnerable
 //   bsm_ammo          1 = every player has infinite ammo
 //   bsm_start_points  points every player has at least when they first spawn
@@ -69,6 +74,10 @@ autoexec function main()
 
     level thread bsm_on_connect();
     level thread bsm_level_keep();
+    if (level.bsm_menu)
+    {
+        level thread bsm_list_changes();
+    }
     if (GetDvarInt("bsm_scoreboard") != 0)
     {
         level thread bsm_scoreboard();
@@ -223,9 +232,50 @@ bsm_player()
     // A loaded save may hold this player's points, weapons and perks.
     self thread bsm_apply_pending();
 
-    if (level.bsm_menu && self bsm_allowed())
+    self.bsm_on_list = level.bsm_menu && self bsm_allowed();
+    if (self.bsm_on_list)
     {
         self bsm_let_in();
+    }
+}
+
+// The host has changed in the window who may open the menu. Whoever that does
+// not concern stays as they are: they may have been let in, or out, in the game.
+bsm_list_changes()
+{
+    level endon("end_game");
+    last = GetDvarString("bsm_menu_change");
+    for (;;)
+    {
+        wait 1;
+        now = GetDvarString("bsm_menu_change");
+        if (now == last)
+        {
+            continue;
+        }
+        last = now;
+        players = GetPlayers();
+        foreach (player in players)
+        {
+            if (!isdefined(player.bsm_on_list))
+            {
+                continue;
+            }
+            on_list = player bsm_allowed();
+            if (on_list == player.bsm_on_list)
+            {
+                continue;
+            }
+            player.bsm_on_list = on_list;
+            if (on_list)
+            {
+                player bsm_let_in();
+            }
+            else
+            {
+                player bsm_shut_out();
+            }
+        }
     }
 }
 
@@ -253,16 +303,39 @@ bsm_shut_out()
 
 bsm_allowed()
 {
-    list = ToLower(GetDvarString("bsm_menu_players"));
-    if (list == "")
+    if (GetDvarInt("bsm_menu_only") == 0)
     {
         return true;
     }
-    me = ToLower(self.name);
-    names = StrTok(list, ",");
+    // BOIII has checked the id when they joined. A name can be anybody's.
+    id = ToLower("" + self GetXuid());
+    other = ToLower("" + self GetXuid(1));
+    count = GetDvarInt("bsm_trusted");
+    for (i = 1; i <= count; i++)
+    {
+        forms = StrTok(GetDvarString("bsm_trusted_" + i), "|");
+        foreach (form in forms)
+        {
+            if (form == id || form == other)
+            {
+                return true;
+            }
+        }
+    }
+    me = "";
+    words = StrTok(ToLower(self.name), " ");
+    foreach (word in words)
+    {
+        if (me != "")
+        {
+            me = me + "~";
+        }
+        me = me + word;
+    }
+    names = StrTok(ToLower(GetDvarString("bsm_menu_players")), ",");
     foreach (name in names)
     {
-        if (name == me)
+        if (name != "" && name == me)
         {
             return true;
         }

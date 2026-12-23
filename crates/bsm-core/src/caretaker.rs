@@ -18,7 +18,7 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room, vpn};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room, trusted, vpn};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -82,6 +82,8 @@ pub struct Caretaker {
     vpn: vpn::Watch,
     /// The last try to change whether BOIII's server list is told.
     list_tried: Option<Instant>,
+    /// The same for who may open the mod menu.
+    menu_tried: Option<Instant>,
     players: PlayerWatch,
     pilot: Autopilot,
     opener: Opener,
@@ -184,6 +186,7 @@ impl Caretaker {
         }
         self.keep_port_open(env, status, open, log);
         self.keep_the_list_right(env, status, log);
+        self.keep_the_menu_right(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
         self.see_who_left(env, log);
@@ -391,6 +394,23 @@ impl Caretaker {
             } else {
                 "BOIII's server list is not told about the server any more, and forgets it after a while."
             });
+        }
+    }
+
+    /// Who may open the mod menu counts at once, without a restart.
+    fn keep_the_menu_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        let running = status.managed && status.state == State::Running;
+        if !running || trusted::news(env).is_none() {
+            self.menu_tried = None;
+            return;
+        }
+        let now = Instant::now();
+        if self.menu_tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        self.menu_tried = Some(now);
+        if trusted::tell(env).is_ok_and(|told| told) {
+            log(&format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings)));
         }
     }
 
@@ -914,6 +934,7 @@ mod tests {
             log: PathBuf::new(),
             console_password: String::new(),
             announced: false,
+            menu: Vec::new(),
             round: None,
             mended: None,
             since: None,
