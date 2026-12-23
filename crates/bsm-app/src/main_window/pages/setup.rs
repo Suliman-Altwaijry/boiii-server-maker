@@ -4,9 +4,10 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::next_step::Step;
 use bsm_core::saves;
 use bsm_core::server::{Check, CheckState};
-use bsm_core::steam::ServerTool;
+use bsm_core::steam::{Install, APP_BO3};
 use bsm_core::update;
 use eframe::egui::{self, RichText};
 
@@ -15,6 +16,8 @@ const REPAIR_HINT: &str = "Compares every game file with its source and replaces
 
 const SERVER_TOOL: &str =
     "The free Steam tool \"Call of Duty: Black Ops III - Unranked Dedicated Server\". Needed once.";
+
+const STEAM_PAGE: &str = "https://store.steampowered.com/about/";
 
 const EASIEST: &str = "Easiest. This window tells you when Steam has finished.";
 
@@ -39,6 +42,7 @@ fn check_badge(state: CheckState) -> (char, egui::Color32, &'static str) {
     match state {
         CheckState::Ok => (icons::DONE, GOOD, "OK"),
         CheckState::Todo => (icons::TODO, ACCENT, "Setup does it"),
+        CheckState::Coming => (icons::DOWNLOAD, ACCENT, "Steam does it"),
         CheckState::Missing => (icons::ERROR, BAD, "Needs you"),
         CheckState::Info => (icons::INFO, MUTED, "Info"),
     }
@@ -51,6 +55,9 @@ fn path_label(ui: &mut egui::Ui, text: String) {
 
 impl App {
     pub(crate) fn setup_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if let Some(step) = self.discovery.next.filter(|_| self.discovered) {
+            card(ui, icons::CONTINUE, "Next step", |ui| self.next_step_card(ui, step, actions));
+        }
         card(ui, icons::DONE, "Checklist", |ui| self.checklist_card(ui, actions));
         if !self.changes.is_empty() {
             card(ui, icons::HISTORY, "Last changes", |ui| self.changes_card(ui, actions));
@@ -58,6 +65,68 @@ impl App {
         card(ui, icons::DOWNLOAD, "Server files", |ui| self.server_files_card(ui, actions));
         card(ui, icons::FOLDER, "Folders", |ui| self.folders_card(ui, actions));
         card(ui, icons::REFRESH, "New versions of this app", |ui| self.update_card(ui, actions));
+    }
+
+    /// The first thing that is missing, and the button for it.
+    fn next_step_card(&mut self, ui: &mut egui::Ui, step: Step, actions: &mut Vec<Action>) {
+        ui.label(RichText::new(step.title()).size(16.0).strong().color(egui::Color32::WHITE));
+        muted(ui, step.text());
+        // The way for people without Steam is shown further down.
+        let meanwhile = step == Step::GameComes
+            && self.discovery.steam.client
+            && self.discovery.steam.tool == Install::NotThere;
+        if meanwhile {
+            muted(ui, "The server files, a free tool of about 5 GB, can come at the same time.");
+        }
+        if step != Step::Setup {
+            muted(ui, "This window notices by itself when it is done.");
+        }
+        ui.add_space(6.0);
+        let idle = self.busy.is_none();
+        let main =
+            |ui: &mut egui::Ui, icon, label| big_button(ui, icon, label, ACCENT_BUTTON, idle).clicked();
+        ui.horizontal(|ui| {
+            match step {
+                Step::Steam if main(ui, icons::OPEN, "Open Steam's website") => {
+                    actions.push(Action::OpenUrl(STEAM_PAGE.into()));
+                }
+                Step::Game if main(ui, icons::DOWNLOAD, "Install in Steam") => {
+                    actions.push(Action::OpenUrl(format!("steam://install/{APP_BO3}")));
+                }
+                Step::ServerFiles if main(ui, icons::DOWNLOAD, "Install through Steam") => {
+                    actions.push(Action::SteamInstall);
+                }
+                Step::Zombies if main(ui, icons::OPEN, "Open its properties") => {
+                    actions.push(Action::OpenUrl(format!("steam://gameproperties/{APP_BO3}")));
+                }
+                Step::GameComes if meanwhile && main(ui, icons::DOWNLOAD, "Get the server files too") => {
+                    actions.push(Action::SteamInstall);
+                }
+                Step::Setup if main(ui, icons::SETUP, "Run setup") => actions.push(Action::Setup),
+                Step::Steamcmd => self.steamcmd_row(ui, actions),
+                _ => {}
+            }
+            if step.is_waiting() && button(ui, icons::DOWNLOAD, "Steam's downloads").clicked() {
+                actions.push(Action::OpenUrl("steam://open/downloads".into()));
+            }
+            if matches!(step, Step::Steam | Step::Game) {
+                let hint = "For a copy of the game that Steam does not know of on this PC.";
+                let choose = button_if(ui, idle, icons::FOLDER, "Choose the game's folder");
+                if choose.on_hover_text(hint).clicked() {
+                    actions.push(Action::PickGameDir);
+                }
+            }
+        });
+    }
+
+    fn steamcmd_row(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let login = egui::TextEdit::singleline(&mut self.settings.steam_user)
+            .desired_width(220.0)
+            .hint_text(example("Steam login name"));
+        named(ui.add(login), "Steam login name");
+        if button_if(ui, self.busy.is_none(), icons::CONSOLE, "Download with steamcmd").clicked() {
+            actions.push(Action::Steamcmd);
+        }
     }
 
     /// What was changed in the settings, to set one of it back.
@@ -142,7 +211,12 @@ impl App {
 
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if big_button(ui, icons::SETUP, "Run setup", ACCENT_BUTTON, idle).clicked() {
+            // On a new PC it is the last step, with its own button above.
+            let setup = match self.discovery.next {
+                None => big_button(ui, icons::SETUP, "Run setup", ACCENT_BUTTON, idle),
+                Some(_) => button_if(ui, idle, icons::SETUP, "Run setup"),
+            };
+            if setup.clicked() {
                 actions.push(Action::Setup);
             }
             let again = button_if(ui, idle, icons::REFRESH, "Check again");
@@ -170,7 +244,7 @@ impl App {
 
     fn server_files_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
-        let installing = self.discovery.tool == ServerTool::Installing;
+        let installing = self.discovery.steam.tool == Install::Installing;
         muted(ui, SERVER_TOOL);
         ui.horizontal(|ui| {
             if button_if(ui, idle, icons::DOWNLOAD, "Install through Steam").clicked() {
@@ -181,15 +255,7 @@ impl App {
 
         ui.separator();
         muted(ui, STEAMCMD_HINT);
-        ui.horizontal(|ui| {
-            let login = egui::TextEdit::singleline(&mut self.settings.steam_user)
-                .desired_width(220.0)
-                .hint_text(example("Steam login name"));
-            named(ui.add(login), "Steam login name");
-            if button_if(ui, idle, icons::CONSOLE, "Download with steamcmd").clicked() {
-                actions.push(Action::Steamcmd);
-            }
-        });
+        ui.horizontal(|ui| self.steamcmd_row(ui, actions));
     }
 
     fn folders_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

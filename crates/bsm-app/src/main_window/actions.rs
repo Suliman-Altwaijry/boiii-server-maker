@@ -234,8 +234,10 @@ impl App {
                 let (public, wake) = (self.wants_public, ctx.clone());
                 let title = if public { "Go public" } else { "Start server" };
                 self.run_job(ctx, title, move |env, log, tx| {
-                    if !ask(tx, &wake, "The server files are here", FILES_HERE.into(), title) {
-                        log(&format!("The server files are here. \"{title}\" goes on from there."));
+                    if !ask(tx, &wake, "Everything is here", FILES_HERE.into(), title) {
+                        log(&format!(
+                            "Everything that was missing is on this PC. \"{title}\" goes on from there."
+                        ));
                         return Ok(());
                     }
                     if public {

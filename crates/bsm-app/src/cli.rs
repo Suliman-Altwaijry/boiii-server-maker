@@ -7,9 +7,11 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
 use bsm_core::hours::Clock;
 use bsm_core::joining::{self, Reach};
+use bsm_core::next_step::Step;
 use bsm_core::server::live::{self, in_words};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
+use bsm_core::steam::APP_BO3_SERVER;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
     phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, trusted,
@@ -358,7 +360,18 @@ fn print_status(env: &Env) -> State {
     }
     println!("Data folder:   {}", env.data_dir.display());
     println!("Server folder: {}", env.server_dir.display());
-    println!("{}", server::format_checks(&server::checks(env)));
+    let checks = server::checks(env);
+    println!("{}", server::format_checks(&checks));
+    if let (_, Some(step)) = Step::first(env, &checks) {
+        println!("Next step: {}. {}", step.title(), step.text());
+        match step {
+            Step::Setup => println!("  bsm setup"),
+            Step::ServerFiles => println!("  Install it in Steam: steam://install/{APP_BO3_SERVER}"),
+            Step::Steamcmd => println!("  bsm fetch-server --steam-user YOUR_STEAM_LOGIN"),
+            _ => {}
+        }
+        println!();
+    }
     let st = server::status(env);
     for out in left_out::describe(&left_out::list(&env.data_dir, &env.settings)) {
         println!("{out}");

@@ -4,6 +4,7 @@
 
 **New**
 
+- **The next step, with its button.** On a new PC, the Setup page showed a list with four red lines, and nobody could see where to begin. Now it starts with the one thing that comes next: get Steam, install the game, switch on its Zombies files, get the server files, or run setup. The window looks every few seconds whether Steam is done and goes on to the next step by itself. `bsm status` says the same. A game that Steam is still installing no longer counts as "OK", a game without Zombies is told before setup fails on it, and the window asks to start the server only when everything is there, not already when the server files are.
 - **A warning when strangers could cheat.** Going public always asked first when there was no password and the mod menu opened for everybody. But a password can also be taken away later, while the server is public. Now the window, `bsm status` and the phone page say so, and **Set a password** puts one into the running game at once, without anybody being dropped.
 - **`bsm restart`** stops the server and starts it again with the options you give it. A public server stays public.
 - **Updates with one click.** The button that says a newer version is out now installs it: it fetches the setup program from this project's release page, runs it only if its checksum is the one that GitHub names, and the window opens again as the new version. Settings stay, and a running server goes on. Also `bsm update install`. A portable copy opens the page, as before.

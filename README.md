@@ -31,7 +31,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **5 to 8 players** | More than the game's four, with a script on the server. Players need no mod. |
 | **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands, a vote for the next map and more, all on the server. |
 | **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
-| **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. Gets missing server files through Steam or SteamCMD. |
+| **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. On a new PC, the Setup page shows the one step that comes next, with its button. Gets missing server files through Steam or SteamCMD. |
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |

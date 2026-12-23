@@ -122,8 +122,8 @@ Friends     The invite, a message for friends who have never joined, "Go
 Automation  Opening hours, daily restart, stop when empty, messages in the
             game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
-Setup       The checklist, Run setup, Repair files, getting the server files,
-            and the folders.
+Setup       What to do next on a new PC, the checklist, Run setup, Repair
+            files, getting the server files, and the folders.
 Log         What the program did, and a line for commands to the server.
             "Copy problem report" puts what a helper needs to know on the
             clipboard, without passwords, account names and internet
@@ -481,10 +481,10 @@ Updating
 --------
 Press the button that says a newer version is out: see "New versions of this
 program" above. Or run the new BoiiiServerMakerSetup.exe yourself; there you
-can also choose another folder, to move the program. The program may stay open: setup closes
-it and opens the new version. A server that is running keeps running, and your
-settings, server folder and scores are kept. If a file cannot be replaced, the
-old version stays complete.
+can also choose another folder, to move the program. The program may stay
+open: setup closes it and opens the new version. A server that is running
+keeps running, and your settings, server folder and scores are kept. If a file
+cannot be replaced, the old version stays complete.
 
 Removing it
 -----------

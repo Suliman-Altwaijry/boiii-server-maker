@@ -14,14 +14,14 @@ use bsm_core::icon::needs_the_host;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::next_step::{Look, Step};
 use bsm_core::phone::{self, Reach};
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::server::live::{self, Running};
-use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
+use bsm_core::server::{self, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
-use bsm_core::steam::ServerTool;
 use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
@@ -87,10 +87,10 @@ pub enum Message {
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
     Addresses(Vec<net::Addr>),
-    /// How far Steam is with the server files.
-    Tool(ServerTool),
-    /// The server files have come.
+    /// steamcmd has fetched the server files.
     FilesCame,
+    /// How far Steam is now with what is missing, and how far it was before.
+    Steam(Look, Option<Look>),
     /// A job failed; shown as a dialog and logged.
     Error(String),
     /// A notice with a title, shown as a dialog.
@@ -132,10 +132,7 @@ pub fn scan_pc(settings: Settings) -> Discovery {
     let env = Env::discover(settings);
     let checks = server::checks(&env);
     let content = env.content();
-    let ready = checks
-        .iter()
-        .filter(|c| matches!(c.name, "Server files" | "BOIII client" | "Zombies files"))
-        .all(|c| c.state == CheckState::Ok);
+    let (steam, next) = Step::first(&env, &checks);
     Discovery {
         checks,
         maps: content.maps,
@@ -144,10 +141,17 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         by_hand: script_mods::placed_by_hand(&env.server_dir),
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
-        ready,
-        server_files: env.has_server_files(),
-        tool: ServerTool::find(&env.libraries),
+        ready: next.is_none(),
+        next,
+        steam,
     }
+}
+
+/// What the look at Steam needs to know while files are missing.
+#[derive(Clone)]
+pub struct Wanted {
+    /// The game's folder, if there is one.
+    game_dir: Option<PathBuf>,
 }
 
 /// The Log tab keeps at most this many lines.
@@ -415,29 +419,38 @@ impl App {
         });
     }
 
-    /// While the server files are missing: looks whether Steam has them now.
+    /// While files are missing: looks whether Steam has them now.
     pub(crate) fn start_steam_look(&self, ctx: egui::Context) {
-        let (tx, needs_files) = (self.tx.clone(), self.needs_files.clone());
+        let (tx, waiting) = (self.tx.clone(), self.waiting.clone());
         std::thread::spawn(move || {
             let mut before = None;
             loop {
                 std::thread::sleep(Duration::from_secs(3));
-                if !needs_files.load(Ordering::Relaxed) {
+                let wanted = waiting.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let Some(Wanted { game_dir }) = wanted else {
                     before = None;
                     continue;
-                }
-                let Ok(tool) = crash::contained(ServerTool::look) else { continue };
-                if before == Some(tool) {
+                };
+                let Ok(now) = crash::contained(|| Look::now(game_dir.as_deref())) else { continue };
+                if before == Some(now) {
                     continue;
                 }
-                let news = if tool.has_come(before) { Message::FilesCame } else { Message::Tool(tool) };
-                before = Some(tool);
-                if tx.send(news).is_err() {
+                if tx.send(Message::Steam(now, before.replace(now))).is_err() {
                     return; // the window is gone
                 }
                 ctx.request_repaint();
             }
         });
+    }
+
+    fn files_have_come(&mut self) {
+        call_for_attention(self.window);
+        // Somebody who read that the files are missing, and went to Steam, has
+        // left that notice open.
+        if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
+            self.dialog = None;
+        }
+        self.files_came = true;
     }
 
     /// Reads what the server writes, while the Log page shows it.
@@ -554,7 +567,9 @@ impl App {
                         self.tab = Tab::Setup;
                     }
                     self.discovered = true;
-                    self.needs_files.store(!discovery.server_files, Ordering::Relaxed);
+                    self.files_came &= !discovery.ready;
+                    *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) =
+                        (!discovery.ready).then(|| Wanted { game_dir: discovery.game_dir.clone() });
                     self.discovery = discovery;
                 }
                 Message::Status(status) => {
@@ -625,21 +640,18 @@ impl App {
                     self.dialog =
                         Some(Dialog { title, text, yes, no: Some(no), cancel: false, reply: Some(reply) });
                 }
-                Message::Tool(tool) if tool == self.discovery.tool => {}
-                // The checklist says how far it is.
-                Message::Tool(tool) => {
-                    self.discovery.tool = tool;
-                    self.refresh(ctx);
-                }
-                Message::FilesCame => {
-                    call_for_attention(self.window);
-                    // Somebody who read that the files are missing, and went to
-                    // Steam, has left that notice open.
-                    if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
-                        self.dialog = None;
+                Message::FilesCame => self.files_have_come(),
+                Message::Steam(now, before) => {
+                    if now.has_come(before) {
+                        self.files_have_come();
                     }
-                    self.files_came = true;
-                    self.refresh(ctx);
+                    if now.game_has_come(before) {
+                        self.toast("Steam has finished installing Black Ops III");
+                    }
+                    // The next step and the checklist say how far it is.
+                    if now != self.discovery.steam {
+                        self.refresh(ctx);
+                    }
                 }
                 Message::Clipboard(text) => ctx.copy_text(text),
                 Message::NetFindings(findings) => {

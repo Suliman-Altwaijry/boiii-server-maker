@@ -9,6 +9,8 @@ pub enum CheckState {
     Todo,
     /// Needs the user (install something, choose a folder).
     Missing,
+    /// Steam is at it.
+    Coming,
     Info,
 }
 
@@ -39,6 +41,11 @@ pub(super) fn list_zm_files(zone: &Path) -> Vec<String> {
 
 pub(super) fn missing_required(zone: &Path) -> Vec<&'static str> {
     ZM_REQUIRED.iter().copied().filter(|f| !zone.join(f).is_file()).collect()
+}
+
+/// The Zombies files that every map needs are in this folder of the game or the server.
+pub fn has_zombies(folder: &Path) -> bool {
+    missing_required(&folder.join("zone")).is_empty()
 }
 
 /// Official Zombies maps whose files are in `zone`, as (name, title).
@@ -75,7 +82,13 @@ pub fn checks(env: &Env) -> Vec<Check> {
         },
     });
 
+    let game_comes = steam::unfinished_app(&env.libraries, steam::APP_BO3).is_some();
     out.push(match &env.game_dir {
+        _ if game_comes => Check {
+            name: "Black Ops III",
+            state: Coming,
+            detail: "Steam has not finished installing it yet (see Downloads in Steam)".into(),
+        },
         Some(g) => Check { name: "Black Ops III", state: Ok, detail: g.display().to_string() },
         None => Check {
             name: "Black Ops III",
@@ -96,7 +109,7 @@ pub fn checks(env: &Env) -> Vec<Check> {
     } else if steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER).is_some() {
         Check {
             name: "Server files",
-            state: Todo,
+            state: Coming,
             detail: "Steam has not finished installing them yet (see Downloads in Steam)".into(),
         }
     } else if let Some(s) = &env.steam_server_dir {
@@ -156,7 +169,14 @@ pub fn checks(env: &Env) -> Vec<Check> {
                 if maps.is_empty() { "none".into() } else { maps.join(", ") }
             ),
         }
-    } else if env.game_dir.is_some() {
+    } else if env.game_dir.as_ref().is_some_and(|game| !game_comes && !has_zombies(game)) {
+        Check {
+            name: "Zombies files",
+            state: Missing,
+            detail: "not in your Black Ops III. Switch Zombies on in the game's properties in Steam (DLC)."
+                .into(),
+        }
+    } else if game_comes || env.game_dir.is_some() {
         Check {
             name: "Zombies files",
             state: Todo,
@@ -281,6 +301,7 @@ pub fn format_checks(checks: &[Check]) -> String {
             let mark = match c.state {
                 CheckState::Ok => "[ OK ]",
                 CheckState::Todo => "[todo]",
+                CheckState::Coming => "[wait]",
                 CheckState::Missing => "[ !! ]",
                 CheckState::Info => "[info]",
             };

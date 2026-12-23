@@ -35,6 +35,7 @@ mod natpmp;
 pub mod net;
 pub mod netcheck;
 pub mod newer;
+pub mod next_step;
 pub mod paths;
 pub mod payload;
 pub mod phone;

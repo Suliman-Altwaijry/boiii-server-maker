@@ -25,7 +25,7 @@ mod thumbs;
 mod widgets;
 
 use actions::Action;
-use background::Message;
+use background::{Message, Wanted};
 use bsm_core::changes::{self, Change};
 use bsm_core::content::{Item, Needed};
 use bsm_core::departures::Departure;
@@ -34,6 +34,7 @@ use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::next_step::{Look, Step};
 use bsm_core::phone::Reach as PhoneReach;
 use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
@@ -45,7 +46,6 @@ use bsm_core::server::live::Running;
 use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
-use bsm_core::steam::ServerTool;
 use bsm_core::visits::Visit;
 use bsm_core::{
     autostart, content, crash, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
@@ -93,10 +93,10 @@ struct Discovery {
     game_dir: Option<PathBuf>,
     /// Server files, client and Zombies files are in place.
     ready: bool,
-    /// The server files alone are.
-    server_files: bool,
-    /// How far Steam is with them.
-    tool: ServerTool,
+    /// What to do first if they are not.
+    next: Option<Step>,
+    /// How far Steam is with what a server needs.
+    steam: Look,
 }
 
 impl Discovery {
@@ -325,8 +325,8 @@ struct App {
     /// Actions named on the command line (`--do start`), carried out once the window is ready.
     queued: Vec<String>,
     /// Tells the watcher that the server files are not on this PC yet.
-    needs_files: Arc<AtomicBool>,
-    /// They have come since: time to go on.
+    waiting: Arc<Mutex<Option<Wanted>>>,
+    /// Some have come since: time to go on when there is nothing more to get.
     files_came: bool,
     /// What the server files were needed for: Go public, and not Start server.
     wants_public: bool,
@@ -445,7 +445,7 @@ impl App {
                 let args: Vec<String> = std::env::args().collect();
                 args.windows(2).filter(|w| w[0] == "--do").map(|w| w[1].to_lowercase()).collect()
             },
-            needs_files: Arc::default(),
+            waiting: Arc::default(),
             files_came: false,
             wants_public: false,
         };
@@ -651,9 +651,12 @@ impl App {
     /// for shortcuts and scripts. Runs one queued action whenever the window is idle.
     fn run_queued_action(&mut self, ctx: &egui::Context) {
         let idle = self.discovered && self.busy.is_none() && self.dialog.is_none();
-        if idle && std::mem::take(&mut self.files_came) && !self.running() {
-            self.perform(ctx, Action::GoOn);
-            return;
+        if idle && self.files_came && self.discovery.next == Some(Step::Setup) {
+            self.files_came = false;
+            if !self.running() {
+                self.perform(ctx, Action::GoOn);
+                return;
+            }
         }
         if !idle || self.queued.is_empty() {
             return;
