@@ -745,6 +745,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             current.pid.unwrap_or(0)
         )));
     }
+    let _turn = servers::turn_to_start(&env.data_dir, log);
     end_broken_update(env, log);
     if client_is_gone(env) {
         return Err(antivirus::gone(&env.client_exe()));

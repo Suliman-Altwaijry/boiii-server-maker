@@ -6,7 +6,7 @@
 
 use crate::backup;
 use crate::error::{io_ctx, Error, Result};
-use crate::fsutil::size_text;
+use crate::fsutil::{self, size_text};
 use crate::server::{self, Env, State};
 use crate::settings::Settings;
 use crate::{autopilot, autostart, background, paths, proc};
@@ -139,6 +139,18 @@ pub(crate) fn own_port(first: &Path, data_dir: &Path, wanted: &[u16], of: fn(&Se
     let taken: Vec<u16> = others_of(first, data_dir).map(|other| of(&other.settings)).collect();
     let next = wanted[0]..=u16::MAX;
     wanted.iter().copied().chain(next).find(|port| !taken.contains(port)).unwrap_or(wanted[0])
+}
+
+/// Longer than a start takes, also when BOIII gets a new version of itself.
+const START_TIME: Duration = Duration::from_secs(330);
+
+/// The servers of a PC start one after the other, for as long as this is held.
+/// At its start BOIII brings the files up to date that all of them use, with
+/// nothing that keeps two from writing the same one; and it takes its port
+/// only some seconds later, so until then that looks free.
+pub(crate) fn turn_to_start(data_dir: &Path, log: &dyn Fn(&str)) -> Option<fs::File> {
+    let waits = || log("Another server of this PC is starting. This one waits until that is done.");
+    fsutil::open_in_turn(&first_of(data_dir).join("start.lock"), START_TIME, &waits)
 }
 
 /// Their game ports, whether they run or not.

@@ -523,6 +523,7 @@ pub fn run_setup(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()
     install_scripts(env, log)?;
     write_config(env, &sel, log)?;
     if opts.download_client {
+        let _turn = boiii_files::missing(&env.boiii_dir).then(|| servers::turn_to_start(&env.data_dir, log));
         // The next start tries again, and cannot go on without.
         if let Err(e) = fetch_boiii_files(env, log) {
             log(&format!("Note: {e}"));

@@ -1692,6 +1692,23 @@ fn a_stop_waits_for_the_start_of_another_program() {
 }
 
 #[test]
+fn servers_of_one_pc_start_one_after_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().to_path_buf();
+    let theirs = crate::servers::turn_to_start(&first, &|line| panic!("nobody else starts: {line}")).unwrap();
+    let ours = std::thread::spawn(move || {
+        let (began, said) = (Instant::now(), std::cell::RefCell::new(Vec::new()));
+        let turn = crate::servers::turn_to_start(&first, &|line| said.borrow_mut().push(line.to_string()));
+        (turn.is_some(), began.elapsed(), said.into_inner())
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    drop(theirs);
+    let (has_it, waited, said) = ours.join().unwrap();
+    assert!(has_it && waited >= Duration::from_millis(500), "{waited:?}");
+    assert_eq!(said.len(), 1, "once, however long it takes: {said:?}");
+}
+
+#[test]
 fn a_map_that_never_comes_up_is_explained() {
     let minutes = |n: u64| Duration::from_secs(n * 60);
     let loading = Status {

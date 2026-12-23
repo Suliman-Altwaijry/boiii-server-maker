@@ -41,17 +41,26 @@ pub struct Alone {
 /// Waits for the turn: `here` stands for this program, the file for all.
 pub fn one_at_a_time(here: &'static Mutex<()>, lock_file: &Path) -> Alone {
     let here = here.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let deadline = Instant::now() + OTHERS_TURN;
-    let file = loop {
-        match open_alone(lock_file) {
-            Ok(file) => break Some(file),
+    Alone { _file: open_in_turn(lock_file, OTHERS_TURN, &|| {}), _here: here }
+}
+
+/// Opens the file alone as soon as nobody else has it. None: go on without
+/// it, after `patience`. `waits` is called if there is somebody to wait for.
+pub fn open_in_turn(path: &Path, patience: Duration, waits: &dyn Fn()) -> Option<fs::File> {
+    let deadline = Instant::now() + patience;
+    let mut said = false;
+    loop {
+        match open_alone(path) {
+            Ok(file) => return Some(file),
             Err(e) if in_use(&e) && Instant::now() < deadline => {
+                if !std::mem::replace(&mut said, true) {
+                    waits();
+                }
                 std::thread::sleep(Duration::from_millis(200));
             }
-            Err(_) => break None,
+            Err(_) => return None,
         }
-    };
-    Alone { _file: file, _here: here }
+    }
 }
 
 /// True if a file could not be opened because another program has it open.
