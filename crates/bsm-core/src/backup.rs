@@ -35,8 +35,9 @@ pub const KEEP_IT: &str =
 /// that costs nothing to make anew.
 const DATA: [&str; 4] = ["banned.json", "scores.json", "visits.json", "discord.json"];
 
-/// Nothing in it is as big, however long the server is there.
-const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// Nothing in it is as big, however long the server is there. What is above
+/// that is neither written nor read.
+const MOST_BYTES: u64 = 256 * 1024 * 1024;
 const MOST_FILES: usize = 20_000;
 
 /// So many are kept of the state before a backup was taken back.
@@ -153,6 +154,9 @@ impl Backup {
     fn write(&self) -> Result<Vec<u8>> {
         let mut files = self.files()?;
         files.insert(1, ("READ ME.txt".into(), README.into()));
+        if let Some(why) = too_big(&files, MOST_BYTES) {
+            return Err(Error::Other(why));
+        }
         let failed = |e: zip::result::ZipError| Error::Other(format!("The backup cannot be written: {e}"));
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, bytes) in files {
@@ -160,6 +164,23 @@ impl Backup {
             zip.write_all(&bytes).map_err(|e| Error::Other(e.to_string()))?;
         }
         Ok(zip.finish().map_err(failed)?.into_inner())
+    }
+
+    /// Whether all of it can be taken back from that file. A server that is
+    /// removed, or an older backup, is deleted because there is this one.
+    fn check(&self, file: &Path) -> Result<()> {
+        // The settings are read as this version would use them.
+        let all = |backup: &Backup| -> Result<Vec<(String, Vec<u8>)>> {
+            let files = backup.files()?.into_iter();
+            Ok(files.filter(|(name, _)| !name.ends_with("settings.json")).collect())
+        };
+        match Backup::read(file).and_then(|found| Ok(all(&found)? == all(self)?)) {
+            Ok(true) => Ok(()),
+            _ => Err(Error::other(
+                "The backup was written, but not all of it could be read again, so it was not kept. Try once \
+                 more, or save it on another drive.",
+            )),
+        }
     }
 
     /// Reads all of it, before anything is changed.
@@ -170,7 +191,10 @@ impl Backup {
             zip::ZipArchive::new(io_ctx(fs::File::open(file), "open", file)?).map_err(|_| no_backup())?;
         let mut backup = Backup::default();
         let mut room = MOST_BYTES;
-        for i in 0..zip.len().min(MOST_FILES) {
+        if zip.len() > MOST_FILES {
+            return Err(no_backup());
+        }
+        for i in 0..zip.len() {
             let entry = zip.by_index(i).map_err(|_| no_backup())?;
             let Some(rel) = entry.enclosed_name().filter(|_| !entry.is_dir()) else { continue };
             let mut bytes = Vec::new();
@@ -272,6 +296,18 @@ impl Backup {
     }
 }
 
+fn too_big(files: &[(String, Vec<u8>)], most: u64) -> Option<String> {
+    let bytes: u64 = files.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+    (bytes > most || files.len() > MOST_FILES).then(|| {
+        format!(
+            "This is too much for a backup: {} files with {}. Nearly all of that are script mods. Remove those \
+             you do not use on the Mods page, and try again.",
+            files.len(),
+            fsutil::size_text(bytes)
+        )
+    })
+}
+
 fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
     match fsutil::read(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -287,7 +323,7 @@ pub fn file_name() -> String {
 }
 
 /// Writes a backup of all that is there. An older one is replaced only when
-/// the new one is complete.
+/// the new one is complete and can be read.
 pub fn make(env: &Env, to: &Path) -> Result<Backup> {
     let backup = Backup::of(env)?;
     let bytes = backup.write()?;
@@ -297,8 +333,11 @@ pub fn make(env: &Env, to: &Path) -> Result<Backup> {
     let mut part = to.as_os_str().to_owned();
     part.push(".part");
     let part = PathBuf::from(part);
-    let written = io_ctx(fs::write(&part, bytes), "write", &part)
-        .and_then(|()| io_ctx(fs::rename(&part, to), "write", to));
+    let written = io_ctx(fs::write(&part, bytes), "write", &part).and_then(|()| {
+        fsutil::flush_to_disk(&part);
+        backup.check(&part)?;
+        io_ctx(fsutil::replace(&part, to), "write", to)
+    });
     if written.is_err() {
         let _ = fs::remove_file(&part);
     }
@@ -553,6 +592,32 @@ mod tests {
         let before = Settings::load(&modded.data_dir);
         restore(&new, &backup, &|_| {}).unwrap();
         assert_eq!(Settings::load(&modded.data_dir), before);
+    }
+
+    #[test]
+    fn only_a_backup_that_can_be_read_again_is_one() {
+        let (tmp, env) = old_pc();
+        let file = tmp.path().join("all.zip");
+        let now = make(&env, &file).unwrap();
+        now.check(&file).unwrap();
+        // One that lacks something, and one that is damaged.
+        let script = tmp.path().join("more.gsc");
+        fs::write(&script, "init(){}").unwrap();
+        script_mods::import(&env.data_dir, &script).unwrap();
+        let later = Backup::of(&env).unwrap();
+        assert!(later.check(&file).is_err());
+        let mut bytes = fs::read(&file).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle..middle + 40].fill(0);
+        let damaged = tmp.path().join("damaged.zip");
+        fs::write(&damaged, bytes).unwrap();
+        assert!(now.check(&damaged).unwrap_err().to_string().contains("not kept"));
+
+        let files = later.files().unwrap();
+        assert_eq!(too_big(&files, MOST_BYTES), None);
+        assert!(too_big(&files, 100).unwrap().contains("Remove those you do not use"));
+        let many = vec![(String::new(), Vec::new()); MOST_FILES + 1];
+        assert!(too_big(&many, MOST_BYTES).is_some());
     }
 
     fn zip_of(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
