@@ -20,6 +20,9 @@ const NOBODY_AT_HOME: &str =
     "Nobody is in the game right now. \"Copy invite\" gives you the command for players at \
     home. For friends on the internet, press \"Go public\" first.";
 
+const GIVE_BACK_HINT: &str = "Who drops out and joins the same game again has their points, weapons \
+    and perks. Also on the Game rules page.";
+
 /// Somebody who left longer ago, in seconds, is not shown any more.
 const LATELY: u64 = 3600;
 
@@ -132,10 +135,12 @@ impl App {
     }
 
     /// The last ones, so that nobody has to guess where a player went.
-    fn who_left(&self, ui: &mut egui::Ui) {
+    fn who_left(&mut self, ui: &mut egui::Ui) {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) - LATELY;
         let lately = self.departures.iter().rev().filter(|gone| gone.when > since);
+        let mut dropped_out = false;
         for gone in lately.take(3) {
+            dropped_out |= gone.why.is_some();
             let (icon, color) =
                 if gone.why.is_some() { (icons::WARNING, WARN) } else { (icons::INFO, MUTED) };
             ui.horizontal_top(|ui| {
@@ -143,6 +148,15 @@ impl App {
                 let when = autopilot::moment(gone.when);
                 muted_beside(ui, &format!("{} ({})", gone.explain(), when.trim_start_matches("at ")));
             });
+        }
+        // Then it is a pity about their points.
+        if dropped_out && !self.settings.rules.give_back {
+            let offer = "Next time, give back what they had";
+            if ui.small_button(offer).on_hover_text(GIVE_BACK_HINT).clicked() {
+                let before = self.settings.clone();
+                self.settings.rules.give_back = true;
+                self.toast_with_undo("From the next start, who drops out gets back what they had.", &before);
+            }
         }
     }
 

@@ -493,6 +493,7 @@ impl Settings {
             || self.keep_perks
             || self.reports_finished_games()
             || self.autosave
+            || self.rules.give_back
             || !self.continue_save.is_empty()
     }
 

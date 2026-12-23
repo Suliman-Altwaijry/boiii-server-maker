@@ -71,7 +71,8 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str, announ
          set bsm_keep_perks \"{}\"\n\
          set bsm_scoreboard \"{}\"\n\
          set bsm_autosave \"{}\"\n\
-         set bsm_autoload \"{}\"\n",
+         set bsm_autoload \"{}\"\n\
+         set bsm_give_back \"{}\"\n",
         on(s.menu),
         on(s.god_all),
         on(s.ammo_all),
@@ -82,7 +83,8 @@ pub fn config_text(s: &Settings, sel: &Selection, console_password: &str, announ
         on(s.keep_perks),
         on(s.reports_finished_games()),
         on(s.autosave),
-        if crate::saves::valid_slot(&s.continue_save) { s.continue_save.as_str() } else { "" }
+        if crate::saves::valid_slot(&s.continue_save) { s.continue_save.as_str() } else { "" },
+        on(s.rules.give_back)
     );
     if !valid_map(&s.map) {
         return Err(Error::Other(format!("\"{}\" is not a valid map name (example: zm_zod).", s.map)));

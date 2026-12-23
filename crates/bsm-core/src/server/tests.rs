@@ -898,6 +898,7 @@ fn menu_script_is_complete_and_matches_the_config() {
         "bsm_scoreboard",
         "bsm_autosave",
         "bsm_autoload",
+        "bsm_give_back",
     ] {
         assert!(MENU_SCRIPT.contains(&format!("(\"{dvar}\")")), "script does not read {dvar}");
         let s = Settings { menu: true, ..Default::default() };

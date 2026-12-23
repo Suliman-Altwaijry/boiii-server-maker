@@ -280,8 +280,12 @@ bsm_hand_out(list, count, upgraded)
 
 bsm_give_set()
 {
-    // Points, weapons and perks of a saved game come first.
-    if (level.bsm_set == "" || isdefined(self.bsm_restored))
+    if (level.bsm_set == "")
+    {
+        return;
+    }
+    // Weapons of a saved game, given back just now, come first.
+    if (level.bsm_set != "gungame" && isdefined(self.bsm_restored) && GetTime() - self.bsm_restored < 2000)
     {
         return;
     }

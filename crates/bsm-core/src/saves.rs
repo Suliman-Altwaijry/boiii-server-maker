@@ -8,6 +8,7 @@
 //! power;1
 //! when;<seconds since 1970>
 //! player;<points>;<perk,perk,...|->;<weapon:clip:stock,...|->;<name>
+//! id;<id of that player, for the script>;<kills>;<headshots>;<downs>;<revives>
 //! ```
 //!
 //! Slots 1 to 3 are the players' own. `auto` is written at the start of every
@@ -161,7 +162,7 @@ pub fn age_text(when: u64) -> String {
 mod tests {
     use super::*;
 
-    const SAVE: &str = "BSMSAVE;1\nmap;zm_zod\nround;12\npower;1\nplayer;18450;specialty_armorvest,specialty_fastreload,;ar_standard_upgraded:30:240,pistol_standard:12:80,;kops\nplayer;500;-;-;a;b\n";
+    const SAVE: &str = "BSMSAVE;1\nmap;zm_zod\nround;12\npower;1\nplayer;18450;specialty_armorvest,specialty_fastreload,;ar_standard_upgraded:30:240,pistol_standard:12:80,;kops\nid;11000010a2b3c4d;210;40;2;5\nplayer;500;-;-;a;b\n";
 
     #[test]
     fn reads_a_save() {

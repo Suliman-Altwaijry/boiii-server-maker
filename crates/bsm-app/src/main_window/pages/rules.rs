@@ -85,6 +85,8 @@ impl App {
                 switch_row(right, &mut rules.join_at_once, "Join at once", hint);
                 let hint = "Points for the rounds they missed.";
                 switch_row(right, &mut rules.catch_up, "Help late players", hint);
+                let hint = "Who drops out and joins again has their points, weapons and perks.";
+                switch_row(right, &mut rules.give_back, "Give back what they had", hint);
             });
         });
 

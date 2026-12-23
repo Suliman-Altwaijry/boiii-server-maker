@@ -33,7 +33,7 @@ pub const BOX_CONTENTS: [Choice; 4] = [
 ];
 
 /// Every rule by its name in the settings file, for `bsm rules`.
-pub const HELP: [(&str, &str); 16] = [
+pub const HELP: [(&str, &str); 17] = [
     ("weapon_set", "weapons every player gets"),
     ("set_upgraded", "the weapons of the set are Pack-a-Punched"),
     ("box_contents", "what comes out of the mystery box"),
@@ -45,6 +45,7 @@ pub const HELP: [(&str, &str); 16] = [
     ("counter", "show how many zombies are left"),
     ("join_at_once", "who joins a running game plays at once"),
     ("catch_up", "who joins later gets points for the rounds missed"),
+    ("give_back", "who drops out and joins again gets back points, weapons and perks"),
     ("chat_commands", "chat commands for players (!help)"),
     ("map_vote", "players choose the next map together (!map)"),
     ("fresh_game", "start over when everybody has left"),
@@ -80,6 +81,9 @@ pub struct Rules {
     pub join_at_once: bool,
     /// Who joins later gets points for the rounds missed.
     pub catch_up: bool,
+    /// Who drops out and joins again gets back what they had. The menu's script
+    /// does it: it can do the same for saved games.
+    pub give_back: bool,
     /// Chat commands for players: `!help`, `!round`, `!give`, `!stuck` and others.
     pub chat_commands: bool,
     /// Players vote for the next map in the chat: `!map`.
@@ -93,9 +97,14 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// True if the rules script has anything to do.
+    /// True if it is not the normal game.
     pub fn any(&self) -> bool {
         *self != Rules::default()
+    }
+
+    /// True if the rules script has anything to do.
+    pub fn need_the_script(&self) -> bool {
+        Rules { give_back: false, ..self.clone() }.any()
     }
 
     pub fn sanitize(&mut self) {
@@ -233,6 +242,7 @@ impl Rules {
             (self.counter, "zombie counter"),
             (self.join_at_once, "join at once"),
             (self.catch_up, "points for late joiners"),
+            (self.give_back, "things back after dropping out"),
             (self.chat_commands, "chat commands"),
             (self.map_vote, "players vote for the map"),
             (self.fresh_game, "new game when empty"),
@@ -273,8 +283,10 @@ mod tests {
         assert!(!rules.any() && rules.summary().is_empty());
         rules.sanitize();
         assert!(!rules.any());
-        rules.counter = true;
-        assert!(rules.any());
+        rules.give_back = true;
+        assert!(rules.any() && !rules.need_the_script(), "that is in the menu's script");
+        rules = Rules { counter: true, ..Rules::default() };
+        assert!(rules.any() && rules.need_the_script());
         assert_eq!(rules.summary(), ["zombie counter"]);
     }
 

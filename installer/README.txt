@@ -194,7 +194,8 @@ Mystery box   Every gun, only the weapon set, or only wonder weapons; for 10
               points; never moving; with Pack-a-Punched weapons.
 Game          Start in a later round, a counter of the zombies left, no limit
               for perks, joining a running game at once, and points for
-              players who come late.
+              players who come late. "Give back what they had": who drops out
+              and joins again has their points, weapons and perks.
 Players       A welcome text; chat commands (!help, !round, !stats, !players,
               !give NAME POINTS, !stuck); a new game when everybody has left;
               removing players who do nothing for some minutes; and a vote
@@ -254,7 +255,8 @@ gobblegums and easter-egg progress are not saved.
 To continue later, even after closing the server: on the Host page, under
 "Saved games", press Continue next to the save, then start the server.
 It loads as soon as the first player is in. Players get their things back
-by name, so everyone should use the same name as when the game was saved.
+by the id of their game, also with a new name. (Saves from an older version
+go by the name.)
 You can also load a slot at any time from the mod menu (same map only).
 
 Map rotation
