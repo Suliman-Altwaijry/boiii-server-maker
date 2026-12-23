@@ -14,9 +14,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const BAN_HINT: &str = "Removes this player now and each time they come back. \
     Someone determined can return as a new player; a password keeps strangers out for good.";
 
-const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the command to send.";
+const NOBODY: &str = "Nobody is in the game right now. \"Copy invite\" gives you the command to send.";
 const NOBODY_AT_HOME: &str =
-    "Nobody is in the game yet. \"Copy invite\" gives you the command for players at \
+    "Nobody is in the game right now. \"Copy invite\" gives you the command for players at \
     home. For friends on the internet, press \"Go public\" first.";
 
 /// Somebody who left longer ago, in seconds, is not shown any more.
