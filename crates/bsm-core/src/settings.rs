@@ -96,6 +96,8 @@ pub struct Settings {
     pub daily_restart: bool,
     /// Hour of the day on this PC's clock, 0 to 23.
     pub restart_hour: u8,
+    /// A preset for each day, see [`crate::week`].
+    pub week: crate::week::Week,
     /// Stop the server after this many minutes without players. 0 = never.
     pub stop_when_empty: u16,
     /// The server opens and closes by itself, see [`crate::hours`].
@@ -210,6 +212,7 @@ impl Settings {
             share_files: d.share_files,
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
+            week: d.week,
             stop_when_empty: d.stop_when_empty,
             opening_hours: d.opening_hours,
             opens_at: d.opens_at,
@@ -330,6 +333,7 @@ impl Default for Settings {
             share_files: true,
             daily_restart: false,
             restart_hour: 5,
+            week: Default::default(),
             stop_when_empty: 0,
             opening_hours: false,
             opens_at: 18 * 60,
@@ -486,6 +490,11 @@ impl Settings {
             self.server_name = "BOIII Zombies Server".into();
         }
         self.restart_hour = self.restart_hour.min(23);
+        for name in &mut self.week {
+            if !self.presets.contains_key(name) {
+                name.clear();
+            }
+        }
         self.stop_when_empty = self.stop_when_empty.min(24 * 60);
         self.opens_at %= crate::hours::MINUTES_OF_A_DAY;
         self.closes_at %= crate::hours::MINUTES_OF_A_DAY;

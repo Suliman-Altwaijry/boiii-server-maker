@@ -127,8 +127,8 @@ Friends     The invite, a message for friends who have never joined, "Go
             public", "Check network" (which changes nothing), the addresses
             of this PC, and the way through a tunnel (4G/5G).
 Automation  Opening hours, event hours (such as double points every weekend),
-            daily restart, stop when empty, messages in the
-            game, Discord.
+            daily restart, a preset for each day, stop when empty, messages
+            in the game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
             Who gets further on a map than anybody before is told so in the
             game: "New record!" !round in the chat shows the record.
@@ -257,6 +257,9 @@ Opening hours       The server opens by itself on the days you choose, for
                     start or stop the server yourself, that counts until
                     the next opening or closing time.
 Restart every day   At the hour you choose, as soon as nobody is playing.
+A preset for        The server turns to the preset of the day by itself: its
+each day            map, mods, rules and cheats. That happens at the daily
+                    restart or when it opens, so one of the two must be on.
 Stop when empty     After the minutes you choose. Closes the router's port.
 Tell me when        A notification from the icon near the clock, unless
 somebody joins      you look at the window. Windows must have them on.

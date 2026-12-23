@@ -39,32 +39,39 @@ impl Clock {
     }
 
     /// Days since 1970 on this PC's calendar.
-    fn day_of(&self, time: i64) -> i64 {
+    pub(crate) fn day_of(&self, time: i64) -> i64 {
         (time + (self.offset)(time)).div_euclid(DAY)
+    }
+
+    /// The place of that day in [`DAYS`].
+    pub(crate) fn weekday(&self, time: i64) -> usize {
+        weekday(self.day_of(time))
     }
 
     /// When this PC's clock shows so many minutes since the midnight that such
     /// a day begins with. There may be summer time then and not now.
-    fn at(&self, day: i64, minutes: i64) -> i64 {
+    pub(crate) fn at(&self, day: i64, minutes: i64) -> i64 {
         let local = day * DAY + minutes * 60;
         let about = local - (self.offset)(local);
         local - (self.offset)(about)
     }
 
-    /// `today at 18:00`, `tomorrow at 18:00` or `on Friday at 18:00`.
+    /// `today at 18:00`, `tomorrow at 18:00` or `on Friday at 18:00`; on a
+    /// Friday, `next Friday at 18:00`.
     pub(crate) fn words(&self, time: i64) -> String {
         let minutes = (time + (self.offset)(time)).rem_euclid(DAY) / 60;
         let day = match self.day_of(time) - self.day_of(self.time) {
             0 => "today".to_string(),
             1 => "tomorrow".to_string(),
-            _ => format!("on {}", DAYS[weekday(self.day_of(time))]),
+            7 => format!("next {}", DAYS[self.weekday(time)]),
+            _ => format!("on {}", DAYS[self.weekday(time)]),
         };
         format!("{day} at {}", time_text(minutes as u16))
     }
 }
 
 /// 1 January 1970 was a Thursday.
-fn weekday(day: i64) -> usize {
+pub(crate) fn weekday(day: i64) -> usize {
     (day + 3).rem_euclid(7) as usize
 }
 
@@ -101,7 +108,7 @@ impl Hours {
 
     /// If it closes at an earlier time of day than it opens, that is on the
     /// next day; at the same time, a whole day later.
-    fn span(&self, day: i64, clock: Clock) -> Option<Span> {
+    pub(crate) fn span(&self, day: i64, clock: Clock) -> Option<Span> {
         let closes_on = if self.closes > self.opens { day } else { day + 1 };
         let from = clock.at(day, self.opens.into());
         let until = clock.at(closes_on, self.closes.into());

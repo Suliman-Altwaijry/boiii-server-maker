@@ -2,12 +2,12 @@
 
 use crate::error::{Error, Result};
 use crate::settings::Settings;
-use crate::{discord, hours, rules};
+use crate::{discord, hours, rules, week};
 use std::ops::RangeInclusive;
 
 /// Name, value and what it does. The address of a webhook is a secret, so
 /// only its number is told.
-pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 15] {
+pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 16] {
     let on = |on: bool| if on { "on" } else { "off" }.to_string();
     let minutes = |n: u16| if n == 0 { on(false) } else { n.to_string() };
     let restart = if s.daily_restart { format!("{:02}:00", s.restart_hour) } else { on(false) };
@@ -22,6 +22,11 @@ pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 15] {
     };
     [
         ("restart", restart, "Restart every day at this hour, once nobody is playing"),
+        (
+            "week",
+            if s.week.concat().is_empty() { on(false) } else { week::text(&s.week) },
+            "A preset for each day, from the daily restart or the opening on",
+        ),
         ("stop_when_empty", minutes(s.stop_when_empty), "Stop after so many minutes without players"),
         ("open", if s.opening_hours { times } else { on(false) }, "Open and close the server at these times"),
         ("open_days", hours::days_text(s.open_days), "The days on which it opens then"),
@@ -61,6 +66,8 @@ pub fn set(s: &mut Settings, name: &str, value: &str) -> Result<()> {
                 hour.ok_or_else(|| Error::other("restart needs an hour from 0 to 23, such as 5, or off."))?;
             s.daily_restart = true;
         }
+        "week" if off => s.week = Default::default(),
+        "week" => s.week = week::read(value, s)?,
         "stop_when_empty" => s.stop_when_empty = minutes(5..=1440)?,
         "open" if off => s.opening_hours = false,
         "open" => {
@@ -141,10 +148,12 @@ mod tests {
     #[test]
     fn everything_on_the_page_can_be_changed_by_its_name() {
         let mut s = Settings { tell_joins: false, ..Settings::default() };
+        assert!(s.save_preset("Hard"));
         let token = "x".repeat(68);
         let webhook = format!("https://discord.com/api/webhooks/123456789012345678/{token}");
         let wanted = [
             ("restart", "5", "05:00"),
+            ("week", "fri-sun=hard", "Fri, Sat, Sun=Hard"),
             ("stop_when_empty", "60", "60"),
             ("open", "18-1:30", "18:00-01:30"),
             ("open_days", "fri-sun,mon", "Mon, Fri, Sat, Sun"),
@@ -195,6 +204,7 @@ mod tests {
             restart_hour: 0,
             wake_pc: false,
             event_from: 19 * 60, // for the next time, too
+            presets: s.presets.clone(),
             ..Settings::default()
         };
         assert_eq!(s, Settings { opens_at, closes_at, ..off });

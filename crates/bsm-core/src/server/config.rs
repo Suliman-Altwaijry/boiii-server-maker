@@ -19,6 +19,14 @@ pub fn valid_map(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Whether a server can start with these settings: is the game that they ask
+/// for on this PC?
+pub fn is_playable(env: &Env) -> Result<()> {
+    let s = &env.settings;
+    validate_settings(s)?;
+    content::select_list(&env.content(), &s.play_list(), &s.mod_id).map(drop)
+}
+
 /// Checks the settings a person can type (names, password, map name).
 pub fn validate_settings(s: &Settings) -> Result<()> {
     let official = Selection {

@@ -6,7 +6,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::hours::{self, Clock};
 use bsm_core::phone::Reach;
-use bsm_core::{discord, event, server::State};
+use bsm_core::{discord, event, server::State, week};
 use eframe::egui::{self, RichText};
 
 const PAGE_HINT: &str = "This works while this window is open, and in the background when you close it and \
@@ -25,6 +25,12 @@ const EVENT_HINT: &str =
     told in the game, also those who join later, and your Discord channel shows when the next one is.";
 
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
+const WEEK_HINT: &str =
+    "Map, mods, rules and cheats change at the daily restart, which waits until nobody is \
+    playing, and when the server opens by itself. What you change in between counts until then.";
+const NO_PRESETS_HINT: &str =
+    "Another game each day, by itself: a hard map on Friday, an easy one on Sunday. Set up \
+    a game and save it under \"Presets\" on the Host page. Then choose it here.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";
 const JOINS_HINT: &str =
     "While this window is closed, minimized or behind others: a notification from the icon \
@@ -106,6 +112,7 @@ impl App {
         ui.add_space(8.0);
         card(ui, icons::CLOCK, "Opening hours", |ui| self.hours_card(ui, actions));
         card(ui, icons::ROTATION, "Schedule", |ui| self.schedule_card(ui));
+        card(ui, icons::PRESET, "A preset for each day", |ui| self.week_card(ui));
         card(ui, icons::STAR, "Event hours", |ui| self.event_card(ui));
         card(ui, icons::ANNOUNCE, "Messages in the game", |ui| self.messages_card(ui));
         card(ui, icons::PHONE, "Your phone", |ui| self.phone_card(ui, actions));
@@ -194,6 +201,43 @@ impl App {
                 actions.push(Action::StartWithWindows(true));
             }
         }
+    }
+
+    fn week_card(&mut self, ui: &mut egui::Ui) {
+        const AS_IT_IS: &str = "No change";
+        let s = &mut self.settings;
+        if s.presets.is_empty() {
+            muted(ui, NO_PRESETS_HINT);
+            return;
+        }
+        egui::Grid::new("week").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+            for (day, chosen) in hours::DAYS.iter().zip(&mut s.week) {
+                ui.label(*day);
+                let text = if chosen.is_empty() { AS_IT_IS } else { chosen.as_str() };
+                let name = format!("{day}: {text}");
+                let list = egui::ComboBox::from_id_salt(day).width(260.0).truncate().selected_text(text);
+                ui.scope(|ui| {
+                    // A long name is cut off, instead of a wider list.
+                    ui.set_max_width(260.0);
+                    let choice = list.show_ui(ui, |ui| {
+                        ui.selectable_value(chosen, String::new(), AS_IT_IS);
+                        for preset in s.presets.keys() {
+                            ui.selectable_value(chosen, preset.clone(), preset);
+                        }
+                    });
+                    named(choice.response, &name);
+                });
+                ui.end_row();
+            }
+        });
+        ui.add_space(4.0);
+        if let Some(next) = week::outlook(s, Clock::now()) {
+            icon_label(ui, icons::CLOCK, &format!("Next: {next}."), 14.0, ACCENT);
+        }
+        if let Some(why) = week::without_effect(s, Clock::now()) {
+            icon_label(ui, icons::WARNING, &why, 14.0, WARN);
+        }
+        muted(ui, WEEK_HINT);
     }
 
     fn event_card(&mut self, ui: &mut egui::Ui) {

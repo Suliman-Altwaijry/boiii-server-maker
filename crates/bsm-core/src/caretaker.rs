@@ -20,7 +20,7 @@ use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
 use crate::{
     boiii_version, content, crash, departures, event, fsutil, lag, lag_watch, net, proc, reached, records,
-    room, trusted, tunnel, vpn,
+    room, trusted, tunnel, vpn, week,
 };
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -320,7 +320,7 @@ impl Caretaker {
                 proc::keep_awake(true);
                 self.awake = true;
                 log("--- Opening time: starting the server ---");
-                let env = Env::discover(env.settings.clone());
+                let env = Env::discover(week::at_opening(env, Clock::now(), log));
                 let worked = server::start(&env, log);
                 self.opener.opened(&env.data_dir, worked.is_ok(), Clock::now(), Instant::now());
                 if let Err(e) = worked {
@@ -607,7 +607,11 @@ impl Caretaker {
                     }
                     _ => "--- Daily restart: nobody is playing ---",
                 });
-                let done = server::restart(&Env::discover(env.settings.clone()), log);
+                let settings = match step {
+                    Step::Restart => week::at_restart(env, Clock::now(), log),
+                    _ => env.settings.clone(),
+                };
+                let done = server::restart(&Env::discover(settings), log);
                 if done.is_err() {
                     self.watchdog.restart_failed(Instant::now());
                 }

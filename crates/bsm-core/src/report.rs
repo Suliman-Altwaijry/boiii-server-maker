@@ -12,7 +12,7 @@ use std::net::Ipv4Addr;
 /// Lines taken from the end of each log.
 const LINES: usize = 80;
 /// Never put into a report, whatever they hold.
-const PRIVATE_SETTINGS: [&str; 9] = [
+const PRIVATE_SETTINGS: [&str; 10] = [
     "password",
     "steam_user",
     "playit_address",
@@ -20,6 +20,7 @@ const PRIVATE_SETTINGS: [&str; 9] = [
     "trusted",
     "server_name",
     "presets",
+    "week",
     "discord_webhook",
     "announcements",
 ];

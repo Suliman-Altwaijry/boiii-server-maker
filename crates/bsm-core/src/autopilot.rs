@@ -4,6 +4,7 @@
 use crate::hours::{Clock, Hours};
 use crate::scores::date_text;
 use crate::settings::Settings;
+use crate::week;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 24 * 60 * 60;
@@ -89,7 +90,10 @@ impl Autopilot {
             self.empty_since = None;
             return Some(Step::Renew);
         }
-        if s.daily_restart && empty >= EMPTY_BEFORE_RESTART && restart_is_due(s.restart_hour, seen) {
+        let due = |since| restart_is_due(s.restart_hour, since, seen);
+        // After a crash the server is new, but still has the game of yesterday.
+        let changes = || due(seen.came_up) && week::restart_changes_the_game(s, clock);
+        if s.daily_restart && empty >= EMPTY_BEFORE_RESTART && (due(seen.started) || changes()) {
             self.empty_since = None;
             return Some(Step::Restart);
         }
@@ -113,16 +117,18 @@ impl Autopilot {
     }
 }
 
-/// True if the hour for the restart has passed since the server was started.
+/// True if the hour for the restart has passed since that start of the server.
 /// A PC that was off, or players at that hour, only make it later.
-fn restart_is_due(hour: u8, seen: &Seen) -> bool {
-    let started = seen.started as i64;
+fn restart_is_due(hour: u8, started: u64, seen: &Seen) -> bool {
+    let started = i64::try_from(started).unwrap_or(i64::MAX);
     let time = seen.time as i64;
-    started > 0 && time - started >= YOUNGEST && started < last_time_at(hour, time, (seen.offset)(time))
+    started > 0
+        && time.saturating_sub(started) >= YOUNGEST
+        && started < last_time_at(hour, time, (seen.offset)(time))
 }
 
 /// The last moment at which this PC's clock showed that hour.
-fn last_time_at(hour: u8, time: i64, offset: i64) -> i64 {
+pub(crate) fn last_time_at(hour: u8, time: i64, offset: i64) -> i64 {
     let local = time + offset;
     let midnight = local - local.rem_euclid(DAY);
     let mut at = midnight + i64::from(hour) * 60 * 60;
@@ -210,6 +216,7 @@ pub fn clock_offset(time: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Preset;
 
     const HOUR: i64 = 60 * 60;
     /// 2026-12-22, 00:00 UTC.
@@ -276,9 +283,33 @@ mod tests {
         assert_eq!(pilot.look(&s, &seen(0, late, late + 8 * HOUR), at(900)), None);
         // Started at ten to five: not again at five.
         let ten_to = MIDNIGHT + 5 * HOUR - 600;
-        assert!(!restart_is_due(5, &seen(0, ten_to, ten_to + 900)));
-        assert!(restart_is_due(5, &seen(0, ten_to, ten_to + 2 * HOUR)));
-        assert!(!restart_is_due(5, &seen(0, 0, MIDNIGHT)), "the start is not known");
+        let due = |started: i64, time: i64| restart_is_due(5, started as u64, &seen(0, started, time));
+        assert!(!due(ten_to, ten_to + 900));
+        assert!(due(ten_to, ten_to + 2 * HOUR));
+        assert!(!due(0, MIDNIGHT), "the start is not known");
+        assert!(!restart_is_due(5, u64::MAX, &seen(0, ten_to, late)), "nor is this one");
+    }
+
+    #[test]
+    fn a_crash_in_the_morning_does_not_keep_the_game_of_yesterday() {
+        let mut s = Settings { daily_restart: true, restart_hour: 5, ..Settings::default() };
+        let start = Instant::now();
+        // Tuesday, 9:00. It crashed at 6:00, when somebody was playing.
+        let crashed = Seen {
+            came_up: (MIDNIGHT - 10 * HOUR) as u64,
+            ..seen(0, MIDNIGHT + 6 * HOUR, MIDNIGHT + 9 * HOUR)
+        };
+        let look = |s: &Settings| {
+            let mut pilot = Autopilot::default();
+            assert_eq!(pilot.look(s, &crashed, start), None);
+            pilot.look(s, &crashed, start + Duration::from_secs(60))
+        };
+        assert_eq!(look(&s), None, "it is fresh");
+        s.presets.insert("Hard".into(), Preset { map: "zm_castle".into(), ..Preset::default() });
+        s.week[1] = "Hard".into();
+        assert_eq!(look(&s), Some(Step::Restart));
+        s.apply_preset(&s.presets["Hard"].clone());
+        assert_eq!(look(&s), None, "that is played already");
     }
 
     #[test]

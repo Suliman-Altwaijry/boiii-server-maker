@@ -480,10 +480,9 @@ impl Desk {
             // That would be a game on another map.
             settings.continue_save.clear();
             settings.sanitize();
-            server::validate_settings(&settings)?;
             let env = Env::discover(settings);
             // Before anything stops: is all of it on this PC?
-            content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id)?;
+            server::is_playable(&env)?;
             env.settings.save(&env.data_dir)?;
             server::restart(&env, log)
         })

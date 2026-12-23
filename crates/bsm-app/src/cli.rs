@@ -15,7 +15,7 @@ use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, event, hours, lag, left_out, net, netcheck,
     newer, paths, phone, presets, proc, public, rcon, reached, rules, saves, scores, script_mods,
-    sent_invite, server_log, servers, steamcmd, trusted, tunnel, update, visits, Error,
+    sent_invite, server_log, servers, steamcmd, trusted, tunnel, update, visits, week, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -98,6 +98,7 @@ Boiii Server Maker - command line
                              stopping when nobody plays, messages in the game and
                              Discord, e.g. bsm automation restart=5 stop_when_empty=60
                              Opening hours: bsm automation open=18:00-23:30 open_days=mon-fri
+                             A preset for each day: bsm automation week=\"fri=NAME | sat,sun=NAME\"
   bsm changes                Show the last changes of the settings, with numbers
   bsm changes undo NUMBER    Set one of them back; everything else stays as it is
   bsm scripts                List the script mods. All that are on run together, and
@@ -460,6 +461,9 @@ fn print_status(env: &Env) -> State {
             println!("Nobody waits for that: open the window app, or run bsm watch --background.");
         }
     }
+    if let Some(next) = week::outlook(&env.settings, Clock::now()) {
+        println!("Next preset: {next}");
+    }
     if st.state == State::Running {
         for newer in newer::now(env) {
             println!("Note: {}", newer.explain());
@@ -765,6 +769,12 @@ fn run() -> Result<i32, Error> {
             }
             if let Some(outlook) = event::outlook(&settings, Clock::now()) {
                 println!("Event: {outlook}");
+            }
+            if let Some(next) = week::outlook(&settings, Clock::now()) {
+                println!("Next preset: {next}");
+            }
+            if let Some(why) = week::without_effect(&settings, Clock::now()) {
+                println!("Note: {why}");
             }
             if args.positional.iter().any(|change| change.trim_start().starts_with("discord="))
                 && !settings.discord_webhook.is_empty()

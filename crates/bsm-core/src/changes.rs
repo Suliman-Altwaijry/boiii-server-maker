@@ -7,6 +7,7 @@ use crate::fsutil;
 use crate::hours;
 use crate::rules::{Choice, BOX_CONTENTS, WEAPON_SETS};
 use crate::settings::Settings;
+use crate::week;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -27,7 +28,7 @@ const GROUPS: [&str; 2] = ["rules", "presets"];
 const NOT_NOTED: [&str; 2] = ["continue_save", "guide_done"];
 
 /// What a person reads for a setting, in the words of the window.
-const NAMES: [(&str, &str); 72] = [
+const NAMES: [(&str, &str); 73] = [
     ("game_dir", "Folder of Black Ops III"),
     ("server_dir", "Folder of the server"),
     ("port", "UDP port"),
@@ -64,6 +65,7 @@ const NAMES: [(&str, &str); 72] = [
     ("share_files", "Share the game's files"),
     ("daily_restart", "Restart every day"),
     ("restart_hour", "Hour of the daily restart"),
+    ("week", "Presets of the week"),
     ("stop_when_empty", "Minutes without players until the server stops"),
     ("opening_hours", "Opening hours"),
     ("opens_at", "Opens at"),
@@ -272,7 +274,7 @@ impl Step {
         let name = title_of(&self.name);
         let what = match (&self.before, &self.after) {
             (_, Value::Bool(on)) => if *on { "switched on" } else { "switched off" }.to_string(),
-            (Value::Array(before), Value::Array(after)) => {
+            (Value::Array(before), Value::Array(after)) if self.name != "week" => {
                 let all = |list: &[Value]| -> Vec<String> {
                     let name = |entry: &Value| match entry.get("name").and_then(Value::as_str) {
                         Some("") => "somebody without a name".to_string(),
@@ -307,6 +309,10 @@ impl Step {
             ("rules.weapon_set", Value::String(id)) => choice(&WEAPON_SETS, id),
             ("rules.box_contents", Value::String(id)) => choice(&BOX_CONTENTS, id),
             ("game_dir" | "server_dir", Value::Null) => "automatic".into(),
+            ("week", _) => match week::text(&serde_json::from_value(value.clone()).unwrap_or_default()) {
+                text if text.is_empty() => "nothing".into(),
+                text => text,
+            },
             ("opens_at" | "closes_at" | "event_from" | "event_until", _) => hours::time_text(number),
             ("open_days" | "event_days", _) => match u8::try_from(number).unwrap_or_default() {
                 0 => "none".into(),
