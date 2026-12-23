@@ -224,6 +224,9 @@ impl App {
         }
         match self.status.as_ref().map(|s| s.state) {
             None => line(MUTED, icons::CLOCK, "Checking"),
+            Some(State::Running) if self.tunnel.as_ref().is_some_and(|found| !found.works()) => {
+                line(WARN, icons::PUBLIC_OFF, "Tunnel is down")
+            }
             Some(State::Running) if self.open_to_internet().is_some() => line(GOOD, icons::PUBLIC, "Public"),
             Some(State::Running) => line(GOOD, icons::DONE, "Running"),
             Some(State::Starting) => line(WARN, icons::CLOCK, "Starting"),

@@ -250,7 +250,8 @@ impl Caretaker {
                 let title = maps.into_iter().find(|m| m.name == map).map_or(map.clone(), |m| m.title);
                 self.title = (map, title);
             }
-            let notice = notice(env, status, open, &self.names, &self.title.1);
+            let mut notice = notice(env, status, open, &self.names, &self.title.1);
+            notice.cut_off = notice.online && tunnel::trouble(env, status.port).is_some();
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
@@ -709,6 +710,7 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         names: if players == 0 { Vec::new() } else { names.to_vec() },
         opens: None,
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
+        cut_off: false,
     }
 }
 

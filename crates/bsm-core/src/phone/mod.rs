@@ -17,13 +17,13 @@ use crate::firewall::{self, Answer};
 use crate::icon::needs_the_host;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall};
-use crate::public;
 use crate::rcon::{self, Player};
 use crate::rules::{Choice, Rules, BOX_CONTENTS, HELP, WEAPON_SETS, WELCOME_LENGTH};
 use crate::server::live::{in_words, Running};
 use crate::server::{self, Env, State, Status};
 use crate::settings::Settings;
 use crate::{autopilot, changes, crash, fsutil, paths};
+use crate::{public, tunnel};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -296,6 +296,8 @@ struct View {
     port: u16,
     /// It was public the last time.
     was_public: bool,
+    /// Its tunnel does not work.
+    cut_off: bool,
     players: Vec<Player>,
     /// Why nobody can tell who is there.
     unknown: Option<String>,
@@ -477,6 +479,7 @@ impl Desk {
             "told": self.told.list(),
             "again": !running && papers.view.was_public,
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
+            "cut_off": papers.view.cut_off,
             "invite": running.then(|| invite(&met, open.as_ref(), papers.view.port)),
             "job": papers.job,
             "news": { "number": papers.news.0, "text": papers.news.1, "bad": papers.news.2 },
@@ -663,9 +666,12 @@ impl Phone {
     fn see(&self, env: &Env, status: &Status, was_public: bool) {
         let Some((_, desk)) = &self.open else { return };
         let mut papers = desk.papers();
+        let up = status.state == State::Running && status.stopped_by.is_none();
+        let cut_off = tunnel::trouble(env, status.port).filter(|_| up);
+        papers.view.cut_off = cut_off.is_some();
         papers.view.trouble = match &status.stopped_by {
             Some(culprit) => Some(culprit.explain()),
-            None => status.closed(false).or_else(|| status.trouble(Duration::ZERO)),
+            None => status.closed(false).or_else(|| status.trouble(Duration::ZERO)).or(cut_off),
         };
         papers.view.state = match status.state {
             // It answers, but there is no map any more.

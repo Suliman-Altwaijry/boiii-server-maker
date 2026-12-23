@@ -220,7 +220,9 @@ fn tells_what_happened_and_why_nobody_can_join() {
         (MOST_TOLD, &json!("5"), &json!("No router"))
     );
 
-    let env = Env::new(Settings { phone: true, ..Settings::default() }, t.data.path().into(), Vec::new());
+    let address = "x.joinmc.link:1";
+    let tunnel = Settings { use_playit: true, playit_address: address.into(), ..Settings::default() };
+    let env = Env::new(Settings { phone: true, ..tunnel }, t.data.path().into(), Vec::new());
     let phone = Phone { open: Some((t.page, t.desk.clone())), reach: Reach::Open, told: Told::default() };
     let mut status = Status {
         state: State::Running,
@@ -252,6 +254,13 @@ fn tells_what_happened_and_why_nobody_can_join() {
     status.stopped_by = None;
     phone.see(&env, &status, false);
     assert_eq!(view(&t.desk), ("running".into(), None));
+    // The map is up, but friends do not get to it.
+    tunnel::note(t.data.path(), address, tunnel::Answer::Silent);
+    phone.see(&env, &status, false);
+    assert!(view(&t.desk).1.unwrap().contains(address) && t.desk.papers().view.cut_off);
+    status.state = State::Starting;
+    phone.see(&env, &status, false);
+    assert!(view(&t.desk).1.is_none() && !t.desk.papers().view.cut_off);
 }
 
 #[test]

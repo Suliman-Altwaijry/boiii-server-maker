@@ -260,7 +260,7 @@ function draw(all) {
   $("state").className = "chip " + (all.job ? "starting" : all.state);
   $("map").hidden = false;
   $("map").textContent = all.map;
-  $("public").hidden = !all.public || all.state !== "running";
+  $("public").hidden = !all.public || all.cut_off || all.state !== "running";
   const running = all.state === "running", busy = Boolean(all.job);
   $("players-title").textContent = `Players (${all.players.length} of ${all.room})`;
   $("nobody").hidden = all.players.length > 0 && !all.unknown;

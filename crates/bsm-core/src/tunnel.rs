@@ -110,7 +110,12 @@ fn known_at(env: &Env, now: u64) -> Option<Found> {
     (found.address == address && now.abs_diff(found.when) < 3 * NOTE).then_some(found)
 }
 
-fn note(data_dir: &Path, address: &str, answer: Answer) {
+/// Why friends cannot get in through the tunnel, for a server that runs.
+pub fn trouble(env: &Env, port: u16) -> Option<String> {
+    known(env).filter(|found| !found.works()).map(|found| found.describe(port))
+}
+
+pub(crate) fn note(data_dir: &Path, address: &str, answer: Answer) {
     let found = Found { address: address.into(), answer, when: autopilot::now() };
     if let Ok(text) = serde_json::to_string(&found) {
         let _ = fsutil::write_whole(&file(data_dir), &text);
@@ -317,7 +322,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(said.unwrap().starts_with("The tunnel works"));
-        assert!(known(&env).unwrap().works());
+        assert!(known(&env).unwrap().works() && trouble(&env, 27017).is_none());
         // The next one to look after the server does not say it again.
         let mut next = Watch::default();
         next.look(&env, &status(State::Running), Instant::now());

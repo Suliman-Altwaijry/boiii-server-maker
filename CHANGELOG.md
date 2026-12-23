@@ -4,6 +4,7 @@
 
 **New**
 
+- **A dead tunnel shows everywhere.** The top of the window went on saying "Public", the phone page too, and the message in Discord still told everybody how to join. Now the window says "Tunnel is down", the phone page says what to do, and the Discord message says that nobody can join from the internet at the moment, without the command. After "Try again", or a minute later by itself, all of it is right again.
 - **Why does it lag?** Everybody had to guess. Now a button below the players on the Host page (or `bsm lag`) looks for five seconds, while it lags, and names the reason: another program that fills the processor, and which one; a map or mods that are too much for the server; little free memory; a PC on its battery; a Wi-Fi that is not steady; a busy internet line; or a single player whose own connection is slow. With each comes what helps.
 - **The server goes first.** Who hosts and plays on the same PC knows it: the game fills the processor, and everybody lags. The server had to queue like any other program. Measured with two busy cores, a server that ticks 20 times a second was 51 ms late on average and up to 206 ms; one step higher in Windows' order it is 0.2 ms. So every server gets that step now, also after a crash, and a priority that you chose yourself is left alone. Switch: **The server goes first** on the Automation page, or `bsm automation server_first=off`.
 - **Public on 4G/5G too, step by step.** Where the provider shares one public address, no program can open a port, and "Go public" could only say "use a tunnel". Now the Friends page puts the way there at the top: get playit.gg (free), create a tunnel with the port it names, paste the address. The app switches it on by itself, and "Go public through it" starts the server and tries it. In a terminal: `bsm tunnel`.
@@ -123,6 +124,8 @@
 
 **Fixed**
 
+- **After a crash, players with a long name go on from the last round, too.** The game cuts a long name after so many bytes. In Arabic, Russian and other letters that can be in the middle of one, and then this program did not find the saved game: the server began at round 1 again, and the save was missing in the list.
+- **A Workshop map or mod with a title in old letters is found.** When its author's PC did not write the title as Unicode, the map was missing in the list.
 - **"Stop server" could leave the port open on the router.** When a window was just asking the router to keep the port open while `bsm stop` closed it in a terminal, the port was open again afterwards, with no server behind it. Now two programs wait for each other at the router.
 - **An invite stays right when this PC gets another address at home.** To many routers it is then another device, so the port it had opened before counted as taken: the server moved to the next port, and the invite you had sent let nobody in. Now the old entry is taken back first, and the port stays the same.
 - **The router is found more reliably over Wi-Fi.** It was asked with small packets that were sent only once. When they got lost, "Go public" said that no router answered. Now they are sent a second time.
