@@ -54,6 +54,7 @@ pub enum Action {
     Stop,
     /// Tell the running server about the settings that need no restart.
     UseNow,
+    TestServer,
     Restart,
     /// The same without these parts, and why: what happened to the map.
     RestartWithout(Vec<Part>, String, Cause),
@@ -163,6 +164,12 @@ impl App {
             }),
             Action::UseNow => self.run_job(ctx, "Use the changes in the running game", |env, log, _| {
                 server::live::use_now(env, log).map(drop)
+            }),
+            Action::TestServer => self.run_job(ctx, "Test the running server", |env, log, tx| {
+                let text = netcheck::format_findings(&server::probe::test_now(env, log)?);
+                log(&text);
+                let _ = tx.send(Message::Info("Test of the running server".into(), text));
+                Ok(())
             }),
             Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
                 server::stop(env, log)?;

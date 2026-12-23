@@ -48,7 +48,7 @@ impl Trusted {
 
     /// Every way in which the game may write the id: nothing says in which one
     /// its scripts get it.
-    fn forms(&self) -> String {
+    pub(crate) fn forms(&self) -> String {
         let Some(id) = number(&self.id) else { return String::new() };
         let mut forms =
             vec![format!("{id:x}"), format!("{id:016x}"), id.to_string(), (id as i64).to_string()];

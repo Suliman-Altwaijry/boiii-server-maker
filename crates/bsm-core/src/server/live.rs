@@ -196,7 +196,7 @@ pub fn use_now(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<String>> {
     Ok(titles)
 }
 
-fn tell(env: &Env, console: &Rcon, news: &[String]) -> Result<()> {
+pub(super) fn tell(env: &Env, console: &Rcon, news: &[String]) -> Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let mark = now.as_millis().to_string();
     let path = env.zone_dir().join(LIVE_CFG_NAME);

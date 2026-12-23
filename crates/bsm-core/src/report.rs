@@ -54,6 +54,10 @@ pub fn text(env: &Env, program_log: &[String]) -> String {
         ),
         crate::left_out::describe(&crate::left_out::list(&env.data_dir, settings)).join("\n"),
         format!("Checklist\n{}", server::format_checks(&server::checks(env))),
+        format!(
+            "\nLast test of the running server\n{}",
+            or_none(server::probe::last_result(env).unwrap_or_default())
+        ),
         format!("\nSettings\n{shown}"),
         format!("\nProgram log, last lines\n{}", program_log[last..].join("\n")),
         format!("\nIn the background, last lines\n{}", or_none(background::last_notes(&env.data_dir, LINES))),

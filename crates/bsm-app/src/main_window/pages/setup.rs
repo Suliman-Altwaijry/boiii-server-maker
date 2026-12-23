@@ -27,6 +27,9 @@ const STEAMCMD_HINT: &str = "Without the Steam client: steamcmd. Only your login
 const CHANGES_HINT: &str =
     "Changed something by mistake? Undo sets it back, and leaves everything else as it is.";
 
+const TEST_HINT: &str = "Takes ten seconds, and nobody in the game notices it: do changes reach the game at \
+    once, do the scripts run, can games be saved, are players known by their id?";
+
 /// So many changes are shown at first, and so many lines of each.
 const FEW_CHANGES: usize = 5;
 const FEW_LINES: usize = 3;
@@ -149,6 +152,14 @@ impl App {
                 actions.push(Action::GoTo(crate::Tab::Host));
             }
         });
+        if self.running() {
+            ui.horizontal(|ui| {
+                if button_if(ui, idle, icons::SEARCH, "Test the running server").clicked() {
+                    actions.push(Action::TestServer);
+                }
+                muted_beside(ui, TEST_HINT);
+            });
+        }
     }
 
     fn server_files_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

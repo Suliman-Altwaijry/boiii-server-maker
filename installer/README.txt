@@ -129,6 +129,10 @@ Log         What the program did, and a line for commands to the server.
 
 Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
 Tab key reaches every button. Screen readers such as Narrator work too.
+"Test the running server" on the Setup page asks the server that runs, in
+ten seconds: do changes reach the game at once, do the scripts run, can
+games be saved, are players known by their id? Best with you in the game.
+
 A change made while the server runs: "Use now" puts the name, the password,
 the start options and the game rules into the running game, and nobody is
 dropped. For the rest, such as another map, there is "Restart now". The Setup
@@ -427,6 +431,7 @@ bsm.exe does the same from a terminal:
     bsm autostart on
     bsm log --follow
     bsm update
+    bsm test        (is everything well in the running server?)
     bsm report
     bsm players
     bsm kick 2

@@ -49,6 +49,9 @@ Boiii Server Maker - command line
                              name, password, start options and game rules
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
+  bsm test                   Test the running server: do changes reach the game at once,
+                             do the scripts run, can games be saved, are players known
+                             by their id? Best with somebody in the game.
   bsm favorite               Add this server to the Favorites list of the game on this PC
   bsm stop                   Stop the server (and close the port on the router)
   bsm players                Show who is in the game (and who is banned)
@@ -969,6 +972,12 @@ fn run() -> Result<i32, Error> {
                 _ => {}
             }
             Ok(0)
+        }
+        "test" => {
+            let findings = server::probe::test_now(&Env::discover(settings), &log)?;
+            println!("{}", netcheck::format_findings(&findings).replace("\r\n", "\n"));
+            let well = findings.iter().all(|(level, _)| *level != netcheck::Level::Warn);
+            Ok(if well { 0 } else { 2 })
         }
         "say" => {
             server::console(&Env::discover(settings))?.say(&args.positional.join(" "))?;

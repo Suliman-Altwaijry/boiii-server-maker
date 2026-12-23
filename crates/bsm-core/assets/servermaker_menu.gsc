@@ -19,6 +19,7 @@
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
 //   bsm_give_back     1 = who drops out and joins again gets back what they had
+//   bsm_ask           anything new here: this script repeats it, for a test
 //   bsm_change        anything new here: the host has changed some of the others
 //                     while the game runs
 //
@@ -80,6 +81,7 @@ autoexec function main()
     level thread bsm_on_connect();
     level thread bsm_level_keep();
     level thread bsm_follow();
+    level thread bsm_answer();
     level thread bsm_scoreboard();
     level.bsm_autosave = GetDvarInt("bsm_autosave") != 0;
     level thread bsm_autosave_watch();
@@ -294,6 +296,35 @@ bsm_follow()
         }
         last_list = list;
         bsm_look_at_the_list();
+    }
+}
+
+// "Test the running server" in the window has a new value in bsm_ask: this
+// repeats it, with the ids of the players, and shows that files can be written.
+bsm_answer()
+{
+    last = GetDvarString("bsm_ask");
+    for (;;)
+    {
+        wait 0.5;
+        ask = GetDvarString("bsm_ask");
+        if (ask == last)
+        {
+            continue;
+        }
+        last = ask;
+        answer = ask;
+        foreach (player in GetPlayers())
+        {
+            id = player bsm_id();
+            if (id == "")
+            {
+                id = "-";
+            }
+            answer += " " + id;
+        }
+        SetDvar("bsm_answer_menu", answer);
+        writefile("servermaker/test.txt", answer);
     }
 }
 

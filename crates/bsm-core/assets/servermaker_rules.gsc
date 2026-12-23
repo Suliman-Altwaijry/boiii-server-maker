@@ -49,6 +49,7 @@ autoexec function main()
     level thread bsm_prepare();
     level thread bsm_counter();
     level thread bsm_fresh_game();
+    level thread bsm_answer();
 
     // Lets the host tool confirm that this script was compiled and started.
     SetDvar("bsm_loaded_rules", "1");
@@ -198,6 +199,21 @@ bsm_follow()
         if (new["bsm_map_vote"])
         {
             bsm_read_maps();
+        }
+    }
+}
+
+// "Test the running server" in the window has a new value in bsm_ask.
+bsm_answer()
+{
+    last = GetDvarString("bsm_ask");
+    for (;;)
+    {
+        wait 0.5;
+        if (GetDvarString("bsm_ask") != last)
+        {
+            last = GetDvarString("bsm_ask");
+            SetDvar("bsm_answer_rules", last);
         }
     }
 }

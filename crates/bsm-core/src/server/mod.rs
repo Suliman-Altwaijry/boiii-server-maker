@@ -75,6 +75,7 @@ mod env;
 mod lifecycle;
 pub mod live;
 mod output;
+pub mod probe;
 mod rotation;
 mod seen;
 mod setup;
