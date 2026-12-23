@@ -1,0 +1,318 @@
+//! The smallest web server that a phone's browser needs: one request for each
+//! connection, short ones only, and nobody can keep it waiting.
+
+use std::io::{Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const LONGEST_HEAD: usize = 8 * 1024;
+const LONGEST_BODY: usize = 4 * 1024;
+
+/// Connections at the same time. A browser opens a few, some of them unused.
+const AT_ONCE: usize = 16;
+
+/// Time for a whole request, and for a whole reply.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default)]
+pub struct Request {
+    pub method: String,
+    pub path: String,
+    pub seal: String,
+    pub body: Vec<u8>,
+    pub host: String,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub kind: &'static str,
+    /// Further header lines, each with its end.
+    pub headers: String,
+    pub body: Vec<u8>,
+}
+
+impl Reply {
+    pub fn json(status: u16, value: &serde_json::Value) -> Reply {
+        let body = value.to_string().into_bytes();
+        Reply { status, kind: "application/json", headers: String::new(), body }
+    }
+
+    pub fn error(status: u16, text: &str) -> Reply {
+        Reply::json(status, &serde_json::json!({ "error": text }))
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut all = format!(
+            "HTTP/1.1 {} -\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
+             Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{}\r\n",
+            self.status,
+            self.kind,
+            self.body.len(),
+            self.headers
+        )
+        .into_bytes();
+        all.extend_from_slice(&self.body);
+        all
+    }
+}
+
+type Answer = dyn Fn(&Request) -> Reply + Send + Sync;
+
+/// Open for as long as this exists.
+pub struct Page {
+    pub address: SocketAddrV4,
+    closing: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Page {
+    /// Listens at this address of the PC only, not at all it has.
+    pub fn open(address: SocketAddrV4, answer: Arc<Answer>) -> std::io::Result<Page> {
+        let listener = TcpListener::bind(address)?;
+        let address = SocketAddrV4::new(*address.ip(), listener.local_addr()?.port());
+        let closing = Arc::new(AtomicBool::new(false));
+        let closed = closing.clone();
+        let thread = std::thread::Builder::new()
+            .name("phone page".into())
+            .spawn(move || serve(&listener, address, &closed, &answer))?;
+        Ok(Page { address, closing, thread: Some(thread) })
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.closing.store(true, Ordering::SeqCst);
+        // It waits for somebody to come.
+        let came = TcpStream::connect_timeout(&self.address.into(), Duration::from_secs(1)).is_ok();
+        if let Some(thread) = self.thread.take().filter(|_| came) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Counts one connection for as long as it exists.
+struct Guest(Arc<AtomicUsize>);
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn serve(listener: &TcpListener, address: SocketAddrV4, closing: &AtomicBool, answer: &Arc<Answer>) {
+    let guests = Arc::new(AtomicUsize::new(0));
+    loop {
+        let accepted = listener.accept();
+        if closing.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok((stream, from)) = accepted else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        guests.fetch_add(1, Ordering::SeqCst);
+        let guest = Guest(guests.clone());
+        if !is_at_home(from.ip()) || guests.load(Ordering::SeqCst) > AT_ONCE {
+            continue;
+        }
+        let answer = answer.clone();
+        let _ = std::thread::Builder::new().name("phone".into()).spawn(move || {
+            let _guest = guest;
+            let _ = handle(stream, address, &*answer);
+        });
+    }
+}
+
+fn is_at_home(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V4(ip) if ip.is_private() || ip.is_loopback() || ip.is_link_local())
+}
+
+fn handle(mut stream: TcpStream, address: SocketAddrV4, answer: &Answer) -> std::io::Result<()> {
+    let reply = match read(&mut stream, Instant::now() + PATIENCE) {
+        // A website could give this address a name of its own, to get at it
+        // through the browser of somebody at home.
+        Ok(request) if request.host != address.to_string() => {
+            Reply::error(403, "Open the page with the link from the PC.")
+        }
+        Ok(request) => answer(&request),
+        // It went away, or never said anything.
+        Err(0) => return Ok(()),
+        Err(status) => Reply::error(status, "This is not a request from the page."),
+    };
+    stream.set_write_timeout(Some(PATIENCE))?;
+    stream.write_all(&reply.bytes())?;
+    stream.shutdown(Shutdown::Write)?;
+    // Windows throws the reply away if something is left unread.
+    stream.set_read_timeout(Some(Duration::from_millis(300)))?;
+    let mut rest = [0u8; 4096];
+    for _ in 0..16 {
+        if stream.read(&mut rest)? == 0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The status to answer with if it is no request; 0 = none.
+fn read(stream: &mut TcpStream, until: Instant) -> Result<Request, u16> {
+    let mut bytes = Vec::new();
+    let mut more = |bytes: &mut Vec<u8>| -> Result<(), u16> {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            return Err(0);
+        }
+        let mut part = [0u8; 2048];
+        match stream.read(&mut part) {
+            Ok(0) | Err(_) => Err(0),
+            Ok(length) => {
+                bytes.extend_from_slice(&part[..length]);
+                Ok(())
+            }
+        }
+    };
+    let end = loop {
+        if let Some(end) = bytes.windows(4).position(|four| four == b"\r\n\r\n") {
+            break end;
+        }
+        if bytes.len() > LONGEST_HEAD {
+            return Err(431);
+        }
+        more(&mut bytes)?;
+    };
+    let (mut request, length) = read_head(&bytes[..end])?;
+    request.body = bytes.split_off(end + 4);
+    while request.body.len() < length {
+        more(&mut request.body)?;
+    }
+    request.body.truncate(length);
+    Ok(request)
+}
+
+/// The request without its body, and how long that is.
+fn read_head(head: &[u8]) -> Result<(Request, usize), u16> {
+    let head = std::str::from_utf8(head).map_err(|_| 400u16)?;
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next().unwrap_or_default().split(' ');
+    let (Some(method), Some(path), Some("HTTP/1.1" | "HTTP/1.0"), None) =
+        (first.next(), first.next(), first.next(), first.next())
+    else {
+        return Err(400);
+    };
+    let mut request = Request { method: method.into(), path: path.into(), ..Request::default() };
+    let mut length = None;
+    for line in lines {
+        let (name, value) = line.split_once(':').ok_or(400u16)?;
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "host" if request.host.is_empty() => request.host = value.to_string(),
+            "x-seal" => request.seal = value.to_string(),
+            "content-length" if length.is_none() => {
+                length = Some(value.parse::<usize>().map_err(|_| 400u16)?);
+            }
+            // Twice the same, or in pieces: nothing that a browser does here.
+            "host" | "content-length" | "transfer-encoding" => return Err(400),
+            _ => {}
+        }
+    }
+    match length.unwrap_or(0) {
+        length if length > LONGEST_BODY => Err(413),
+        length => Ok((request, length)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    fn page() -> Page {
+        let answer = |request: &Request| {
+            assert_ne!(request.path, "/mistake", "a mistake in this program");
+            Reply::json(
+                200,
+                &serde_json::json!([request.method, request.path, request.seal, request.body.len()]),
+            )
+        };
+        Page::open(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), Arc::new(answer)).unwrap()
+    }
+
+    /// Sends the parts with a pause between them. `HOST` is the page's own address.
+    fn ask(page: &Page, parts: &[&str]) -> String {
+        let mut stream = TcpStream::connect(page.address).unwrap();
+        for part in parts {
+            let _ = stream.write_all(part.replace("HOST", &page.address.to_string()).as_bytes());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn answers_what_a_browser_asks() {
+        let page = page();
+        let answer = ask(&page, &["GET / HTTP/1.1\r\nHost: HOST\r\nAccept: */*\r\n\r\n"]);
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+        assert!(answer.contains("\r\nX-Content-Type-Options: nosniff\r\n"), "{answer}");
+        assert!(answer.ends_with("\r\n\r\n[\"GET\",\"/\",\"\",0]"), "{answer}");
+        let parts =
+            ["POST /ask HTTP/1.1\r\nhost: HOST\r\nx-se", "al: ab\r\nContent-Length: 6\r\n\r\nabc", "defgh"];
+        assert!(ask(&page, &parts).ends_with("[\"POST\",\"/ask\",\"ab\",6]"));
+    }
+
+    #[test]
+    fn nothing_else_gets_through() {
+        let page = page();
+        let status = |text: &str| ask(&page, &[text]).split(' ').nth(1).unwrap_or("none").to_string();
+        assert_eq!(status("GET / HTTP/1.1\r\nHost: evil.example:27080\r\n\r\n"), "403");
+        assert_eq!(status("GET / HTTP/1.1\r\n\r\n"), "403");
+        assert_eq!(status("GET / HTTP/1.1\r\nHost: HOST\r\nHost: HOST\r\n\r\n"), "400");
+        assert_eq!(status("hello\r\n\r\n"), "400");
+        assert_eq!(status("GET / HTTP/1.1\r\nHost: HOST\r\nContent-Length: -1\r\n\r\n"), "400");
+        assert_eq!(
+            status("POST / HTTP/1.1\r\nHost: HOST\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"),
+            "400"
+        );
+        assert_eq!(status("POST / HTTP/1.1\r\nHost: HOST\r\nContent-Length: 99999\r\n\r\n"), "413");
+        assert_eq!(status(&format!("GET / HTTP/1.1\r\nA: {}", "x".repeat(20_000))), "431");
+        // A mistake costs one answer and not the page.
+        assert_eq!(status("GET /mistake HTTP/1.1\r\nHost: HOST\r\n\r\n"), "none");
+        assert_eq!(status("GET / HTTP/1.1\r\nHost: HOST\r\n\r\n"), "200");
+    }
+
+    #[test]
+    fn whoever_says_nothing_is_not_waited_for() {
+        let page = page();
+        let address = page.address;
+        let silent: Vec<TcpStream> = (0..AT_ONCE).map(|_| TcpStream::connect(address).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(100));
+        // Too many at once: this one is turned away.
+        assert_eq!(ask(&page, &["GET / HTTP/1.1\r\nHost: HOST\r\n\r\n"]), "");
+        drop(silent);
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(ask(&page, &["GET / HTTP/1.1\r\nHost: HOST\r\n\r\n"]).starts_with("HTTP/1.1 200 "));
+        let before = Instant::now();
+        drop(page);
+        assert!(before.elapsed() < Duration::from_secs(1));
+        assert!(TcpListener::bind(address).is_ok(), "the port is free again");
+    }
+
+    #[test]
+    fn only_people_at_home() {
+        for (ip, home) in [
+            ("192.168.1.7", true),
+            ("10.0.0.7", true),
+            ("172.20.1.1", true),
+            ("127.0.0.1", true),
+            ("172.32.0.1", false),
+            ("203.0.113.7", false),
+            ("100.64.0.9", false),
+            ("::1", false),
+        ] {
+            assert_eq!(is_at_home(ip.parse().unwrap()), home, "{ip}");
+        }
+    }
+}

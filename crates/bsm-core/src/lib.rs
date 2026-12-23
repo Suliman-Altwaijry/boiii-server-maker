@@ -36,6 +36,7 @@ pub mod netcheck;
 pub mod newer;
 pub mod paths;
 pub mod payload;
+pub mod phone;
 pub mod plain_path;
 pub mod proc;
 pub mod public;

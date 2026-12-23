@@ -10,6 +10,7 @@ use crate::discord::{Discord, Notice};
 use crate::hours::{self, Clock, Look, Opener, Wanted};
 use crate::left_out::Part;
 use crate::newer::{self, Newer};
+use crate::phone::{self, Phone};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::renewal::Renewal;
@@ -95,6 +96,7 @@ pub struct Caretaker {
     departures: departures::Watch,
     visits: Visits,
     room: room::Watch,
+    phone: Phone,
     /// Who joined since somebody asked.
     arrived: Vec<String>,
     /// The list of players could not be read when somebody had come.
@@ -141,12 +143,14 @@ impl Caretaker {
         log: &dyn Fn(&str),
     ) -> Option<Players> {
         if !self.in_charge(&env.data_dir) {
+            self.phone.close();
             return self.players.look(env, status, want_players, None);
         }
         if self.waits_for_the_end(proc::windows_is_ending(), log) {
             return None;
         }
         self.look_at_the_settings(&env.data_dir, log);
+        let want_players = self.phone.look(env, status, log) || want_players;
         let run = server::load_run(env);
         let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
         if awake != self.awake {
@@ -197,6 +201,7 @@ impl Caretaker {
             self.arrived.push(name);
         }
         if let Some(players) = &players {
+            self.phone.show(players);
             self.ask_again = players.is_err() || self.visits.unnamed;
         }
         if let Some(Ok(players)) = &players {
@@ -309,6 +314,11 @@ impl Caretaker {
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
         }
+    }
+
+    /// Whether the page for the phone can be reached.
+    pub fn phone(&self) -> &phone::Reach {
+        self.phone.reach()
     }
 
     /// The names of those who joined since the last call.

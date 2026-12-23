@@ -34,6 +34,7 @@ use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::phone::Reach as PhoneReach;
 use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
 use bsm_core::saves::Save;
@@ -209,6 +210,11 @@ struct App {
     on_disk: Settings,
     /// The last changes of them, the newest first.
     changes: Vec<Change>,
+    phone_page: PhoneReach,
+    /// The QR code for the phone and the link in it, when they are to be seen.
+    phone_code: Option<(Vec<Vec<bool>>, String)>,
+    /// It was just asked for, so the page scrolls to it.
+    find_phone_code: bool,
     /// Show more than the first few.
     all_changes: bool,
     /// What is wrong with the settings file, if it cannot be read.
@@ -361,6 +367,9 @@ impl App {
             icon: Arc::new(Mutex::new(ServerIcon::new(&data, show_window, note))),
             on_disk: settings.clone(),
             changes: changes::list(&data),
+            phone_page: PhoneReach::Off,
+            phone_code: None,
+            find_phone_code: false,
             all_changes: false,
             damage: None,
             little_room: None,

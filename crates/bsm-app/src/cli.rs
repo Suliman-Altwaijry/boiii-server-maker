@@ -11,8 +11,8 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
-    public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, update, visits,
-    Error,
+    phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, update,
+    visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,9 @@ Boiii Server Maker - command line
   bsm firewall               Let players through the Windows Firewall, for a server at
                              home too (bsm public does it as well). Windows asks for
                              your permission
+  bsm phone [on|off|new]     A page for your phone, in your home network only: who is
+                             playing, messages, kick, another map, restart and stop.
+                             Shows the code to scan; new makes the old link worthless
   bsm watch                  Look after the running server until it is stopped (Ctrl+C
                              ends this, not the server): start it again after a crash,
                              keep the router port open, change workshop maps, keep
@@ -263,6 +266,56 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
 
 fn on_off(name: &str, v: &str) -> Result<bool, String> {
     rules::on_or_off(v).ok_or_else(|| format!("{name} needs on or off"))
+}
+
+/// The page for the phone: `bsm phone`, and with on, off or new.
+fn phone_page(mut settings: Settings, data: &Path, what: Option<&str>) -> Result<i32, Error> {
+    match what {
+        None => {}
+        Some("on") => {
+            if phone::let_in(&log)? == Answer::Declined {
+                println!("Nothing was changed: Windows did not get your permission.");
+                return Ok(2);
+            }
+            settings.phone = true;
+            settings.save(data)?;
+        }
+        Some("off") => {
+            settings.phone = false;
+            settings.save(data)?;
+        }
+        Some("new") => drop(phone::new_key(data)?),
+        Some(_) => {
+            return Err(Error::other("Write it like this: bsm phone on, bsm phone off or bsm phone new"))
+        }
+    }
+    if !settings.phone {
+        println!("The page for your phone is off. Switch it on with: bsm phone on");
+        return Ok(0);
+    }
+    let (code, link) = phone::code(data)?;
+    // Two rows of the code in each line. Light squares are drawn, for a dark terminal.
+    let dark = |x: i32, y: i32| {
+        let row = usize::try_from(y).ok().and_then(|y| code.get(y));
+        row.and_then(|row| row.get(usize::try_from(x).ok()?)).copied().unwrap_or(false)
+    };
+    let size = code.len() as i32;
+    for y in (-2..size + 2).step_by(2) {
+        let square = |x| match (dark(x, y), dark(x, y + 1)) {
+            (false, false) => '\u{2588}',
+            (false, true) => '\u{2580}',
+            (true, false) => '\u{2584}',
+            (true, true) => ' ',
+        };
+        println!("  {}", (-2..size + 2).map(square).collect::<String>());
+    }
+    println!("{link}");
+    println!("Point your phone's camera at the code, or type the link there. The phone has to be in your home Wi-Fi.");
+    println!("Whoever has this link and is in your home network can run the server. bsm phone new makes it worthless.");
+    if !background::is_looked_after(data) {
+        println!("The page opens with the window app, bsm public or bsm watch --background.");
+    }
+    Ok(0)
 }
 
 const UNDO_HINT: &str = "Set one back with: bsm changes undo NUMBER";
@@ -699,6 +752,7 @@ fn run() -> Result<i32, Error> {
             println!("{}", autostart::describe(&window));
             Ok(0)
         }
+        "phone" => phone_page(settings, &data, args.positional.first().map(String::as_str)),
         "firewall" => {
             let env = Env::discover(settings);
             if let Err(e) = server::server_files_at_hand(&env) {

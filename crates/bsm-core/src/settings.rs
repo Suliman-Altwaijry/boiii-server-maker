@@ -106,6 +106,8 @@ pub struct Settings {
     /// Script mods that are switched on, by the name of their folder (see
     /// [`crate::script_mods`]). All of them run together.
     pub script_mods: Vec<String>,
+    /// A page for the host's phone in the home network, see [`crate::phone`].
+    pub phone: bool,
     /// The first steps on the Host page are not needed any more.
     pub guide_done: bool,
 }
@@ -186,6 +188,7 @@ impl Settings {
             wake_pc: d.wake_pc,
             announcements: d.announcements,
             announce_minutes: d.announce_minutes,
+            phone: d.phone,
             guide_done: d.guide_done,
             ..s
         }
@@ -293,6 +296,7 @@ impl Default for Settings {
             announce_minutes: 0,
             rules: crate::rules::Rules::default(),
             script_mods: Vec::new(),
+            phone: false,
             guide_done: false,
         }
     }

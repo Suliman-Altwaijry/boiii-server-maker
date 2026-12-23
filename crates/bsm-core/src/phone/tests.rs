@@ -1,0 +1,188 @@
+use super::*;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+
+const KEY: &str = "00112233445566778899aabbccddeeff";
+
+/// An open page and a phone that knows the key.
+struct Trial {
+    data: tempfile::TempDir,
+    page: Page,
+    desk: Arc<Desk>,
+    number: String,
+    count: u64,
+}
+
+impl Trial {
+    fn new() -> Trial {
+        let data = tempfile::tempdir().unwrap();
+        let nowhere = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        let (page, desk) = open_at(nowhere, data.path().to_path_buf(), KEY.into()).unwrap();
+        Trial { data, page, desk, number: String::new(), count: 0 }
+    }
+
+    fn post(&self, body: &str, seal: &str) -> (u16, Value) {
+        let mut stream = TcpStream::connect(self.page.address).unwrap();
+        let head = format!("Host: {}\r\nX-Seal: {seal}\r\nContent-Length: {}", self.page.address, body.len());
+        write!(stream, "POST /ask HTTP/1.1\r\n{head}\r\n\r\n{body}").unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        (head.split(' ').nth(1).unwrap().parse().unwrap(), serde_json::from_str(body).unwrap())
+    }
+
+    fn sealed(&self, body: &str) -> (u16, Value) {
+        let seal: String = seal(KEY.as_bytes(), body.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        self.post(body, &seal)
+    }
+
+    fn body(&mut self, wish: Value) -> String {
+        self.count += 1;
+        let mut ask = json!({ "n": self.number, "who": "phone", "c": self.count });
+        ask.as_object_mut().unwrap().extend(wish.as_object().unwrap().clone());
+        ask.to_string()
+    }
+
+    /// As the page does it.
+    fn ask(&mut self, wish: Value) -> Value {
+        let body = self.body(wish.clone());
+        let (status, answer) = self.sealed(&body);
+        if status == 409 {
+            self.number = answer["n"].as_str().unwrap().into();
+            return self.ask(wish);
+        }
+        assert_eq!(status, 200, "{answer}");
+        answer
+    }
+
+    fn wait_for_the_job(&mut self) -> Value {
+        for _ in 0..200 {
+            let seen = self.ask(json!({ "do": "look" }));
+            if seen["job"].is_null() {
+                return seen["news"].clone();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the job does not end");
+    }
+}
+
+fn player(slot: u8, id: &str, name: &str) -> Player {
+    Player { slot, id: id.into(), name: name.into(), ping: Some(20) }
+}
+
+#[test]
+fn the_seal_is_hmac_sha256() {
+    // Test cases 1, 2 and 6 of RFC 4231.
+    for (key, message, start) in [
+        (vec![0x0b; 20], &b"Hi There"[..], [0xb0, 0x34, 0x4c, 0x61]),
+        (b"Jefe".to_vec(), b"what do ya want for nothing?", [0x5b, 0xdc, 0xc1, 0x46]),
+        (
+            vec![0xaa; 131],
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+            [0x60, 0xe4, 0x31, 0x59],
+        ),
+    ] {
+        assert_eq!(seal(&key, message)[..4], start);
+    }
+    let right: String = seal(b"k", b"m").iter().map(|b| format!("{b:02x}")).collect();
+    assert!(is_sealed("k", b"m", &right));
+    assert!(
+        !is_sealed("k", b"m", "") && !is_sealed("k", b"m", &right[..62]) && !is_sealed("k", b"n", &right)
+    );
+}
+
+#[test]
+fn nothing_happens_without_the_key_and_nothing_twice() {
+    let mut t = Trial::new();
+    let stop = json!({ "do": "stop" });
+    let body = t.body(stop.clone());
+    assert_eq!(t.post(&body, "").0, 403);
+    assert_eq!(t.post(&body, &"0".repeat(64)).0, 403);
+    // Without the number of this opening of the page it is not done either.
+    let (status, answer) = t.sealed(&body);
+    assert_eq!((status, answer["n"].as_str().unwrap().len()), (409, 32));
+    assert!(t.desk.papers().notes.is_empty());
+
+    t.number = answer["n"].as_str().unwrap().into();
+    let body = t.body(json!({ "do": "look" }));
+    assert_eq!(t.sealed(&body).0, 200);
+    assert_eq!(t.sealed(&body).0, 400, "somebody has listened");
+    assert_eq!(t.post(&body.replace("look", "stop"), &"0".repeat(64)).0, 403);
+    assert_eq!(t.sealed(&t.number.clone()).0, 400, "no request");
+    let body = t.body(json!({ "do": "format" }));
+    assert_eq!(t.sealed(&body).0, 400);
+    assert!(t.desk.papers().notes.is_empty());
+
+    // Many browsers: who is forgotten cannot be imitated.
+    let old = t.body(json!({ "do": "look" }));
+    assert_eq!(t.sealed(&old).0, 200);
+    for n in 0..MOST_GUESTS {
+        let body = json!({ "n": t.number, "who": format!("other {n}"), "c": 1, "do": "look" }).to_string();
+        t.sealed(&body);
+    }
+    assert_eq!(t.sealed(&old).0, 409);
+}
+
+#[test]
+fn the_page_holds_no_secret_and_runs_only_its_own_script() {
+    let t = Trial::new();
+    let reply = t.desk.answer(&Request { method: "GET".into(), path: "/?a=b".into(), ..Request::default() });
+    let text = String::from_utf8(reply.body).unwrap();
+    assert!(reply.status == 200 && !text.contains(KEY) && !text.contains("{once}"));
+    let once = reply.headers.split("script-src 'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert_eq!((once.len(), text.matches(&format!("nonce=\"{once}\"")).count()), (32, 2));
+    assert!(reply.headers.ends_with("\r\n") && reply.headers.matches("\r\n").count() == 1);
+    // Nothing on it comes from the internet, and names are never read as HTML.
+    for bad in ["https://", "http://", "innerHTML", "insertAdjacentHTML", " style=", " onclick="] {
+        assert!(!text.contains(bad), "{bad}");
+    }
+}
+
+#[test]
+fn shows_who_plays_and_what_became_of_a_wish() {
+    let mut t = Trial::new();
+    let settings = Settings { server_name: "Ali's <b>server</b>".into(), phone: true, ..Settings::default() };
+    settings.save(t.data.path()).unwrap();
+    {
+        let mut papers = t.desk.papers();
+        let view = &mut papers.view;
+        (view.state, view.map, view.port) = ("running".into(), "zm_tomb".into(), 27017);
+        view.players = vec![player(0, "1100001", "Nova"), player(1, "bot1", "Bot")];
+    }
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!((&seen["name"], &seen["map"]), (&json!("Ali's <b>server</b>"), &json!("Origins")));
+    assert_eq!(seen["players"], json!([{ "slot": 0, "id": "1100001", "name": "Nova", "ping": 20 }]));
+    assert!(seen["invite"].as_str().unwrap().contains("connect "), "{seen}");
+    assert!(t.desk.papers().asked.is_some());
+
+    // The number may belong to somebody else by now.
+    let gone = t.ask(json!({ "do": "kick", "slot": 0, "id": "1100009" }));
+    assert_eq!(gone["error"], "This player is not in the game any more.");
+    let gone = t.ask(json!({ "do": "say", "text": "Hello" }));
+    assert!(gone["error"].is_string(), "no server runs here");
+    assert_eq!(t.ask(json!({ "do": "play", "map": "zm_nowhere" }))["error"], "This map is not on the PC.");
+
+    assert_eq!(t.ask(json!({ "do": "stop" })), json!({}));
+    let news = t.wait_for_the_job();
+    assert_eq!(news, json!({ "number": 1, "text": "Stopping the server: done", "bad": false }));
+    let notes = std::mem::take(&mut t.desk.papers().notes);
+    assert_eq!(notes[0], "--- From the phone: Stopping the server ---");
+
+    // Only one thing at a time.
+    t.desk.papers().job = Some("Changing the map");
+    assert_eq!(t.ask(json!({ "do": "restart" }))["error"], "The PC is not ready yet: Changing the map...");
+}
+
+#[test]
+fn a_new_link_ends_the_old_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = key(tmp.path()).unwrap();
+    assert_eq!(key(tmp.path()).unwrap(), first);
+    assert_ne!(new_key(tmp.path()).unwrap(), first);
+    assert_ne!(key(tmp.path()).unwrap(), first);
+    std::fs::write(key_file(tmp.path()), "short").unwrap();
+    assert_eq!(key(tmp.path()).unwrap().len(), 32);
+    let code = qr("http://192.168.178.123:27080/#00112233445566778899aabbccddeeff");
+    assert!(code.len() <= 37 && code.iter().all(|row| row.len() == code.len()), "{}", code.len());
+}

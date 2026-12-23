@@ -155,6 +155,15 @@ impl Firewall {
 /// the kind of network (private, public) this PC reaches the internet with.
 /// Windows' own question often allows just one of the two kinds.
 pub fn firewall_for(exe: &Path) -> Firewall {
+    firewall_rules(exe, "UDP", "17")
+}
+
+/// The same for a program that serves the page for the phone.
+pub(crate) fn firewall_for_page(exe: &Path) -> Firewall {
+    firewall_rules(exe, "TCP", "6")
+}
+
+fn firewall_rules(exe: &Path, protocol: &str, number: &str) -> Firewall {
     let Some(ps) = crate::paths::system32()
         .map(|d| d.join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
         .filter(|p| p.is_file())
@@ -163,6 +172,7 @@ pub fn firewall_for(exe: &Path) -> Firewall {
     };
     let program = crate::firewall::rule_path(exe).display().to_string().replace('\'', "''");
     let script = FIREWALL_SCRIPT.replace("{program}", &program);
+    let script = script.replace("{protocol}", protocol).replace("{number}", number);
     let out = std::process::Command::new(ps)
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(script)
@@ -191,7 +201,7 @@ Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program '{program}' |
   $r = $_ | Get-NetFirewallRule
   if ($r.Enabled -ne 'True' -or $r.Direction -ne 'Inbound') { return }
   $protocol = [string]($r | Get-NetFirewallPortFilter).Protocol
-  if ($protocol -and $protocol -ne 'UDP' -and $protocol -ne 'Any' -and $protocol -ne '17') { return }
+  if ($protocol -and $protocol -ne '{protocol}' -and $protocol -ne 'Any' -and $protocol -ne '{number}') { return }
   $for = ([string]$r.Profile) -split ', '
   $here = (-not $kinds.Count) -or ($for -contains 'Any') -or @($kinds | Where-Object { $for -contains $_ }).Count
   if (-not $here) { return }

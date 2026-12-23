@@ -14,6 +14,7 @@ use bsm_core::icon::needs_the_host;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::phone::{self, Reach};
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
@@ -63,6 +64,10 @@ pub enum Message {
     OldInvite(Option<String>),
     /// Whether the Windows Firewall keeps everybody else out.
     KeptOut(bool),
+    /// Whether the page for the phone can be reached.
+    PhonePage(Reach),
+    /// The page for the phone may be opened: it is let through the firewall.
+    PhoneMayCome,
     /// The newer version of this program, if there is one.
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
@@ -186,6 +191,7 @@ impl App {
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
         let mut last_little = None;
+        let mut last_phone = Reach::Off;
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
@@ -229,6 +235,11 @@ impl App {
             if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
                 let _ = tx.send(Message::Players(players.clone()));
                 last_players = Some(players);
+            }
+
+            if *care.phone() != last_phone {
+                last_phone = care.phone().clone();
+                let _ = tx.send(Message::PhonePage(last_phone.clone()));
             }
 
             let file = Settings::read(&env.data_dir);
@@ -544,6 +555,11 @@ impl App {
                 Message::Public(open) => self.public = open,
                 Message::OldInvite(address) => self.old_invite = address,
                 Message::KeptOut(kept_out) => self.kept_out = kept_out,
+                Message::PhonePage(reach) => self.phone_page = reach,
+                Message::PhoneMayCome => {
+                    self.settings.phone = true;
+                    self.show_phone_code();
+                }
                 Message::Vitals(vitals) => self.vitals = vitals,
                 Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
                 Message::LeftOut(left_out) => self.left_out = left_out,
@@ -564,7 +580,12 @@ impl App {
                     }
                     self.script_errors = errors;
                 }
-                Message::Addresses(addresses) => self.addresses = addresses,
+                Message::Addresses(addresses) => {
+                    self.addresses = addresses;
+                    if self.phone_code.is_some() {
+                        self.phone_code = phone::code(&paths::data_dir()).ok();
+                    }
+                }
                 Message::Players(Ok(players)) => (self.players, self.players_error) = (players, None),
                 Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),
                 Message::Error(e) => {

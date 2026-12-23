@@ -14,8 +14,8 @@ use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autostart, discord, game, joining, net, netcheck, paths, public, report, saves, script_mods, steam,
-    steamcmd, update, Error,
+    autostart, discord, game, joining, net, netcheck, paths, phone, public, report, saves, script_mods,
+    steam, steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -32,6 +32,9 @@ const NO_STEAM: &str = "\"Install through Steam\" needs the Steam program, and i
     Install it from store.steampowered.com, or use \"Download with steamcmd\" below: that works without it.";
 
 const FRIENDS_CAN_GET_IN: &str = "The Windows Firewall lets players reach the server now.";
+
+const PHONE_KEPT_OUT: &str =
+    "Windows did not get your permission, so its firewall keeps your phone out, and the page stays closed.";
 
 const NOT_LET_IN: &str = "Windows did not get your permission, so its firewall still keeps your friends out.";
 
@@ -121,6 +124,11 @@ pub enum Action {
 
     // Automation
     CheckDiscord,
+    /// Open the page for the phone; Windows may ask about its firewall.
+    OpenPhonePage,
+    ShowPhoneCode,
+    /// Shut out every phone that has the old link.
+    NewPhoneLink,
 
     // Presets and saved games
     SavePreset,
@@ -409,6 +417,25 @@ impl App {
                 Ok(())
             }),
 
+            Action::OpenPhonePage => self.run_job(ctx, "Letting your phone in", |_, log, tx| {
+                match phone::let_in(log)? {
+                    Answer::Added => drop(tx.send(Message::PhoneMayCome)),
+                    Answer::Declined => {
+                        log(PHONE_KEPT_OUT);
+                        let _ = tx.send(Message::Info("Nothing was changed".into(), PHONE_KEPT_OUT.into()));
+                    }
+                }
+                Ok(())
+            }),
+            Action::ShowPhoneCode => self.show_phone_code(),
+            Action::NewPhoneLink => match phone::new_key(&paths::data_dir()) {
+                Ok(_) => {
+                    self.show_phone_code();
+                    self.toast("The old link does not work any more. Scan the new code");
+                }
+                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
+            },
+
             Action::SavePreset => {
                 let name = self.preset_name.trim().to_string();
                 if self.settings.save_preset(&name) {
@@ -432,6 +459,19 @@ impl App {
             }
             Action::ContinueSave(slot) => self.continue_from_save(slot),
             Action::DeleteSave(slot) => self.delete_save(&slot),
+        }
+    }
+
+    pub(crate) fn show_phone_code(&mut self) {
+        match phone::code(&paths::data_dir()) {
+            Ok(code) => {
+                self.phone_code = Some(code);
+                self.find_phone_code = true;
+            }
+            Err(e) => {
+                self.phone_code = None;
+                self.dialog = Some(Dialog::notice("Your phone", e.to_string()));
+            }
         }
     }
 

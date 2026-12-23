@@ -223,6 +223,13 @@ Stop when empty     After the minutes you choose. Closes the router's port.
 Tell me when        A notification from the icon near the clock, unless
 somebody joins      you look at the window. Windows must have them on.
 Messages            One per line; they take turns while somebody plays.
+Your phone          A page for your phone, while the PC shows the game: who is
+                    playing, a message, remove a player, another map, restart,
+                    stop and start. Scan the code with the phone's camera. It
+                    works in your home network only and opens nothing on the
+                    router; Windows asks once about its firewall. Whoever has
+                    the link and is in your network can do the same. "New
+                    link" makes the old one worthless.
 Discord             One message in a channel that always shows whether the
                     server is online, the map and the players. In Discord:
                     Edit Channel > Integrations > Webhooks > New Webhook >

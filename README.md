@@ -37,7 +37,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You can limit it to certain player names. |
 | **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. |
-| **Automation** | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
+| **Automation** | Daily restart, stop when empty, timed messages, a page for your phone, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
 
 Only **Go public** changes the router, only **Go public** and **Let friends in** change the firewall, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
@@ -103,6 +103,15 @@ All of this happens on the server, so nobody who joins has to install anything:
 - **Script mods** (Mods page). Drop `.gsc` files, folders or `.zip` archives on the window. Mods with their own folders (`custom_scripts\zm\...`, `scripts\...`) keep them. All that are switched on run together; when two of them change the same function, or a script needs a file that is not there, the page says so. If a mistake in a script ends the map, the window names the mod and offers **Switch it off and restart**. A public server does not wait for you: it leaves out the broken part, starts again, and offers **Use it again**. A script can do everything the server can, so only add scripts from people you trust.
 
 A Workshop mod is different: the game loads one at a time, and two cannot be merged. Players who join are offered the download by BOIII, which then switches it on.
+
+### Your phone
+
+While you play, the PC shows the game. Switch on **A page for your phone** on the **Automation** page (or run `bsm phone on`) and scan the code with the phone's camera. The page shows who is playing, sends a message into the game, removes or bans a player, changes the map, restarts, stops and starts the server, and has the invite to copy.
+
+- It is off until you switch it on, and works in your home network only: no port is opened on the router. Windows asks once, because its firewall has to let devices from your own network reach the page (TCP port 27080). The rule is called "Boiii Server Maker: page for the phone" and stays when you switch the page off; nothing answers there then.
+- Whoever has the link and is in your home network can do what you can do on the page. **New link** (or `bsm phone new`) makes the old one worthless.
+- The connection is plain HTTP, as with most devices at home: somebody who listens in the same network could read along. Orders are signed with the key in the link, which is never sent, so listening is not enough to give any. Use it in a network you trust, not in a shared one.
+- The page is there while the window is open or the server is looked after in the background. If the window is closed and you stop the server from the phone, only the PC can start it again.
 
 ### Discord
 
