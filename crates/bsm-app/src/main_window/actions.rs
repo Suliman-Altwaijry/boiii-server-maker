@@ -184,7 +184,7 @@ impl App {
                 Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
             },
             Action::Resume => {
-                self.run_job(ctx, "Start with Windows", |env, log, _| autostart::resume(env, log))
+                self.run_job(ctx, "Start with Windows", |env, log, _| autostart::resume(env, &|| false, log))
             }
             Action::StartWithWindows(on) => {
                 let changed =

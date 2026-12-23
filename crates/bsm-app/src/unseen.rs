@@ -10,6 +10,8 @@ use bsm_core::{autostart, background, crash, net, public, scores, sent_invite, v
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long a window takes at most until it asks this one to end.
@@ -33,9 +35,11 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
     let mut care = Caretaker::default();
     let (mut last, mut gone) = (None, 0);
     let mut game_log = scores::Follower::default();
+    // Somebody has picked "Stop server".
+    let stopped = Arc::new(AtomicBool::new(false));
     let show = |state: &str| {
-        let (data, window_app) = (data.to_path_buf(), window_app.clone());
-        Tray::show(state, move |wish, voice| fulfil(wish, voice, &data, &window_app))
+        let (data, window_app, stopped) = (data.to_path_buf(), window_app.clone(), stopped.clone());
+        Tray::show(state, move |wish, voice| fulfil(wish, voice, &data, &window_app, &stopped))
     };
     let mut icon: Option<Tray> = None;
     if resume {
@@ -43,7 +47,7 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         care.in_charge(data);
         icon = show("The server is starting");
         note("--- Windows was started: starting the server ---");
-        if let Err(e) = bring_back(data, &note) {
+        if let Err(e) = bring_back(data, &stopped, &note) {
             note(&format!("ERROR: {e}"));
             // It tries once more, and says what is wrong. One that is open
             // already, or opens just now, shows the line above.
@@ -107,10 +111,12 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
     Ok(0)
 }
 
-fn bring_back(data: &Path, note: &dyn Fn(&str)) -> Result<(), Error> {
+fn bring_back(data: &Path, stopped: &AtomicBool, note: &dyn Fn(&str)) -> Result<(), Error> {
     let settings = Settings::load(data);
     server::validate_settings(&settings)?;
-    crash::contained(|| autostart::resume(&Env::discover(settings), note))?
+    crash::contained(|| {
+        autostart::resume(&Env::discover(settings), &|| stopped.load(Ordering::Acquire), note)
+    })?
 }
 
 /// `Shadows of Evil, 2 of 4 players`. `map`: the last one and its title.
@@ -132,7 +138,7 @@ fn state(env: &Env, status: &Status, map: &mut (String, String)) -> String {
     }
 }
 
-fn fulfil(wish: Wish, voice: &Voice, data: &Path, window_app: &Path) {
+fn fulfil(wish: Wish, voice: &Voice, data: &Path, window_app: &Path, stopped: &AtomicBool) {
     let env = load(data);
     match wish {
         Wish::Open => {
@@ -158,6 +164,7 @@ fn fulfil(wish: Wish, voice: &Voice, data: &Path, window_app: &Path) {
             if question.is_some_and(|question| !tray::ask(&question)) {
                 return;
             }
+            stopped.store(true, Ordering::Release);
             let env = Env::discover(env.settings);
             if let Err(e) = public::stop(&env, &|line| background::note(data, line)) {
                 voice.tell("The server was not stopped", &e.to_string());
