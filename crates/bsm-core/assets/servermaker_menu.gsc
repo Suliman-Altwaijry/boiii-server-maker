@@ -2827,6 +2827,7 @@ bsm_remember()
     level.bsm_remembered[id] = p;
     angles = self GetPlayerAngles();
     buttons = self bsm_buttons();
+    given = bsm_number(self.bsm_given);
     was_alive = false;
     fell = false;
     for (;;)
@@ -2837,7 +2838,10 @@ bsm_remember()
         pressed = self bsm_buttons() != buttons;
         buttons = self bsm_buttons();
         alive = self bsm_is_alive();
-        acted = pressed || (turned && alive && was_alive);
+        // Points that were given away in the chat must not come back.
+        gave = bsm_number(self.bsm_given) != given;
+        given = bsm_number(self.bsm_given);
+        acted = pressed || gave || (turned && alive && was_alive);
         was_alive = alive;
         if (acted && alive)
         {

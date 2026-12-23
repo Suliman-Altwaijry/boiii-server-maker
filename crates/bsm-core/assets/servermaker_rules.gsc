@@ -1113,6 +1113,8 @@ bsm_give_points(words)
         {
             self zm_score::minus_to_player_score(amount);
             player zm_score::add_to_player_score(amount);
+            // The menu script remembers what a player has, for when they drop out.
+            self.bsm_given = bsm_number(self.bsm_given) + amount;
             self iprintln("You gave " + player.name + " " + amount + " points");
             player iprintlnbold(self.name + " gave you " + amount + " points");
             return;
