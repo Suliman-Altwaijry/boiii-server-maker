@@ -99,6 +99,7 @@ impl Running {
             mod_id: old.mod_id.clone(),
             menu: old.menu,
             script_mods: old.script_mods.clone(),
+            rules: old.rules.clone(),
             ..now.clone()
         }
     }

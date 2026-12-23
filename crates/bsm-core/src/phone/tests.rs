@@ -334,4 +334,16 @@ fn bans_are_taken_back_and_rules_are_changed() {
     assert_eq!(changes(&mut t), ("Zombie counter".into(), "".into()));
     t.ask(json!({ "do": "rule", "name": "counter", "value": "off" }));
     assert_eq!(changes(&mut t), ("".into(), "".into()));
+    t.ask(json!({ "do": "rule", "name": "counter", "value": "on" }));
+    let mut changed = Settings::load(&data);
+    (changed.server_name, changed.max_players, changed.password) = ("New".into(), 8, "new".into());
+    changed.save(&data).unwrap();
+    let seen = t.ask(json!({ "do": "look" }));
+    let usual = Settings::default();
+    assert_eq!(
+        (&seen["name"], &seen["room"], &seen["rules"]),
+        (&json!(usual.server_name), &json!(usual.max_players), &json!("")),
+        "what the server has now"
+    );
+    assert!(!seen["invite"].as_str().unwrap().contains("new"));
 }

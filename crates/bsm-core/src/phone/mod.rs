@@ -456,17 +456,19 @@ impl Desk {
         let open = public::current(&env);
         let running = papers.view.state != "stopped";
         let runs = running.then(|| server::live::running(&env)).flatten();
+        // What is on now, not what was changed since.
+        let met = runs.as_ref().map_or_else(|| env.settings.clone(), |runs| runs.met(&env.settings));
         let changed = |which: fn(&Running, &Settings) -> Vec<String>| {
             runs.as_ref().map(|runs| in_words(&which(runs, &env.settings))).unwrap_or_default()
         };
         json!({
-            "name": env.settings.server_name,
+            "name": met.server_name,
             "state": papers.view.state,
             "map": title,
             "players": players,
             "banned": banned,
-            "room": env.settings.max_players,
-            "rules": env.settings.rules.summary().join(", "),
+            "room": met.max_players,
+            "rules": met.rules.summary().join(", "),
             // The server runs with other settings than those of now.
             "ready": changed(Running::can_use),
             "waits": changed(Running::waiting),
@@ -475,7 +477,7 @@ impl Desk {
             "told": self.told.list(),
             "again": !running && papers.view.was_public,
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
-            "invite": running.then(|| invite(&server::live::met(&env), open.as_ref(), papers.view.port)),
+            "invite": running.then(|| invite(&met, open.as_ref(), papers.view.port)),
             "job": papers.job,
             "news": { "number": papers.news.0, "text": papers.news.1, "bad": papers.news.2 },
         })

@@ -642,6 +642,11 @@ pub fn count_players(status: &Status) -> u32 {
     number("clients").max(number("bots"))
 }
 
+/// So many can be on it. What was changed since its start does not count.
+pub fn places(status: &Status, s: &Settings) -> u32 {
+    status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into())
+}
+
 /// What Discord shows of the server.
 fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
     let s = &server::live::met(env);
@@ -657,7 +662,7 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         server: s.server_name.clone(),
         map: map.to_string(),
         players,
-        room: status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into()),
+        room: places(status, s),
         names: if players == 0 { Vec::new() } else { names.to_vec() },
         opens: None,
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),

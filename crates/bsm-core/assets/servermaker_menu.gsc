@@ -2725,7 +2725,7 @@ bsm_remembered()
 bsm_come_back(before)
 {
     self endon("disconnect");
-    while (!isdefined(self.sessionstate) || self.sessionstate != "playing" || !IsAlive(self))
+    while (!self bsm_is_alive())
     {
         wait 0.5;
     }
@@ -2739,8 +2739,10 @@ bsm_come_back(before)
 }
 
 // Notes what this player has, for when their game crashes or the connection
-// breaks. Not while they do nothing: then their game may be gone already, and
-// the zombies take what they had.
+// breaks. Only when they do something: their game may be gone already, and the
+// zombies take what they had. Until the server gives up on them, a button that
+// was held then counts as held, and the game itself can move them, or let them
+// watch somebody else.
 bsm_remember()
 {
     self endon("disconnect");
@@ -2755,20 +2757,66 @@ bsm_remember()
     p.weapons = "-";
     self bsm_note(p);
     level.bsm_remembered[id] = p;
-    origin = self.origin;
     angles = self GetPlayerAngles();
+    buttons = self bsm_buttons();
+    was_alive = false;
+    fell = false;
     for (;;)
     {
         wait 0.5;
-        now = self GetPlayerAngles();
-        pressed = self AttackButtonPressed() || self UseButtonPressed() || self MeleeButtonPressed();
-        if (pressed || DistanceSquared(self.origin, origin) > 4 || DistanceSquared(now, angles) > 0.01)
+        turned = DistanceSquared(self GetPlayerAngles(), angles) > 0.01;
+        angles = self GetPlayerAngles();
+        pressed = self bsm_buttons() != buttons;
+        buttons = self bsm_buttons();
+        alive = self bsm_is_alive();
+        acted = pressed || (turned && alive && was_alive);
+        was_alive = alive;
+        if (acted && alive)
         {
-            origin = self.origin;
-            angles = now;
+            fell = isdefined(self.laststand) && self.laststand;
+        }
+        // Whoever was still there when they lay on the ground has really died.
+        if (acted || (fell && !alive))
+        {
             self bsm_note(p);
         }
     }
+}
+
+bsm_is_alive()
+{
+    return isdefined(self.sessionstate) && self.sessionstate == "playing" && IsAlive(self);
+}
+
+// A number that is another one as soon as a button is pressed or let go.
+bsm_buttons()
+{
+    buttons = 0;
+    if (self AttackButtonPressed())
+    {
+        buttons += 1;
+    }
+    if (self UseButtonPressed())
+    {
+        buttons += 2;
+    }
+    if (self MeleeButtonPressed())
+    {
+        buttons += 4;
+    }
+    if (self AdsButtonPressed())
+    {
+        buttons += 8;
+    }
+    if (self JumpButtonPressed())
+    {
+        buttons += 16;
+    }
+    if (self SprintButtonPressed())
+    {
+        buttons += 32;
+    }
+    return buttons;
 }
 
 bsm_note(p)
@@ -2778,7 +2826,7 @@ bsm_note(p)
     p.headshots = bsm_number(self.headshots);
     p.downs = bsm_number(self.downs);
     p.revives = bsm_number(self.revives);
-    if (!isdefined(self.sessionstate) || self.sessionstate != "playing" || !IsAlive(self))
+    if (!self bsm_is_alive())
     {
         // They died, and start again with nothing.
         p.perks = "-";

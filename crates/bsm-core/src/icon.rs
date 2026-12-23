@@ -1,7 +1,7 @@
 //! What the icon near the clock says and does while the server runs: for the
 //! window, which can be behind others, and for the part in the background.
 
-use crate::caretaker::count_players;
+use crate::caretaker::{count_players, places};
 use crate::hours::{self, Clock};
 use crate::server::{self, Env, Mended, State, Status};
 use crate::settings::Settings;
@@ -148,7 +148,7 @@ fn describe(env: &Env, status: &Status, map: &mut (String, String)) -> String {
                 let title = maps.into_iter().find(|m| m.name == name).map_or(name.clone(), |m| m.title);
                 *map = (name, title);
             }
-            format!("{}, {} of {} players", map.1, count_players(status), env.settings.max_players)
+            format!("{}, {} of {} players", map.1, count_players(status), places(status, &env.settings))
         }
         State::Starting => "The server is starting".into(),
         State::Stopped => match hours::opens(&env.settings, Clock::now()) {
