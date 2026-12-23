@@ -148,6 +148,7 @@ A new PC, or Windows installed again? "Save a backup" on the Setup page puts
 your settings, presets, scores, saved games, bans and script mods into one
 file, and "Restore a backup" takes them back. The game and the server files
 come from Steam. Your server's password is in the file: keep it to yourself.
+With several servers, the backup of the first one has all of them in it.
 
 Several servers on one PC, for example one with mods and one without: write a
 name into "Several servers on this PC" on the Setup page and press "Add

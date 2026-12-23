@@ -47,6 +47,9 @@ const SERVERS_HINT: &str = "For example one with mods and one without. Each has 
     its own, and a window of its own; they can run at the same time. The files of the game are shared, so another one \
     takes little room.";
 
+const ALL_IN_IT: &str = "All servers of this PC are in it.";
+const THIS_IN_IT: &str = "Only this server is in it. In the window of the first server, all of them are.";
+
 /// So many changes are shown at first, and so many lines of each.
 const FEW_CHANGES: usize = 5;
 const FEW_LINES: usize = 3;
@@ -192,6 +195,9 @@ impl App {
 
     fn backup_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         muted(ui, BACKUP_HINT);
+        if !self.servers.is_empty() {
+            muted(ui, if servers::current().is_none() { ALL_IN_IT } else { THIS_IN_IT });
+        }
         ui.horizontal(|ui| {
             let idle = self.busy.is_none();
             if button_if(ui, idle, icons::SAVE, "Save a backup").clicked() {

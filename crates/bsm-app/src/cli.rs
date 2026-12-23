@@ -92,7 +92,9 @@ Boiii Server Maker - command line
   bsm visitors               Show who played on the server in the last 30 days, and when
   bsm saves                  Show the saved games
   bsm backup [FILE]          Save settings, presets, scores, saved games, bans and
-                             script mods in one file, for example for a new PC
+                             script mods in one file, for example for a new PC.
+                             All servers of this PC are in it, or with --server
+                             NAME only that one
   bsm restore FILE           Take it back. What was there is kept in a backup, too
   bsm servers                Show the servers of this PC. Several can run at once, each
                              with its own port, settings, scores and players:
@@ -140,7 +142,7 @@ Options (saved for next time):
                      both are on the same drive; --repair changes those there are
   --mend             (start --wait N) If a script ends the map, start again without it
   --follow           (log) Go on with what the server writes from now on
-  --yes              (public) Do not ask before going public
+  --yes              (public, restore) Do not ask first
   --no-firewall      (public) Leave the Windows Firewall alone
   --no-download      Do not download boiii.exe if it is missing
   --repair           (setup) Compare every game file with its source and replace
@@ -1204,6 +1206,10 @@ fn run() -> Result<i32, Error> {
                 .ok_or_else(|| Error::other("Write it like this: bsm restore FILE"))?;
             let backup = Backup::read(Path::new(file))?;
             println!("The backup was made {}.", backup.when());
+            if let Some(note) = backup.is_of_another().filter(|_| !args.yes) {
+                println!("{note}\nTo do that all the same: bsm restore FILE --yes");
+                return Ok(2);
+            }
             backup::restore(&Env::discover(settings), &backup, &log)?;
             Ok(0)
         }

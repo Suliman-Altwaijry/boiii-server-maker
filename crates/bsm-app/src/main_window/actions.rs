@@ -445,10 +445,11 @@ impl App {
                 self.run_job(ctx, "Restore a backup", move |env, log, tx| {
                     let found = Backup::read(&file)?;
                     let question = format!(
-                        "It was made {} and has in it: {}.\n\nThey take the place of what is here now. That is \
+                        "It was made {} and has in it: {}.\n\n{}They take the place of what is here now. That is \
                          kept, too: in a backup of its own.",
                         found.when(),
-                        found.describe()
+                        found.describe(),
+                        found.is_of_another().map(|note| format!("{note}\n\n")).unwrap_or_default()
                     );
                     if !ask(tx, &wake, "Restore this backup?", question, "Restore") {
                         return Ok(());

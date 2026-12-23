@@ -57,7 +57,7 @@ pub fn open_window(program: &Path, name: Option<&str>) -> Result<()> {
 }
 
 /// Whether a folder can be called that, on every PC and in every command.
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     let letters = |c: char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_');
     let device = |name: &str| {
         let name = name.to_lowercase();
@@ -105,7 +105,7 @@ pub fn data_dirs(first: &Path) -> Vec<PathBuf> {
 }
 
 /// Data folder of the first server, whichever one this is.
-fn first_of(data_dir: &Path) -> PathBuf {
+pub(crate) fn first_of(data_dir: &Path) -> PathBuf {
     match name_of(data_dir) {
         Some(_) => paths::first_data_dir(),
         None => data_dir.to_path_buf(),
@@ -114,9 +114,31 @@ fn first_of(data_dir: &Path) -> PathBuf {
 
 /// The other servers of this PC.
 fn others(data_dir: &Path) -> impl Iterator<Item = Env> {
+    others_of(&first_of(data_dir), data_dir)
+}
+
+fn others_of(first: &Path, data_dir: &Path) -> impl Iterator<Item = Env> {
     let this = paths::norm(data_dir);
-    let others = data_dirs(&first_of(data_dir)).into_iter().filter(move |dir| paths::norm(dir) != this);
+    let others = data_dirs(first).into_iter().filter(move |dir| paths::norm(dir) != this);
     others.map(|dir| Env::new(Settings::load(&dir), dir, Vec::new()))
+}
+
+/// All further servers, if this is the first one, with their names.
+pub(crate) fn further(env: &Env) -> Vec<(String, Env)> {
+    names(&env.data_dir).into_iter().map(|name| (name.clone(), further_one(env, &name))).collect()
+}
+
+/// One of them, which need not be there yet.
+pub(crate) fn further_one(first: &Env, name: &str) -> Env {
+    let data = folder(&first.data_dir, name);
+    Env::new(Settings::load(&data), data, first.libraries.clone())
+}
+
+/// The first of these that no other server has, or else the next one.
+pub(crate) fn own_port(first: &Path, data_dir: &Path, wanted: &[u16], of: fn(&Settings) -> u16) -> u16 {
+    let taken: Vec<u16> = others_of(first, data_dir).map(|other| of(&other.settings)).collect();
+    let next = wanted[0]..=u16::MAX;
+    wanted.iter().copied().chain(next).find(|port| !taken.contains(port)).unwrap_or(wanted[0])
 }
 
 /// Their game ports, whether they run or not.
@@ -129,7 +151,7 @@ pub(crate) fn whose_port(data_dir: &Path, port: u16) -> Option<String> {
     others(data_dir).find(|other| other.settings.port == port).map(|other| in_words(&other.data_dir))
 }
 
-fn in_words(data_dir: &Path) -> String {
+pub(crate) fn in_words(data_dir: &Path) -> String {
     name_of(data_dir).map_or("the first server".into(), |name| format!("the server \"{name}\""))
 }
 
@@ -266,10 +288,8 @@ pub fn add(first: &Path, name: &str, like: &Env) -> Result<PathBuf> {
     // Two servers would take turns with one message there.
     settings.discord_webhook.clear();
     settings.continue_save.clear();
-    let made = io_ctx(fs::create_dir_all(&new), "create", &new).and_then(|()| {
-        let env = Env::new(settings.clone(), new.clone(), like.libraries.clone());
-        backup::take_over(like, &env, settings)
-    });
+    let env = Env::new(settings.clone(), new.clone(), like.libraries.clone());
+    let made = backup::take_over(like, &env, settings);
     if made.is_err() {
         // A server that is only half there would be shown as one.
         let _ = fs::remove_dir_all(&new);
@@ -302,6 +322,7 @@ fn remove_folder(first: &Path, name: &str, log: &dyn Fn(&str)) -> Result<PathBuf
     let kept = first.join("backups").join(format!("server {name} {}.zip", autopilot::now()));
     backup::make(&env, &kept)?;
     log(&format!("Its settings, scores and saved games are kept in {}", kept.display()));
+    log(&format!("To get it back: add a server with the name {name}, and restore that backup there."));
     // Not half of it: this fails while anything in there is still in use.
     let going = first.join(FOLDER).join(format!("{name}.removed-{}", autopilot::now()));
     if !soon(|| fs::rename(&gone, &going).is_ok()) {

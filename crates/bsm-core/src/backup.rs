@@ -1,7 +1,8 @@
 //! Everything that is the host's own in one file, for a new PC or after Windows
 //! was installed again: the settings with their presets, the scores, the saved
 //! games, the bans, who was here, and the script mods. The files of the game
-//! and the server are not in it: Steam has them.
+//! and the server are not in it: Steam has them. The backup of the first server
+//! has all others of this PC in it, too, each in a folder like the whole.
 
 use crate::error::{io_ctx, Error, Result};
 use crate::rcon::Banned;
@@ -19,6 +20,7 @@ use zip::write::SimpleFileOptions;
 
 /// Tells such a file from every other zip.
 const LABEL: &str = "backup.json";
+const SERVERS: &str = "servers";
 const APP: &str = "BoiiiServerMaker";
 const README: &str = "This is a backup of Boiii Server Maker. Take it back on the Setup page (\"Restore a \
     backup\") or with: bsm restore FILE\r\n\r\nKeep it to yourself: the password of your server and the address \
@@ -47,6 +49,8 @@ struct Label {
     version: String,
     /// Seconds since 1970, as the others.
     when: u64,
+    /// Name of the server it is of. None: the first one.
+    server: Option<String>,
     /// When each game was saved, by its slot: a zip knows that less exactly.
     saved: BTreeMap<String, u64>,
 }
@@ -62,19 +66,33 @@ pub struct Backup {
     saves: BTreeMap<String, Vec<u8>>,
     mods: BTreeMap<String, Vec<(PathBuf, Vec<u8>)>>,
     custom_cfg: Option<Vec<u8>>,
+    /// A backup without them is none.
+    has_settings: bool,
+    /// The further servers of the PC, by name.
+    others: BTreeMap<String, Backup>,
 }
 
 impl Backup {
-    /// What is there now.
+    /// What is there now, of all servers if this is the first one.
     fn of(env: &Env) -> Result<Backup> {
+        let mut backup = Backup::of_one(env)?;
+        for (name, other) in servers::further(env) {
+            backup.others.insert(name, Backup::of_one(&other)?);
+        }
+        Ok(backup)
+    }
+
+    fn of_one(env: &Env) -> Result<Backup> {
         let mut backup = Backup {
             label: Label {
                 app: APP.into(),
                 version: env!("CARGO_PKG_VERSION").into(),
                 when: autopilot::now(),
+                server: servers::name_of(&env.data_dir),
                 saved: BTreeMap::new(),
             },
             settings: Settings::load(&env.data_dir),
+            has_settings: true,
             ..Backup::default()
         };
         for name in DATA {
@@ -110,10 +128,10 @@ impl Backup {
         Ok(())
     }
 
-    fn write(&self) -> Result<Vec<u8>> {
+    /// Its files, with their paths in the zip.
+    fn files(&self) -> Result<Vec<(String, Vec<u8>)>> {
         let mut files: Vec<(String, Vec<u8>)> = vec![
             (LABEL.into(), serde_json::to_vec_pretty(&self.label)?),
-            ("READ ME.txt".into(), README.into()),
             ("settings.json".into(), serde_json::to_vec_pretty(&self.settings)?),
         ];
         files.extend(self.data.iter().map(|(name, bytes)| (name.to_string(), bytes.clone())));
@@ -125,6 +143,16 @@ impl Backup {
             );
         }
         files.extend(self.custom_cfg.iter().map(|bytes| (CUSTOM_CFG_NAME.into(), bytes.clone())));
+        for (name, other) in &self.others {
+            let below = |(path, bytes)| (format!("{SERVERS}/{name}/{path}"), bytes);
+            files.extend(other.files()?.into_iter().map(below));
+        }
+        Ok(files)
+    }
+
+    fn write(&self) -> Result<Vec<u8>> {
+        let mut files = self.files()?;
+        files.insert(1, ("READ ME.txt".into(), README.into()));
         let failed = |e: zip::result::ZipError| Error::Other(format!("The backup cannot be written: {e}"));
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         for (name, bytes) in files {
@@ -141,7 +169,7 @@ impl Backup {
         let mut zip =
             zip::ZipArchive::new(io_ctx(fs::File::open(file), "open", file)?).map_err(|_| no_backup())?;
         let mut backup = Backup::default();
-        let (mut room, mut has_settings) = (MOST_BYTES, false);
+        let mut room = MOST_BYTES;
         for i in 0..zip.len().min(MOST_FILES) {
             let entry = zip.by_index(i).map_err(|_| no_backup())?;
             let Some(rel) = entry.enclosed_name().filter(|_| !entry.is_dir()) else { continue };
@@ -155,35 +183,69 @@ impl Backup {
                     _ => None,
                 })
                 .collect();
-            match parts.unwrap_or_default().as_slice() {
-                [LABEL] => backup.label = fsutil::parse_json(&bytes).map_err(|_| no_backup())?,
-                ["settings.json"] => {
-                    backup.settings = fsutil::parse_json(&bytes).map_err(|_| no_backup())?;
-                    has_settings = true;
+            let taken = match parts.unwrap_or_default().as_slice() {
+                [SERVERS, name, path @ ..] if servers::is_name(name) => {
+                    backup.others.entry(name.to_string()).or_default().take(path, bytes)
                 }
-                [CUSTOM_CFG_NAME] => backup.custom_cfg = Some(bytes),
-                [name] if DATA.contains(name) => backup.take_data(name, bytes).map_err(|_| no_backup())?,
-                ["saves", name] => {
-                    let slot = name.strip_suffix(".txt").filter(|slot| saves::valid_slot(slot));
-                    if let Some(slot) = slot.filter(|_| bytes.starts_with(saves::BEGINS_WITH.as_bytes())) {
-                        backup.saves.insert(slot.to_string(), bytes);
-                    }
-                }
-                ["script-mods", name, first, rest @ ..] if script_mods::valid_name(name) => {
-                    let rel: PathBuf = std::iter::once(first).chain(rest).collect();
-                    // Nothing but scripts, whoever made this file.
-                    if script_mods::place_of(&rel).is_some() {
-                        backup.mods.entry(name.to_string()).or_default().push((rel, bytes));
-                    }
-                }
-                _ => {}
-            }
+                path => backup.take(path, bytes),
+            };
+            taken.map_err(|_| no_backup())?;
         }
-        if backup.label.app != APP || !has_settings {
+        for one in
+            std::iter::once(&mut backup.settings).chain(backup.others.values_mut().map(|o| &mut o.settings))
+        {
+            one.sanitize();
+        }
+        let is_whole = |one: &Backup| one.label.app == APP && one.has_settings;
+        if !is_whole(&backup) || !backup.others.values().all(is_whole) {
             return Err(no_backup());
         }
-        backup.settings.sanitize();
         Ok(backup)
+    }
+
+    /// One file of the zip, if it is one that belongs there.
+    fn take(&mut self, path: &[&str], bytes: Vec<u8>) -> Result<()> {
+        match path {
+            [LABEL] => self.label = fsutil::parse_json(&bytes)?,
+            ["settings.json"] => {
+                self.settings = fsutil::parse_json(&bytes)?;
+                self.has_settings = true;
+            }
+            [CUSTOM_CFG_NAME] => self.custom_cfg = Some(bytes),
+            [name] if DATA.contains(name) => self.take_data(name, bytes)?,
+            ["saves", name] => {
+                let slot = name.strip_suffix(".txt").filter(|slot| saves::valid_slot(slot));
+                if let Some(slot) = slot.filter(|_| bytes.starts_with(saves::BEGINS_WITH.as_bytes())) {
+                    self.saves.insert(slot.to_string(), bytes);
+                }
+            }
+            ["script-mods", name, first, rest @ ..] if script_mods::valid_name(name) => {
+                let rel: PathBuf = std::iter::once(first).chain(rest).collect();
+                // Nothing but scripts, whoever made this file.
+                if script_mods::place_of(&rel).is_some() {
+                    self.mods.entry(name.to_string()).or_default().push((rel, bytes));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// What to know before it is taken back here, if it is of another server.
+    pub fn is_of_another(&self) -> Option<String> {
+        let here = servers::current();
+        let in_words = |name: &Option<String>| match name {
+            Some(name) => format!("the server \"{name}\""),
+            None => "the first server".into(),
+        };
+        (self.label.server != here).then(|| {
+            format!(
+                "It is of {}, and would replace what {} has. To get a server back that was removed, add one with \
+                 its name first, and take the backup back there.",
+                in_words(&self.label.server),
+                in_words(&here)
+            )
+        })
     }
 
     pub fn when(&self) -> String {
@@ -204,6 +266,7 @@ impl Backup {
             counted(self.saves.len(), "saved game", "saved games"),
             counted(self.mods.len(), "script mod", "script mods"),
             counted(self.bans, "ban", "bans"),
+            counted(self.others.len(), "more server", "more servers"),
         ];
         visits::names(&parts.into_iter().flatten().collect::<Vec<_>>())
     }
@@ -216,9 +279,11 @@ fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-/// `BoiiiServerMaker-backup-2026-12-23.zip`
+/// `BoiiiServerMaker-backup-2026-12-23.zip`. That of a further server has its
+/// name in it: both can be in one folder.
 pub fn file_name() -> String {
-    format!("{APP}-backup-{}.zip", autopilot::day(autopilot::now()))
+    let of = servers::current().map(|name| format!("-{name}")).unwrap_or_default();
+    format!("{APP}-backup{of}-{}.zip", autopilot::day(autopilot::now()))
 }
 
 /// Writes a backup of all that is there. An older one is replaced only when
@@ -247,12 +312,39 @@ pub fn restore(env: &Env, backup: &Backup, log: &dyn Fn(&str)) -> Result<PathBuf
         return Err(Error::other("Stop the server first: it writes into the files that are replaced."));
     }
     let data = &env.data_dir;
+    let is_first = servers::name_of(data).is_none();
+    let others: Vec<(Env, &Backup)> = match is_first {
+        true => backup.others.iter().map(|(name, other)| (servers::further_one(env, name), other)).collect(),
+        false => Vec::new(),
+    };
+    if let Some((other, _)) = others.iter().find(|(other, _)| server::status(other).state != State::Stopped) {
+        return Err(Error::Other(format!(
+            "Stop {} first: it is in the backup, too, and writes into the files that are replaced.",
+            servers::in_words(&other.data_dir)
+        )));
+    }
     let folder = data.join("backups");
     let before = folder.join(format!("before-restore-{}.zip", autopilot::now()));
     make(env, &before)?;
     forget_old(&folder);
     log(&format!("What was there until now is kept in {}", before.display()));
 
+    let first = servers::first_of(data);
+    put_settings_and_all(&first, env, backup)?;
+    for (other, its) in &others {
+        put_settings_and_all(&first, other, its)?;
+    }
+    log(&format!("Restored: {}.", backup.describe()));
+    if !is_first && !backup.others.is_empty() {
+        log("The other servers in it can only be taken back in the window of the first server.");
+    }
+    Ok(before)
+}
+
+/// The settings as they fit to this PC and the servers that it has.
+fn put_settings_and_all(first: &Path, env: &Env, backup: &Backup) -> Result<()> {
+    let data = &env.data_dir;
+    let is_new = !Settings::file(data).is_file();
     let now = Settings::load(data);
     let mut settings = backup.settings.clone();
     let there = |dir: &PathBuf| dir.is_dir();
@@ -261,20 +353,17 @@ pub fn restore(env: &Env, backup: &Backup, log: &dyn Fn(&str)) -> Result<PathBuf
     settings.server_dir = settings.server_dir.filter(there).or(now.server_dir);
     // This PC's firewall has to be asked first.
     settings.phone = now.phone;
-    settings.phone_port = now.phone_port;
-    if servers::whose_port(data, settings.port).is_some() {
-        settings.port = now.port;
-    }
+    let page = if is_new { settings.phone_port } else { now.phone_port };
+    settings.phone_port = servers::own_port(first, data, &[page], |s| s.phone_port);
+    settings.port = servers::own_port(first, data, &[settings.port, now.port], |s| s.port);
 
-    put(env, backup, settings)?;
-    log(&format!("Restored: {}.", backup.describe()));
-    Ok(before)
+    put(env, backup, settings)
 }
 
 /// For a further server on this PC: what the host has set up once, and not
 /// what happened on the other server.
 pub(crate) fn take_over(from: &Env, to: &Env, settings: Settings) -> Result<()> {
-    let mut all = Backup::of(from)?;
+    let mut all = Backup::of_one(from)?;
     all.saves.clear();
     all.data.retain(|name, _| *name == "banned.json");
     put(to, &all, settings)
@@ -282,6 +371,7 @@ pub(crate) fn take_over(from: &Env, to: &Env, settings: Settings) -> Result<()> 
 
 fn put(env: &Env, backup: &Backup, settings: Settings) -> Result<()> {
     let data = &env.data_dir;
+    io_ctx(fs::create_dir_all(data), "create", data)?;
     for (name, bytes) in &backup.data {
         fsutil::write_whole(&data.join(name), &String::from_utf8_lossy(bytes))?;
     }
@@ -328,7 +418,9 @@ fn forget_old(folder: &Path) {
 /// Scripts that somebody put into the server's folder by hand. They are not
 /// in a backup.
 pub fn left_behind(env: &Env) -> Option<String> {
-    let files = script_mods::placed_by_hand(&env.server_dir);
+    let further = servers::further(env).into_iter().map(|(_, other)| other.server_dir);
+    let folders = std::iter::once(env.server_dir.clone()).chain(further);
+    let files: Vec<String> = folders.flat_map(|dir| script_mods::placed_by_hand(&dir)).collect();
     (!files.is_empty()).then(|| {
         format!(
             "Not in it, because you put it into the server's folder yourself: {}. Add it on the Mods page to \
@@ -419,6 +511,50 @@ mod tests {
         assert!(before.is_file() && fs::read_dir(folder).unwrap().count() == KEPT);
     }
 
+    #[test]
+    fn all_servers_are_in_one_file_and_come_back() {
+        let (tmp, old) = old_pc();
+        let (first, file) = (&old.data_dir, tmp.path().join("all.zip"));
+        for name in ["Hard mode", "Modded"] {
+            servers::add(first, name, &old).unwrap();
+        }
+        let modded = servers::further_one(&old, "Modded");
+        fs::write(modded.data_dir.join("scores.json"), r#"[{"id": "7", "map": "zm_tomb", "round": 31}]"#)
+            .unwrap();
+        fs::create_dir_all(saves::dir(&modded.server_dir)).unwrap();
+        fs::write(saves::file(&modded.server_dir, "auto"), SAVE).unwrap();
+        make(&old, &file).unwrap();
+        let backup = Backup::read(&file).unwrap();
+        assert!(backup.describe().ends_with("1 ban and 2 more servers"), "{}", backup.describe());
+        assert!(backup.is_of_another().is_none());
+
+        // This one has a server on a port from the backup already.
+        let (_new_tmp, new) = pc(Settings::default());
+        Settings::default().save(&new.data_dir).unwrap();
+        servers::add(&new.data_dir, "Mine", &new).unwrap();
+        restore(&new, &backup, &|_| {}).unwrap();
+        assert_eq!(servers::names(&new.data_dir), ["Hard mode", "Mine", "Modded"]);
+        let modded = servers::further_one(&new, "Modded");
+        assert_eq!(scores::load(&modded.data_dir)[0].round, 31);
+        assert_eq!(saves::list(&modded.server_dir)[0].slot, "auto");
+        assert_eq!(rcon::banned(&modded.data_dir).len(), 1);
+        assert_eq!(script_mods::list(&modded.data_dir).len(), 1);
+        let ports = |of: fn(&Settings) -> u16| {
+            let all = servers::data_dirs(&new.data_dir);
+            let mut ports: Vec<u16> = all.iter().map(|dir| of(&Settings::load(dir))).collect();
+            ports.sort();
+            ports.dedup();
+            ports.len()
+        };
+        assert_eq!((ports(|s| s.port), ports(|s| s.phone_port)), (4, 4), "each has its own");
+        assert_eq!(Settings::load(&servers::further_one(&new, "Mine").data_dir).port, 27018, "it stays");
+
+        // Once more changes nothing.
+        let before = Settings::load(&modded.data_dir);
+        restore(&new, &backup, &|_| {}).unwrap();
+        assert_eq!(Settings::load(&modded.data_dir), before);
+    }
+
     fn zip_of(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -441,6 +577,7 @@ mod tests {
             &[label],
             &[label, ("settings.json", "{\"port\": ")],
             &[label, settings, ("scores.json", "[{\"id\": ")],
+            &[label, settings, ("servers/Half/settings.json", "{}")],
         ] {
             let (_tmp, file) = zip_of(files);
             let why = Backup::read(&file).unwrap_err().to_string();
@@ -466,6 +603,9 @@ mod tests {
             ("script-mods/../a.gsc", "x"),
             ("script-mods/good/custom_scripts/zm/a.gsc", "init(){}"),
             ("script-mods/good/run.exe", "MZ"),
+            ("servers/a.b/settings.json", "{}"),
+            ("servers/con/settings.json", "{}"),
+            ("servers/../settings.json", "{\"port\": 5000}"),
         ]);
         let backup = Backup::read(&file).unwrap();
         assert_eq!(backup.describe(), "the settings and 1 script mod");
