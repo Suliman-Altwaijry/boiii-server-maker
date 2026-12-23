@@ -16,6 +16,9 @@ pub struct RunInfo {
     /// It tells BOIII's server list about itself. Older versions always did.
     #[serde(default = "yes")]
     pub announced: bool,
+    /// The round of the saved game it goes on from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u32>,
     /// It was started because the one before it crashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mended: Option<Mended>,
@@ -41,19 +44,24 @@ pub struct Mended {
     pub at: u64,
     /// How often that has happened since somebody last read about it.
     pub times: u32,
+    /// The round its players go on from. None: they begin a new game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<u32>,
 }
 
 impl Mended {
     pub fn explain(&self) -> String {
         let what = if self.frozen { "did not answer any more" } else { "stopped unexpectedly" };
         let at = autopilot::moment(self.at);
+        let then = match self.round {
+            Some(round) => format!("Its players have to join again, and go on from round {round}."),
+            None => "Its players have to join again, for a new game.".into(),
+        };
         match self.times {
-            0 | 1 => format!(
-                "The server {what} and was started again {at}. Its players have to join again."
-            ),
+            0 | 1 => format!("The server {what} and was started again {at}. {then}"),
             times => format!(
-                "The server crashed {times} times and was started again each time, last {at}. Its players have \
-                 to join again. If that goes on, try it without the script mods, or with another map."
+                "The server crashed {times} times and was started again each time, last {at}. {then} If that \
+                 goes on, try it without the script mods, or with another map."
             ),
         }
     }
@@ -519,7 +527,7 @@ pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<
     match load_run(env).filter(|run| !run.is(crashed)) {
         Some(run) => {
             let times = crashed.mended.map_or(0, |mended| mended.times).saturating_add(1);
-            let mended = Some(Mended { frozen, at: autopilot::now(), times });
+            let mended = Some(Mended { frozen, at: autopilot::now(), times, round: run.round });
             save_run(env, &RunInfo { mended, ..run })
         }
         None => Ok(()),
@@ -578,7 +586,7 @@ pub fn extras_are_innocent(env: &Env, log: &dyn Fn(&str)) {
 }
 
 /// Then no saved game can be loaded either.
-fn menu_is_out(env: &Env) -> bool {
+pub(super) fn menu_is_out(env: &Env) -> bool {
     config::is_out(&left_out::list(&env.data_dir, &env.settings), &Part::Menu)
 }
 
@@ -694,6 +702,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     remove_plugin_logs(&env.server_dir);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
+    same_game_again(env);
     let arguments = launch_arguments(&env.settings, &sel);
     log(&format!("Starting: \"{}\" {arguments}", exe.display()));
     let start = || output::start_server(env, &exe, &arguments, &log_path, log);
@@ -760,6 +769,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
         announced,
+        round: saved_round(env),
         mended: None,
     };
     save_run(env, &run)?;

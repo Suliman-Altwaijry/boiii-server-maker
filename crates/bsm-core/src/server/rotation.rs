@@ -65,15 +65,41 @@ pub fn game_ended(env: &Env) -> bool {
 
 /// The autosave of the game that is on, or was when the server crashed: not
 /// one of a game that had ended already. None if that cannot be told, which
-/// takes the server's reports of finished games.
+/// takes the server's reports of finished games. Whether the settings ask for
+/// autosaves does not matter: the menu in the game can switch them on too.
 pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
-    if !env.settings.autosave || !env.settings.reports_finished_games() {
+    if !env.settings.reports_finished_games() {
         return None;
     }
     // Written at every server start and at every end of a game.
     let noted = fs::metadata(last_game_file(env)).and_then(|m| m.modified()).ok()?;
     let noted = noted.duration_since(UNIX_EPOCH).ok()?.as_secs();
     crate::saves::list(&env.server_dir).into_iter().find(|s| s.slot == "auto" && s.when > noted)
+}
+
+/// A server that starts with the autosave plays the same game again. So the
+/// game counts from that save on: if this server ends too before a round is
+/// over (nobody was back yet, and the PC restarted once more), the save is
+/// still the one to go on from. Called after [`remember_last_game`].
+pub(super) fn same_game_again(env: &Env) {
+    if env.settings.continue_save != "auto" || menu_is_out(env) {
+        return;
+    }
+    let saves = crate::saves::list(&env.server_dir);
+    let Some(save) = saves.iter().find(|save| save.slot == "auto") else { return };
+    let before = UNIX_EPOCH + Duration::from_secs(save.when.saturating_sub(1));
+    let noted = fs::File::options().write(true).open(last_game_file(env));
+    // Without it the players begin a new game, as before.
+    let _ = noted.and_then(|file| file.set_modified(before));
+}
+
+/// The round of the saved game that this start goes on from.
+pub(super) fn saved_round(env: &Env) -> Option<u32> {
+    let slot = &env.settings.continue_save;
+    if slot.is_empty() || menu_is_out(env) {
+        return None;
+    }
+    crate::saves::list(&env.server_dir).iter().find(|save| save.slot == *slot).map(|save| save.round)
 }
 
 /// Goes through the rotation from the map after `now`, until one starts. A

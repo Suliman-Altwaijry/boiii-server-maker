@@ -1,7 +1,7 @@
 //! What somebody who helps needs to know, as text to paste into a bug report:
 //! versions, the checklist, the settings and the end of the logs. Passwords,
-//! account names, the Windows user name, internet addresses and player ids
-//! are taken out first.
+//! account names, the Windows user name, internet addresses, player ids and
+//! the names of those who came and went are taken out first.
 
 use crate::background;
 use crate::rcon;
@@ -21,6 +21,16 @@ const PRIVATE_SETTINGS: [&str; 8] = [
     "presets",
     "discord_webhook",
     "announcements",
+];
+
+/// What this program writes about a player, after the name.
+const ABOUT_PLAYERS: [&str; 6] = [
+    " joined the game.",
+    " left the game.",
+    " dropped out: ",
+    " was removed from the game.",
+    " is banned and was removed.",
+    " is banned: ",
 ];
 
 /// `program_log`: what the window showed on its Log page. Takes a moment.
@@ -121,7 +131,7 @@ impl Private {
         if self.user.len() >= 2 {
             text = replace(&text, &self.user, "<user>", true);
         }
-        hide_numbers(&text)
+        hide_numbers(&hide_players(&text))
     }
 }
 
@@ -143,6 +153,28 @@ fn replace(text: &str, from: &str, to: &str, word: bool) -> String {
         done = end;
     }
     out + &text[done..]
+}
+
+/// Who plays here, and when, is nobody else's business.
+fn hide_players(text: &str) -> String {
+    let is_stamp = |start: &str| {
+        let like = b"0000-00-00 00:00 ";
+        start.bytes().zip(like).all(|(b, l)| if *l == b'0' { b.is_ascii_digit() } else { b == *l })
+    };
+    let hidden = |line: &str| {
+        // As BOIII writes it: `Client 'Moth' (110000112345678) disconnected: ...`
+        if let Some((before, who)) = line.split_once("Client '") {
+            if let Some((_, after)) = who.rsplit_once("' (") {
+                return format!("{before}Client '<player>' ({after}");
+            }
+        }
+        let Some(name_ends) = ABOUT_PLAYERS.iter().find_map(|about| line.rfind(about)) else {
+            return line.to_string();
+        };
+        let stamp = line.get(..17).filter(|start| is_stamp(start)).unwrap_or_default();
+        format!("{stamp}<player>{}", &line[name_ends..])
+    };
+    text.split('\n').map(hidden).collect::<Vec<_>>().join("\n")
 }
 
 /// Internet addresses and the ids of players.
@@ -198,6 +230,13 @@ mod tests {
             ("rcon_password 0123456789ABCDEF0123456789abcdef", "rcon_password <console password>"),
             ("join 110000112345678 héro 8.8.8.8.", "join <player id> héro <internet address>."),
             ("Version 0.51.0 zm_zod 1797896817", "Version 0.51.0 zm_zod 1797896817"),
+            ("2026-12-23 02:16 Big Moth joined the game.", "2026-12-23 02:16 <player> joined the game."),
+            ("O'Neil left the game.\nMap: zm_zod", "<player> left the game.\nMap: zm_zod"),
+            ("Moth dropped out: BOIII says \"full\".", "<player> dropped out: BOIII says \"full\"."),
+            (
+                "Client '^1O'Neil' (110000112345678) disconnected: EXE_TIMEDOUT",
+                "Client '<player>' (<player id>) disconnected: EXE_TIMEDOUT",
+            ),
         ] {
             assert_eq!(private.hide(from), to);
         }
@@ -222,6 +261,7 @@ mod tests {
 
         let log = vec!["Invite: password hunter22; connect 51.235.8.110:27044".to_string()];
         background::note(tmp.path(), "The address is now 51.235.8.110:27044");
+        background::note(tmp.path(), "Moth joined the game.");
         let report = text(&env, &log);
         for there in [
             crate::VERSION,
@@ -234,9 +274,16 @@ mod tests {
         ] {
             assert!(report.contains(there), "{there} is missing in:\n{report}");
         }
-        for private in
-            ["hunter22", "samsaccount", "Sams house", "Alex", "51.235.8.110", "an older one", "line 300\n"]
-        {
+        for private in [
+            "hunter22",
+            "samsaccount",
+            "Sams house",
+            "Alex",
+            "Moth",
+            "51.235.8.110",
+            "an older one",
+            "line 300\n",
+        ] {
             assert!(!report.contains(private), "{private} is in:\n{report}");
         }
     }

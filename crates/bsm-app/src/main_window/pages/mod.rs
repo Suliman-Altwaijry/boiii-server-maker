@@ -8,7 +8,7 @@ use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
-use bsm_core::{update, VERSION};
+use bsm_core::{tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -23,6 +23,8 @@ mod players;
 mod rules;
 mod scores;
 mod setup;
+
+pub(crate) use scores::Scores;
 
 pub use maps::Picker;
 
@@ -184,6 +186,7 @@ impl App {
             Tab::Host => self.look_at_startup(),
             Tab::Setup => self.refresh(ctx),
             Tab::Friends => self.look_at_firewall(ctx),
+            Tab::Automation => self.notifications_off = tray::notifications_are_off(),
             _ => {}
         }
     }
@@ -501,6 +504,12 @@ impl App {
         notice(ui, icons::RESTART, &mended.explain(), WARN, |ui| {
             if button(ui, icons::DONE, "OK").clicked() {
                 actions.push(Action::MendedRead);
+            }
+            if mended.round.is_none() && !self.settings.autosave {
+                let hint = "If it happens again, the players go on from their last round.";
+                if button(ui, icons::SAVE, "Save every round").on_hover_text(hint).clicked() {
+                    actions.push(Action::Autosave);
+                }
             }
         });
     }

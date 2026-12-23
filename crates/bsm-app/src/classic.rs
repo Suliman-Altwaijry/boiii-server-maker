@@ -319,7 +319,7 @@ impl App {
     fn leaves_the_server(&self) -> bool {
         let question = nwg::MessageParams {
             title: APP_TITLE,
-            content: "The server is still running. Shall it go on without this window?\r\n\r\nYes: this program looks after it in the background. It starts the server again after a crash, and keeps the port of a public server open. To stop the server later, open this program again.\r\n\r\nNo: the server is stopped.",
+            content: "The server is still running. Shall it go on without this window?\r\n\r\nYes: this program looks after it in the background. It starts the server again after a crash, and keeps the port of a public server open. An icon near the clock shows that it runs; its menu (right-click) can stop the server.\r\n\r\nNo: the server is stopped.",
             buttons: nwg::MessageButtons::YesNoCancel,
             icons: nwg::MessageIcons::Question,
         };

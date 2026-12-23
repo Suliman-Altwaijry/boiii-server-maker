@@ -6,6 +6,15 @@ use crate::{icons, App};
 use bsm_core::scores::{self, Game};
 use eframe::egui::{self, Color32, RichText};
 
+/// What the page shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Scores {
+    #[default]
+    Games,
+    Players,
+    Visits,
+}
+
 /// The scoreboard shows at most this many games.
 const SHOWN_GAMES: usize = 50;
 
@@ -13,6 +22,11 @@ const RECORD_HINT: &str = "When a game ends, the round reached and each player's
 
 const NO_GAMES_YET: &str = "No finished games yet. A game is recorded when it ends (everyone is down), \
     while this program or the server keeps running.";
+
+const SHOWN_VISITS: usize = 30;
+const NO_VISITS_YET: &str =
+    "Nobody yet. Whoever plays on your server is listed here, also while this window is closed.";
+const VISITS_HINT: &str = "The last 30 days. Only this PC keeps the list.";
 
 fn medal(rank: usize) -> Color32 {
     match rank {
@@ -47,22 +61,32 @@ fn grouped(number: u64) -> String {
 
 impl App {
     pub(crate) fn scores_page(&mut self, ui: &mut egui::Ui) {
-        let mut by_player = self.scores_by_player;
-        let title = if by_player { "Best players" } else { "Best games" };
+        let shown = self.scores_shown;
+        let mut picked = shown;
+        let title = match shown {
+            Scores::Games => "Best games",
+            Scores::Players => "Best players",
+            Scores::Visits => "Who was here",
+        };
         card_with(
             ui,
             icons::SCORES,
             title,
             |ui| {
-                ui.selectable_value(&mut by_player, true, "Players");
-                ui.selectable_value(&mut by_player, false, "Games");
+                ui.selectable_value(&mut picked, Scores::Visits, "Who was here");
+                ui.selectable_value(&mut picked, Scores::Players, "Players");
+                ui.selectable_value(&mut picked, Scores::Games, "Games");
             },
             |ui| {
+                if shown == Scores::Visits {
+                    self.visits_table(ui);
+                    return;
+                }
                 switch_row(ui, &mut self.settings.scoreboard, "Record finished games", RECORD_HINT);
                 ui.add_space(4.0);
                 if self.scores.is_empty() {
                     muted(ui, NO_GAMES_YET);
-                } else if self.scores_by_player {
+                } else if shown == Scores::Players {
                     self.player_table(ui);
                 } else {
                     for (index, game) in self.scores.iter().take(SHOWN_GAMES).enumerate() {
@@ -72,7 +96,24 @@ impl App {
                 }
             },
         );
-        self.scores_by_player = by_player;
+        self.scores_shown = picked;
+    }
+
+    fn visits_table(&self, ui: &mut egui::Ui) {
+        if self.visits.is_empty() {
+            muted(ui, NO_VISITS_YET);
+            return;
+        }
+        muted(ui, VISITS_HINT);
+        inset(ui, |ui| {
+            egui::Grid::new("visits").num_columns(2).spacing([24.0, 9.0]).show(ui, |ui| {
+                for visit in self.visits.iter().rev().take(SHOWN_VISITS) {
+                    ui.label(RichText::new(&visit.name).strong());
+                    muted(ui, &visit.when());
+                    ui.end_row();
+                }
+            });
+        });
     }
 
     fn player_table(&self, ui: &mut egui::Ui) {

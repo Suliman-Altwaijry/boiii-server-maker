@@ -77,16 +77,17 @@ impl Line {
     }
 }
 
+/// When the server started that wrote this log, in seconds since 1970.
+pub(crate) fn started(log: &Path) -> Option<u64> {
+    log.file_name()?.to_str()?.strip_prefix("server-")?.strip_suffix(".log")?.parse().ok()
+}
+
 /// The server's logs, the oldest first: `server-<seconds since 1970>.log`.
 pub fn all(logs_dir: &Path) -> Vec<(u64, PathBuf)> {
     let entries = fs::read_dir(logs_dir).into_iter().flatten().flatten();
     let mut logs: Vec<(u64, PathBuf)> = entries
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let started = name.strip_prefix("server-")?.strip_suffix(".log")?.parse().ok()?;
-            Some((started, e.path()))
-        })
+        .filter_map(|e| Some((started(&e.path())?, e.path())))
         .collect();
     logs.sort();
     logs

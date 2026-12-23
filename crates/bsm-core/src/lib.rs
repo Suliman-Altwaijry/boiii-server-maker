@@ -14,6 +14,7 @@ pub mod boiii_version;
 pub mod caretaker;
 pub mod content;
 pub mod crash;
+pub mod departures;
 pub mod discord;
 pub mod download;
 pub mod error;
@@ -50,8 +51,10 @@ pub mod settings;
 pub mod signal;
 pub mod steam;
 pub mod steamcmd;
+pub mod tray;
 pub mod update;
 pub mod vdf;
+pub mod visits;
 pub mod window_icon;
 
 pub use error::{Error, Result};

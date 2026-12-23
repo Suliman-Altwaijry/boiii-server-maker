@@ -1,5 +1,7 @@
 //! `bsm.exe`: the same actions as the window app, for a terminal or scripts.
 
+mod unseen;
+
 use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
@@ -8,7 +10,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     autostart, crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods,
-    sent_invite, server_log, steamcmd, update, Error,
+    sent_invite, server_log, steamcmd, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -22,7 +24,8 @@ Boiii Server Maker - command line
   bsm start [options]        Start the server (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
-                             It is looked after in the background until bsm stop
+                             It is looked after in the background until bsm stop;
+                             an icon near the clock shows that it runs
   bsm firewall               Let players through the Windows Firewall, for a server at
                              home too (bsm public does it as well). Windows asks for
                              your permission
@@ -34,8 +37,8 @@ Boiii Server Maker - command line
                              and so does bsm public.
                              --background: go on without this terminal
   bsm autostart [on|off]     Start the server again after a restart of Windows: once you
-                             sign in, the window app opens and does it, public if the
-                             server was public. The same switch is in the window
+                             sign in, in the background, public if the server was
+                             public. The same switch is in the window
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -56,6 +59,7 @@ Boiii Server Maker - command line
   bsm scripts again          Use again what was left out because it ended the map
   bsm next                   Rotation with workshop maps: restart on the next map
   bsm scores                 Show the best finished games
+  bsm visitors               Show who played on the server in the last 30 days, and when
   bsm saves                  Show the saved games
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
@@ -82,7 +86,8 @@ Options (saved for next time):
   --scoreboard on|off  Record finished games (see: bsm scores)
   --listed on|off      Show a public server in BOIII's server list
   --forwarded on|off   You opened the port in your router yourself
-  --autosave on|off  Save the game at the start of every round (slot auto)
+  --autosave on|off  Save the game at the start of every round (slot auto), and go
+                     on from there after a crash or a restart of the PC
   --continue SLOT    (start) Continue from saved game 1, 2, 3 or auto
   --menu on|off      In-game mod menu (hold AIM and press MELEE)
   --menu-players L   Names allowed to open the menu, comma separated; \"all\" = everyone
@@ -109,6 +114,7 @@ struct Args {
     follow: bool,
     background: bool,
     unseen: bool,
+    resume: bool,
     steam_user: Option<String>,
     no_download: bool,
     repair: bool,
@@ -131,6 +137,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
         follow: false,
         background: false,
         unseen: false,
+        resume: false,
         steam_user: None,
         no_download: false,
         repair: false,
@@ -222,6 +229,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--follow" => a.follow = true,
             "--background" => a.background = true,
             background::UNSEEN => a.unseen = true,
+            background::RESUME => a.resume = true,
             "--steam-user" => a.steam_user = Some(value("--steam-user")?),
             "--no-download" => a.no_download = true,
             "--repair" => a.repair = true,
@@ -406,34 +414,6 @@ fn watch(data: &Path) -> Result<i32, Error> {
         gone < 10
     });
     println!("The server was stopped.");
-    Ok(0)
-}
-
-/// The same after the window was closed: without a console, and until a window
-/// opens again. What it does is written down for that one.
-fn watch_unseen(data: &Path) -> Result<i32, Error> {
-    let Some(duty) = background::on_duty(data) else { return Ok(1) };
-    let note = |line: &str| background::note(data, line);
-    let mut care = Caretaker::default();
-    let (mut last, mut gone) = (None, 0);
-    let mut game_log = scores::Follower::default();
-    caretaker::keep_looking(note, || {
-        if duty.is_touched() {
-            return false;
-        }
-        let env = Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
-        // A restart from somewhere else is a stop, and a start a moment later.
-        gone = if server::load_run(&env).is_some() { 0 } else { gone + 1 };
-        let status = server::status(&env);
-        if last.replace(status.state).is_some_and(|last| last != status.state) {
-            note(&status.summary());
-        }
-        care.look(&env, &status, public::current(&env).as_ref(), false, &note);
-        if env.settings.scoreboard && care.in_charge(data) {
-            let _ = game_log.import(&env.server_dir, &env.data_dir);
-        }
-        gone < 10
-    });
     Ok(0)
 }
 
@@ -689,13 +669,13 @@ fn run() -> Result<i32, Error> {
             alone();
             Ok(0)
         }
-        "watch" if args.unseen => watch_unseen(&data),
+        "watch" if args.unseen => unseen::watch(&data, window_app(), args.resume),
         "watch" if args.background => {
             if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
                 return Err(Error::other(NOTHING_TO_WATCH));
             }
             background::start(&paths::exe_dir(), &data)?;
-            println!("The server is looked after in the background until it is stopped. The window app takes over when you open it.");
+            println!("The server is looked after in the background until it is stopped: see the icon near the clock. The window app takes over when you open it.");
             Ok(0)
         }
         "watch" => watch(&data),
@@ -817,6 +797,18 @@ fn run() -> Result<i32, Error> {
                         p.perks
                     );
                 }
+            }
+            Ok(0)
+        }
+        "visitors" => {
+            let visits = visits::list(&data);
+            if visits.is_empty() {
+                println!(
+                    "Nobody yet. The window app, bsm watch or the part in the background notes who plays."
+                );
+            }
+            for visit in visits {
+                println!("  {:<20} {}", visit.name, visit.when());
             }
             Ok(0)
         }

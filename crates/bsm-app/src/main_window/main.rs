@@ -27,6 +27,7 @@ mod widgets;
 use actions::Action;
 use background::Message;
 use bsm_core::content::{Item, Needed};
+use bsm_core::departures::Departure;
 use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -41,6 +42,7 @@ use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
+use bsm_core::visits::Visit;
 use bsm_core::{autostart, content, crash, install, net, paths, sent_invite, update, APP_TITLE, VERSION};
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -167,8 +169,9 @@ impl Dialog {
             title: "The server is still running".into(),
             text: format!(
                 "It can go on without this window. The program then looks after it in the background: it \
-                 starts the server again after a crash{port} and does what the Automation page says.\n\nTo \
-                 stop the server later, open this program again."
+                 starts the server again after a crash{port} and does what the Automation page says.\n\nAn \
+                 icon near the clock shows that it runs. Click it to open this program again; its menu \
+                 (right-click) can stop the server."
             ),
             yes: "Keep it running",
             no: Some("Stop the server"),
@@ -224,6 +227,12 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// Who played here and when, the newest last.
+    visits: Vec<Visit>,
+    /// Who left the server, the newest last.
+    departures: Vec<Departure>,
+    /// Somebody tries to join so often that BOIII does not listen.
+    too_often: bool,
     /// The server crashed and was started again, until the user has read it.
     mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
@@ -240,6 +249,8 @@ struct App {
     message: String,
     /// Windows opens this window at sign-in.
     starts_with_windows: bool,
+    /// Windows shows no notifications of any program.
+    notifications_off: bool,
     /// Tells the status poller that the player list is on screen.
     players_visible: Arc<AtomicBool>,
     /// Last server state seen, so state changes can be written to the log.
@@ -266,7 +277,7 @@ struct App {
     map_search: String,
     preset_name: String,
     scores: Vec<Game>,
-    scores_by_player: bool,
+    scores_shown: pages::Scores,
     log_search: String,
     /// What the server said, and whether the Log page shows that (1) or what
     /// this program did (0).
@@ -340,6 +351,9 @@ impl App {
             started_with: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
+            visits: Vec::new(),
+            departures: Vec::new(),
+            too_often: false,
             mended: None,
             old_invite: None,
             kept_out: false,
@@ -349,6 +363,7 @@ impl App {
             focus: None,
             message: String::new(),
             starts_with_windows: false,
+            notifications_off: false,
             players_visible: Arc::default(),
             last_state: None,
             log,
@@ -367,7 +382,7 @@ impl App {
             preset_name: String::new(),
             settings_error: None,
             scores: scores::best(scores::load(&data)),
-            scores_by_player: false,
+            scores_shown: pages::Scores::default(),
             log_search: String::new(),
             server_log: Vec::new(),
             log_view: 0,
@@ -569,7 +584,7 @@ impl App {
             "public" => Action::GoPublic,
             "stop" => Action::Stop,
             STOP_AND_CLOSE => Action::StopAndClose,
-            autostart::ACTION => Action::Resume,
+            autostart::ACTION | autostart::IN_THE_WINDOW => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
             "favorite" => Action::Favorite,
@@ -697,8 +712,13 @@ fn main() {
         fall_back_to_classic();
         return;
     }
-    // If none of the ways to draw it works, the classic window opens.
     crash::write_down(paths::data_dir());
+    // Windows has started: the server comes back without a window.
+    let to_resume = std::env::args().skip(1).eq(["--do", autostart::ACTION].map(String::from));
+    if to_resume && bsm_core::background::resume(&paths::exe_dir(), &paths::data_dir()).is_ok() {
+        return;
+    }
+    // If none of the ways to draw it works, the classic window opens.
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
         let viewport = egui::ViewportBuilder::default()

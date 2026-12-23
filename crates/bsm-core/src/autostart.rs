@@ -1,5 +1,7 @@
-//! "Start with Windows": after the user signs in, the main window opens and
-//! starts the server again, public if it was public.
+//! "Start with Windows": after the user signs in, the server is started again,
+//! public if it was public. Windows opens the main window's program for that,
+//! which hands it on to the part in the background: no window appears. Only
+//! when the server does not start, the window opens and says why.
 //!
 //! This is one entry in the user's own list of startup apps, the one that
 //! Windows shows under Settings > Apps > Startup.
@@ -21,12 +23,14 @@ const MARKS_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Sta
 const NAME: &str = "BoiiiServerMaker";
 
 const ON: &str =
-    "Start with Windows is on: after you sign in to Windows, the window app opens and starts the server \
-                  again, public if it was public.";
+    "Start with Windows is on: after you sign in to Windows, the server is started again in the background, \
+                  public if it was public.";
 const OFF: &str = "Start with Windows is off: after a restart of Windows the server stays down.";
 
-/// The action the main window carries out when Windows opens it (`--do resume`).
+/// The action the main window's program carries out when Windows opens it (`--do resume`).
 pub const ACTION: &str = "resume";
+/// The same in the window itself, after it did not work in the background.
+pub const IN_THE_WINDOW: &str = "resume-here";
 
 /// True if Windows opens this program (`exe`, the main window) at sign-in.
 pub fn is_on(exe: &Path) -> bool {
@@ -149,20 +153,28 @@ const NETWORK: Duration = Duration::from_secs(120);
 
 /// Starts the server after Windows was started. If the PC went off while the
 /// server ran, the players go on from the autosave, as after a crash.
-pub fn resume(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+/// `unwanted`: somebody does not want it any more, before it has begun.
+pub fn resume(env: &Env, unwanted: &dyn Fn() -> bool, log: &dyn Fn(&str)) -> Result<()> {
     let status = server::status(env);
     if status.state != State::Stopped {
         log(&status.summary());
         return Ok(());
     }
+    let before = server::load_run(env);
     let deadline = Instant::now() + NETWORK;
     if net::default_local_ip().is_none() {
         log("Waiting for the network...");
     }
-    while net::default_local_ip().is_none() && Instant::now() < deadline {
+    while net::default_local_ip().is_none() && Instant::now() < deadline && !unwanted() {
         std::thread::sleep(Duration::from_secs(1));
     }
-    let resumed = match server::load_run(env) {
+    let run = server::load_run(env);
+    // Stopping the server takes the note about it away.
+    if unwanted() || (before.is_some() && run.is_none()) {
+        log("Somebody has stopped the server before it was started.");
+        return Ok(());
+    }
+    let resumed = match run {
         Some(run) => server::restart_crashed(env, &run, false, log)?,
         None => false,
     };
@@ -204,6 +216,18 @@ mod tests {
         bytes[0] = first;
         let mark = RegValue { bytes, vtype: REG_BINARY };
         startup.marks.as_ref().unwrap().set_raw_value(NAME, &mark).unwrap();
+    }
+
+    #[test]
+    fn nothing_starts_when_somebody_says_stop_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::new(Settings::default(), tmp.path().join("data"), Vec::new());
+        let said = std::cell::RefCell::new(Vec::new());
+        let log = |line: &str| said.borrow_mut().push(line.to_string());
+        resume(&env, &|| true, &log).unwrap();
+        assert!(said.take().last().unwrap().contains("has stopped the server"));
+        // There is no game here, so a start fails.
+        assert!(resume(&env, &|| false, &log).is_err());
     }
 
     #[test]

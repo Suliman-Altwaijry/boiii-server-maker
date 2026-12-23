@@ -7,7 +7,9 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
+use bsm_core::{autopilot, departures, visits};
 use eframe::egui::{self, RichText};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const BAN_HINT: &str = "Removes this player now and each time they come back. \
     Someone determined can return as a new player; a password keeps strangers out for good.";
@@ -16,6 +18,9 @@ const NOBODY: &str = "Nobody is in the game yet. \"Copy invite\" gives you the c
 const NOBODY_AT_HOME: &str =
     "Nobody is in the game yet. \"Copy invite\" gives you the command for players at \
     home. For friends on the internet, press \"Go public\" first.";
+
+/// Somebody who left longer ago, in seconds, is not shown any more.
+const LATELY: u64 = 3600;
 
 /// Quick messages for the box below the players.
 const MESSAGES: [&str; 3] =
@@ -57,6 +62,9 @@ impl App {
             let here = self.status.as_ref().map_or(0, count_players);
             let nobody = if self.limit_of_invite().is_some() { NOBODY_AT_HOME } else { NOBODY };
             muted(ui, if here > 0 { "Asking the server who is playing ..." } else { nobody });
+            if let Some(last) = visits::last_one(&self.visits).filter(|_| here == 0) {
+                muted(ui, &last);
+            }
         }
         if !self.players.is_empty() {
             egui::Grid::new("players").num_columns(3).spacing([24.0, 8.0]).show(ui, |ui| {
@@ -81,7 +89,26 @@ impl App {
             ui.add_space(4.0);
             self.message_row(ui, idle, actions);
         }
+        if self.too_often {
+            icon_label(ui, icons::WARNING, departures::TOO_OFTEN, 14.0, WARN);
+        }
+        self.who_left(ui);
         self.banned_list(ui, actions);
+    }
+
+    /// The last ones, so that nobody has to guess where a player went.
+    fn who_left(&self, ui: &mut egui::Ui) {
+        let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) - LATELY;
+        let lately = self.departures.iter().rev().filter(|gone| gone.when > since);
+        for gone in lately.take(3) {
+            let (icon, color) =
+                if gone.why.is_some() { (icons::WARNING, WARN) } else { (icons::INFO, MUTED) };
+            ui.horizontal_top(|ui| {
+                named(icon_label(ui, icon, "", 14.0, color), "Left");
+                let when = autopilot::moment(gone.when);
+                muted_beside(ui, &format!("{} ({})", gone.explain(), when.trim_start_matches("at ")));
+            });
+        }
     }
 
     fn message_row(&mut self, ui: &mut egui::Ui, idle: bool, actions: &mut Vec<Action>) {

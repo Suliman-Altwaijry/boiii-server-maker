@@ -15,7 +15,8 @@ use crate::renewal::Renewal;
 use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
-use crate::{boiii_version, content, crash, fsutil, net, proc};
+use crate::visits::{Visit, Visits};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -81,12 +82,20 @@ pub struct Caretaker {
     players: PlayerWatch,
     pilot: Autopilot,
     discord: Discord,
+    /// Windows is shutting down.
+    ending: bool,
     /// The players at the last look, for Discord.
     names: Vec<String>,
     /// The map being played and its title.
     title: (String, String),
     scripts: Watch,
     versions: newer::Watch,
+    departures: departures::Watch,
+    visits: Visits,
+    /// Who joined since somebody asked.
+    arrived: Vec<String>,
+    /// The list of players could not be read when somebody had come.
+    ask_again: bool,
     /// What was wrong with the settings file at the last look, and whether that was said.
     damage: Option<(String, bool)>,
     /// Parts that ended the map once and were given another chance, and when.
@@ -131,6 +140,9 @@ impl Caretaker {
         if !self.in_charge(&env.data_dir) {
             return self.players.look(env, status, want_players, None);
         }
+        if self.waits_for_the_end(proc::windows_is_ending(), log) {
+            return None;
+        }
         self.look_at_the_settings(&env.data_dir, log);
         let run = server::load_run(env);
         let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
@@ -145,6 +157,7 @@ impl Caretaker {
         self.keep_the_list_right(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
+        self.see_who_left(env, log);
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);
@@ -154,7 +167,17 @@ impl Caretaker {
             return None;
         }
         let shown = !env.settings.discord_webhook.is_empty();
-        let players = self.players.look(env, status, want_players || shown, Some(log));
+        // Who has come? The server is asked only when their number changes.
+        let changed = count_players(status) != self.players.count || self.ask_again;
+        let players = self.players.look(env, status, want_players || shown || changed, Some(log));
+        let known = players.as_ref().and_then(|players| players.as_deref().ok());
+        for name in self.visits.look(&env.data_dir, known, autopilot::now()) {
+            log(&format!("{name} joined the game."));
+            self.arrived.push(name);
+        }
+        if let Some(players) = &players {
+            self.ask_again = players.is_err() || self.visits.unnamed;
+        }
         if let Some(Ok(players)) = &players {
             self.names = players.iter().map(|p| p.name.clone()).collect();
         }
@@ -206,6 +229,27 @@ impl Caretaker {
             State::Starting => expected || self.awake,
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
+        }
+    }
+
+    /// The names of those who joined since the last call.
+    pub fn take_arrivals(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// Who played here and when, the newest last.
+    pub fn visits(&self) -> &[Visit] {
+        self.visits.all()
+    }
+
+    /// Who left the server, the newest last.
+    pub fn departures(&self) -> &departures::Watch {
+        &self.departures
+    }
+
+    fn see_who_left(&mut self, env: &Env, log: &dyn Fn(&str)) {
+        if let Some(run) = server::load_run(env) {
+            self.departures.look(&env.data_dir, &run.log).iter().for_each(|line| log(line));
         }
     }
 
@@ -315,6 +359,18 @@ impl Caretaker {
             log(&format!("ERROR: {e}"));
         }
         true
+    }
+
+    /// Windows ends the server before the PC goes off, which is no crash. One
+    /// more start now would leave the players' last round behind: they go on
+    /// only from a save that is newer than the server. If somebody stops the
+    /// shutdown, the care goes on.
+    fn waits_for_the_end(&mut self, ending: bool, log: &dyn Fn(&str)) -> bool {
+        if ending && !self.ending {
+            log("--- Windows is shutting down ---");
+        }
+        self.ending = ending;
+        ending
     }
 
     /// Starts a crashed or frozen server again. Returns true if it did
@@ -670,6 +726,16 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_started_while_windows_shuts_down() {
+        let said = std::cell::RefCell::new(0);
+        let log = |_: &str| *said.borrow_mut() += 1;
+        let mut care = Caretaker::default();
+        let looks = [false, true, true, false, true].map(|ending| care.waits_for_the_end(ending, &log));
+        assert_eq!(looks, [false, true, true, false, true]);
+        assert_eq!(said.into_inner(), 2, "once for each time");
+    }
+
+    #[test]
     fn the_pc_sleeps_only_when_nobody_needs_it() {
         let env = |s: Settings| Env::new(s, PathBuf::from("data"), Vec::new());
         let home = env(Settings::default());
@@ -723,6 +789,7 @@ mod tests {
             log: PathBuf::new(),
             console_password: String::new(),
             announced: false,
+            round: None,
             mended: None,
         }
     }

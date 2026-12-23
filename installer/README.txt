@@ -68,9 +68,14 @@ stopped or you open the window again. The Log page then shows what happened
 meanwhile.
 
 "Start with Windows" (Host page, off until you switch it on): after a reboot
-the window opens and starts the server again, as soon as you have signed in
-to Windows. If it was public, it is public again. Uninstalling this program
-takes the entry out of the startup apps. In a terminal: bsm autostart on
+the server is started again in the background, as soon as you have signed in
+to Windows. If it was public, it is public again. An icon near the clock
+shows that it runs; the window opens only if the server does not start.
+Windows also restarts by itself for updates. It signs you in afterwards and
+locks the PC if this is on: Windows Settings > Accounts > Sign-in options,
+"Use my sign-in info to automatically finish setting up after an update".
+Uninstalling this program takes the entry out of the startup apps. In a
+terminal: bsm autostart on
 
 If it says the server is not open to the internet yet:
 - "Your router did not answer": switch on UPnP (or NAT-PMP) in the router's
@@ -197,6 +202,8 @@ and keep the server running.
 
 Restart every day   At the hour you choose, as soon as nobody is playing.
 Stop when empty     After the minutes you choose. Closes the router's port.
+Tell me when        A notification from the icon near the clock, while no
+somebody joins      window is open. Windows must have notifications on.
 Messages            One per line; they take turns while somebody plays.
 Discord             One message in a channel that always shows whether the
                     server is online, the map and the players. In Discord:
@@ -328,6 +335,23 @@ BOIII's own page: https://github.com/Ezz-lol/boiii-free/releases/latest
 If you do: Windows Security > Virus & threat protection > Protection history,
 choose the entry, then Actions > Allow or Restore. Start the server again
 afterwards. The antivirus program can stay on.
+
+The icon near the clock
+-----------------------
+While the server runs and no window is open, the program's icon is near the
+clock, perhaps behind the small arrow there. It names the map and the number
+of players. A click opens the window; a right-click offers "Copy invite" and
+"Stop server".
+
+Who was here
+------------
+Scores page, "Who was here" (or: bsm visitors): who played on your server in
+the last 30 days, when and for how long. Only this PC keeps the list.
+
+If a friend is suddenly gone
+----------------------------
+The Host page says under the players who left in the last hour, and whether
+the connection was lost or they left by themselves.
 
 If a friend cannot get in
 -------------------------
