@@ -27,7 +27,7 @@ const GROUPS: [&str; 2] = ["rules", "presets"];
 const NOT_NOTED: [&str; 2] = ["continue_save", "guide_done"];
 
 /// What a person reads for a setting, in the words of the window.
-const NAMES: [(&str, &str); 64] = [
+const NAMES: [(&str, &str); 71] = [
     ("game_dir", "Folder of Black Ops III"),
     ("server_dir", "Folder of the server"),
     ("port", "UDP port"),
@@ -70,6 +70,13 @@ const NAMES: [(&str, &str); 64] = [
     ("closes_at", "Closes at"),
     ("open_days", "Days on which it opens"),
     ("wake_pc", "Wake this PC for it"),
+    ("event", "Event hours"),
+    ("event_from", "Event begins at"),
+    ("event_until", "Event ends at"),
+    ("event_days", "Days of the event"),
+    ("event_points", "Event with double points"),
+    ("event_box", "Event with a mystery box for 10 points"),
+    ("event_perks", "Event without a perk limit"),
     ("announcements", "Messages in the game"),
     ("announce_minutes", "Minutes between two messages"),
     ("script_mods", "Script mods"),
@@ -299,8 +306,8 @@ impl Step {
             ("rules.weapon_set", Value::String(id)) => choice(&WEAPON_SETS, id),
             ("rules.box_contents", Value::String(id)) => choice(&BOX_CONTENTS, id),
             ("game_dir" | "server_dir", Value::Null) => "automatic".into(),
-            ("opens_at" | "closes_at", _) => hours::time_text(number),
-            ("open_days", _) => match u8::try_from(number).unwrap_or_default() {
+            ("opens_at" | "closes_at" | "event_from" | "event_until", _) => hours::time_text(number),
+            ("open_days" | "event_days", _) => match u8::try_from(number).unwrap_or_default() {
                 0 => "none".into(),
                 days => hours::days_text(days),
             },

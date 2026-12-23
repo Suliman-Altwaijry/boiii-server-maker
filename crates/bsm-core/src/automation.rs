@@ -7,11 +7,14 @@ use std::ops::RangeInclusive;
 
 /// Name, value and what it does. The address of a webhook is a secret, so
 /// only its number is told.
-pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 12] {
+pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 15] {
     let on = |on: bool| if on { "on" } else { "off" }.to_string();
     let minutes = |n: u16| if n == 0 { on(false) } else { n.to_string() };
     let restart = if s.daily_restart { format!("{:02}:00", s.restart_hour) } else { on(false) };
     let times = format!("{}-{}", hours::time_text(s.opens_at), hours::time_text(s.closes_at));
+    let event = format!("{}-{}", hours::time_text(s.event_from), hours::time_text(s.event_until));
+    let gives = [(s.event_points, "points"), (s.event_box, "box"), (s.event_perks, "perks")];
+    let gives: Vec<&str> = gives.into_iter().filter_map(|(on, name)| on.then_some(name)).collect();
     let messages: Vec<&str> = s.announcements.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let webhook = match s.discord_webhook.as_str() {
         "" => on(false),
@@ -25,6 +28,9 @@ pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 12] {
         ("wake_pc", on(s.wake_pc), "Wake this PC from sleep to open it"),
         ("tell_joins", on(s.tell_joins), "A notification on this PC when somebody joins"),
         ("server_first", on(s.server_first), "The server goes before other programs on this PC"),
+        ("event", if s.event { event } else { on(false) }, "Between these times everybody gets more"),
+        ("event_days", hours::days_text(s.event_days), "The days on which that begins"),
+        ("event_gives", gives.join(","), "Double points, the box for 10 points, no perk limit"),
         ("message_every", minutes(s.announce_minutes), "Minutes between two messages in the game"),
         ("messages", messages.join(" | "), "They take turns; a | is between two"),
         ("discord", webhook, "Address of the webhook that shows the server's state"),
@@ -67,6 +73,26 @@ pub fn set(s: &mut Settings, name: &str, value: &str) -> Result<()> {
                 .ok_or_else(|| Error::other("open_days needs days, such as mon-fri,sun or every day."))?;
         }
         "wake_pc" => s.wake_pc = switch()?,
+        "event" if off => s.event = false,
+        "event" => {
+            (s.event_from, s.event_until) = hours::read_times(value)
+                .ok_or_else(|| Error::other("event needs two times, such as 18:00-24:00, or off."))?;
+            s.event = true;
+        }
+        "event_days" => {
+            s.event_days = hours::read_days(value)
+                .ok_or_else(|| Error::other("event_days needs days, such as fri-sun or every day."))?;
+        }
+        "event_gives" => {
+            let chosen: Vec<&str> = value.split(',').map(str::trim).collect();
+            if !chosen.iter().all(|gift| ["points", "box", "perks"].contains(gift)) {
+                return Err(Error::other(
+                    "event_gives needs one or more of points, box and perks: points,box",
+                ));
+            }
+            (s.event_points, s.event_box, s.event_perks) =
+                (chosen.contains(&"points"), chosen.contains(&"box"), chosen.contains(&"perks"));
+        }
         "tell_joins" => s.tell_joins = switch()?,
         "server_first" => s.server_first = switch()?,
         "message_every" => s.announce_minutes = minutes(1..=240)?,
@@ -125,6 +151,9 @@ mod tests {
             ("wake_pc", "on", "on"),
             ("tell_joins", "ON", "on"),
             ("server_first", "off", "off"),
+            ("event", "19-24:00", "19:00-00:00"),
+            ("event_days", "sat,sun", "Sat, Sun"),
+            ("event_gives", "perks, points", "points,perks"),
             ("message_every", "15", "15"),
             ("messages", "Be nice|  Friday at 8 ", "Be nice | Friday at 8"),
             ("discord", webhook.as_str(), "webhook 123456789012345678"),
@@ -151,16 +180,21 @@ mod tests {
         // Midnight is an hour, not "off".
         set(&mut s, "restart", "0").unwrap();
         assert_eq!(values(&s)[0].1, "00:00");
-        for (name, ..) in wanted.into_iter().filter(|(name, ..)| *name != "open_days") {
+        for (name, ..) in
+            wanted.into_iter().filter(|(name, ..)| !["open_days", "event_days", "event_gives"].contains(name))
+        {
             set(&mut s, name, "off").unwrap();
         }
         set(&mut s, "open_days", "every day").unwrap();
+        set(&mut s, "event_days", "fri-sun").unwrap();
+        set(&mut s, "event_gives", "points").unwrap();
         let (opens_at, closes_at) = (18 * 60, 90); // for the next time
         let off = Settings {
             tell_joins: false,
             server_first: false,
             restart_hour: 0,
             wake_pc: false,
+            event_from: 19 * 60, // for the next time, too
             ..Settings::default()
         };
         assert_eq!(s, Settings { opens_at, closes_at, ..off });
@@ -176,6 +210,8 @@ mod tests {
             ("open", "18:00", "two times"),
             ("open_days", "off", "mon-fri"),
             ("wake_pc", "5", "on or off"),
+            ("event", "fri-sun", "two times"),
+            ("event_gives", "points,money", "one or more"),
             ("message_every", "often", "from 1 to 240"),
             ("tell_joins", "maybe", "on or off"),
             ("discord", "https://example.com/api/webhooks/1/x", "not the address"),

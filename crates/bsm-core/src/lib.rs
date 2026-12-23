@@ -22,6 +22,7 @@ pub mod departures;
 pub mod discord;
 pub mod download;
 pub mod error;
+pub mod event;
 pub mod firewall;
 pub mod fsutil;
 pub mod game;

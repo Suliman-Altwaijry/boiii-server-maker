@@ -53,6 +53,7 @@ impl Running {
         if self.listens.server {
             s.server_name = now.server_name;
             s.password = now.password;
+            s.event = now.event;
         }
         let give_back = if self.listens.menu { now.rules.give_back } else { s.rules.give_back };
         if self.listens.menu {
@@ -74,16 +75,25 @@ impl Running {
         s
     }
 
-    /// What it plays with, with the password of `now`. Who may open the mod
-    /// menu is not among that: the server hears of it at once.
+    /// What it plays with, but with the password of `now`.
     fn with_password_of(&self, now: &Settings) -> Settings {
-        Settings {
-            password: now.password.clone(),
-            menu_only: now.menu_only,
-            menu_players: now.menu_players.clone(),
-            trusted: now.trusted.clone(),
-            ..self.settings.clone()
+        let new = if self.listens.server { now } else { &self.settings };
+        Settings { password: new.password.clone(), ..self.settings.clone() }
+    }
+
+    /// What it plays with, but with an event or without, as `now` has it.
+    fn with_event_of(&self, now: &Settings) -> Settings {
+        let now = now.at_start();
+        let mut s = Settings { event: now.event, ..self.settings.clone() };
+        if self.listens.menu {
+            s.double_points = now.double_points;
         }
+        if self.listens.rules {
+            s.rules.box_cheap = now.rules.box_cheap;
+            s.rules.no_perk_limit = now.rules.no_perk_limit;
+            s.rules.welcome = now.rules.welcome;
+        }
+        s
     }
 
     /// The names of the changed settings that it can use at once.
@@ -173,12 +183,21 @@ fn renewed(config: &str, news: &[String]) -> String {
 /// Tells the running server about everything it can use without a restart.
 /// Returns the names of these settings; none if there was nothing to tell.
 pub fn use_now(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<String>> {
+    let titles = change(env, |before| before.told(&env.settings))?;
+    if !titles.is_empty() {
+        log(&format!("The running server uses this now, without a restart: {}.", titles.join(", ")));
+    }
+    Ok(titles)
+}
+
+/// Tells the running server about what `after` makes of its settings.
+fn change(env: &Env, after: impl Fn(&Running) -> Settings) -> Result<Vec<String>> {
     validate_settings(&env.settings)?;
     let console = console(env)?;
     let (Some(run), Some(before)) = (load_run(env), running(env)) else {
         return Err(Error::other("The server is not running."));
     };
-    let after = before.told(&env.settings);
+    let after = after(&before);
     let titles = changes::titles(&before.settings, &after);
     if titles.is_empty() {
         return Ok(titles);
@@ -204,18 +223,24 @@ pub fn use_now(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<String>> {
         io_ctx(fs::write(&path, renewed(&config, &news)), "write", &path)?;
         fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&after)?)?;
     }
-    log(&format!("The running server uses this now, without a restart: {}.", titles.join(", ")));
     Ok(titles)
+}
+
+/// Begins an event in the running server, or ends it. Returns what it does
+/// not give, because the script for that was not there at its start.
+pub(crate) fn follow_the_event(env: &Env) -> Result<Vec<&'static str>> {
+    change(env, |before| before.with_event_of(&env.settings))?;
+    let now = running(env).filter(|runs| runs.settings.event);
+    Ok(now.map(|runs| crate::event::missing(&env.settings, &runs.settings)).unwrap_or_default())
 }
 
 /// Gives the running server the password of the settings, and nothing else
 /// that may still wait.
 pub fn use_password(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
-    let runs = running(env).ok_or_else(|| Error::other("The server is not running."))?;
-    let env = Env { settings: runs.with_password_of(&env.settings), ..env.clone() };
-    if use_now(&env, log)?.is_empty() {
+    if change(env, |before| before.with_password_of(&env.settings))?.is_empty() {
         return Err(Error::other("Only a restart of the server uses the new password."));
     }
+    log("The running server uses the new password now, without a restart.");
     Ok(())
 }
 
@@ -287,15 +312,48 @@ mod tests {
         let before = Settings { menu: true, ..Settings::default() };
         let mut now = Settings { password: "brains".into(), god_all: true, ..before.clone() };
         now.server_name = "Not yet".into();
-        now.menu_only = true;
-        let runs = runs(&before, true, true);
+        let mut runs = runs(&before, true, true);
         assert!(runs.can_use(&now).len() > 1);
-        let only = runs.with_password_of(&now);
-        assert_eq!(runs.can_use(&only).len(), 1, "{:?}", runs.can_use(&only));
-        let told = runs.told(&only);
+        let told = runs.with_password_of(&now);
+        assert_eq!(changes::titles(&runs.settings, &told), ["Password"]);
         assert_eq!((told.password.as_str(), told.god_all), ("brains", false));
-        assert_eq!(told.server_name, before.server_name);
-        assert!(!only.menu_is_for_everybody());
+        runs.listens = Listens::default();
+        assert_eq!(runs.with_password_of(&now), runs.settings, "an older server does not listen");
+    }
+
+    #[test]
+    fn an_event_begins_and_ends_and_leaves_the_rest_alone() {
+        let before = Settings { menu: true, ..Settings::default() };
+        let always = Settings {
+            event: true,
+            event_days: 0b111_1111,
+            event_from: 0,
+            event_box: true,
+            ..before.clone()
+        };
+        // What was changed since the start still waits for its host.
+        let mut now = Settings { god_all: true, ..always.clone() };
+        now.rules.start_round = 5;
+        let begun = runs(&before, true, true).with_event_of(&now);
+        assert!(begun.event && begun.double_points && begun.rules.box_cheap && !begun.god_all);
+        assert_eq!(begun.rules.start_round, 0);
+        assert!(begun.rules.welcome.starts_with("Event: double points"), "{}", begun.rules.welcome);
+        assert_eq!(runs(&always, true, true).settings, begun, "a start in the middle of it is the same");
+
+        // A password does not end it.
+        let during =
+            Running { settings: begun.clone(), listens: Listens { server: true, menu: true, rules: true } };
+        assert_eq!(
+            during.with_password_of(&Settings { password: "x".into(), ..now.clone() }).rules,
+            begun.rules
+        );
+        let over = during.with_event_of(&before);
+        assert_eq!(over, before.at_start());
+
+        // No script was there that could give the points.
+        let without = runs(&before, false, true).with_event_of(&now);
+        assert!(without.event && !without.double_points && without.rules.box_cheap);
+        assert_eq!(crate::event::missing(&now, &without), ["double points"]);
     }
 
     #[test]

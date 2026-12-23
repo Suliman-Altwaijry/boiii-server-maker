@@ -122,7 +122,8 @@ Mod menu    The menu in the game, and cheats that apply to every player.
 Friends     The invite, a message for friends who have never joined, "Go
             public", "Check network" (which changes nothing), the addresses
             of this PC, and the way through a tunnel (4G/5G).
-Automation  Opening hours, daily restart, stop when empty, messages in the
+Automation  Opening hours, event hours (such as double points every weekend),
+            daily restart, stop when empty, messages in the
             game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
 Setup       What to do next on a new PC, the checklist, Run setup, Repair
@@ -233,6 +234,9 @@ Automation
 These work while the window is open, and in the background when you close it
 and keep the server running.
 
+Event hours         On the days you choose, everybody gets double points, a
+                    mystery box for 10 points, or no perk limit. Nobody is
+                    dropped when it begins and ends, and players are told.
 Opening hours       The server opens by itself on the days you choose, for
                     example from 18:00 to 23:30, and public if it was
                     public the last time. At closing time a game can be
@@ -471,6 +475,7 @@ bsm.exe does the same from a terminal:
     bsm scripts add mymod.zip
     bsm automation restart=5 stop_when_empty=60
     bsm automation open=18:00-23:30 open_days=mon-fri
+    bsm automation event=18:00-24:00 event_days=fri-sun event_gives=points,box
     bsm changes undo 1
     bsm backup D:\
     bsm servers add Modded       (another server on this PC)

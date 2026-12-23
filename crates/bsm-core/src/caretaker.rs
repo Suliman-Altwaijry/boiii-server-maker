@@ -19,8 +19,8 @@ use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
 use crate::{
-    boiii_version, content, crash, departures, fsutil, lag, lag_watch, net, proc, reached, room, trusted,
-    tunnel, vpn,
+    boiii_version, content, crash, departures, event, fsutil, lag, lag_watch, net, proc, reached, room,
+    trusted, tunnel, vpn,
 };
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -90,6 +90,8 @@ pub struct Caretaker {
     list_tried: Option<Instant>,
     /// The same for who may open the mod menu.
     menu_tried: Option<Instant>,
+    /// The same for an event that has begun or ended.
+    event_tried: Option<Instant>,
     /// Strangers could cheat at the last look.
     strangers: bool,
     players: PlayerWatch,
@@ -200,6 +202,7 @@ impl Caretaker {
         }
         self.keep_the_list_right(env, status, log);
         self.keep_the_menu_right(env, status, log);
+        self.keep_the_event_right(env, status, log);
         self.look_for_strangers(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
@@ -451,6 +454,52 @@ impl Caretaker {
         self.menu_tried = Some(now);
         if trusted::tell(env).is_ok_and(|told| told) {
             log(&format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings)));
+        }
+    }
+
+    /// An event begins and ends in the running game.
+    fn keep_the_event_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        let (s, clock) = (&env.settings, Clock::now());
+        let runs = server::live::running(env).filter(|_| status.managed && status.state == State::Running);
+        let ends = event::ends(s, clock);
+        if runs.is_none_or(|runs| !runs.listens.server || runs.settings.event == ends.is_some()) {
+            self.event_tried = None;
+            return;
+        }
+        let (now, tried) = (Instant::now(), self.event_tried);
+        if tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        self.event_tried = Some(now);
+        let missing = match server::live::follow_the_event(env) {
+            Ok(missing) => missing,
+            Err(e) => {
+                if tried.is_none() {
+                    log(&format!("The running server was not told about the event yet: {e}"));
+                }
+                return;
+            }
+        };
+        let text = match ends {
+            Some(ends) => {
+                log(&format!("--- The event begins: {} ---", event::gifts(s)));
+                format!("Event: {} for everybody, {}!", event::gifts(s), event::time_left(ends, clock))
+            }
+            None => {
+                log("--- The event is over ---");
+                "The event is over. Thanks for playing!".to_string()
+            }
+        };
+        if !missing.is_empty() {
+            log(&format!(
+                "ERROR: the event has begun without this: {}. The server was started before that was chosen: \
+                 restart it.",
+                missing.join(", ")
+            ));
+        } else if count_players(status) > 0 {
+            if let Err(e) = server::console(env).and_then(|console| console.say(&text)) {
+                log(&format!("The players were not told about it: {e}"));
+            }
         }
     }
 
@@ -720,6 +769,7 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         room: places(status, s),
         names: if players == 0 { Vec::new() } else { names.to_vec() },
         opens: None,
+        event: event::shown(&env.settings, Clock::now()),
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
         cut_off: false,
     }

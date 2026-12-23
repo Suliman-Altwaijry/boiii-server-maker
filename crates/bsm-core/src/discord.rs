@@ -7,6 +7,7 @@
 //! the user has switched that on.
 
 use crate::error::{Error, Result};
+use crate::event::Shown;
 use crate::fsutil;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -77,6 +78,8 @@ pub struct Notice {
     pub join: Option<String>,
     /// It runs, but nobody gets to it from the internet.
     pub cut_off: bool,
+    /// An event of the server, now or the next one.
+    pub event: Option<Shown>,
 }
 
 /// Names of players may hold signs that Discord takes for formatting.
@@ -99,6 +102,14 @@ fn body(notice: &Notice, now: u64) -> Value {
         fields.push(json!({"name": "Map", "value": cut(plain(&notice.map), 200), "inline": true}));
         let players = format!("{} of {}", notice.players, notice.room);
         fields.push(json!({"name": "Players", "value": players, "inline": true}));
+        if let Some(event) = &notice.event {
+            // Everybody sees the time of their own place.
+            let (name, when) = match event.on {
+                true => ("Event", format!("until <t:{0}:t>, <t:{0}:R>", event.time)),
+                false => ("Next event", format!("<t:{0}:F>, <t:{0}:R>", event.time)),
+            };
+            fields.push(json!({"name": name, "value": format!("{}, {when}", plain(&event.gifts))}));
+        }
         if !notice.names.is_empty() {
             let names: Vec<String> = notice.names.iter().map(|n| plain(n)).collect();
             fields.push(json!({"name": "Playing now", "value": cut(names.join("\n"), 900)}));
@@ -477,7 +488,15 @@ mod tests {
             names: vec!["@everyone".into(), "سليمان".into()],
             join: None,
             cut_off: false,
+            event: Some(Shown { gifts: "double points".into(), on: false, time: 1_800_000_000 }),
         };
+        assert!(body(&notice, 5)
+            .to_string()
+            .contains(r#""Next event","value":"double points, <t:1800000000:F>"#));
+        notice.event = Some(Shown { gifts: "double points".into(), on: true, time: 1_800_000_000 });
+        assert!(body(&notice, 5)
+            .to_string()
+            .contains(r#""Event","value":"double points, until <t:1800000000:t>"#));
         let text = ascii(&body(&notice, 5));
         assert!(text.is_ascii() && text.contains("2 of 8") && !text.contains("connect"));
         assert!(text.contains(r"\\@everyone") && text.contains(r"\u0633"), "{text}");

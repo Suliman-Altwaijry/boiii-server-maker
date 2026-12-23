@@ -461,7 +461,7 @@ pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<St
         Some(own) => own,
         None => crate::rcon::new_password()?,
     };
-    let mut settings = env.settings.clone();
+    let mut settings = crate::event::as_played(&env.settings, crate::hours::Clock::now());
     if config::is_out(&left_out::list(&env.data_dir, &settings), &Part::Players) {
         // Without the script, the game has room for no more.
         settings.max_players = 4;

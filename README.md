@@ -91,6 +91,8 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 **For a server that is there in the evening,** choose **Opening hours** on the Automation page, or run `bsm automation open=18:00-23:30 open_days=mon-fri` (off by default). It opens by itself, public if it was public the last time, and at closing time it stops once nobody is playing. While it is closed, an icon near the clock waits for the next opening, and a sleeping PC is woken up for it if Windows allows that.
 
+**For a reason to come back,** switch on **Event hours** on the same page, or run `bsm automation event=18:00-24:00 event_days=fri-sun event_gives=points,box` (off by default). In that time everybody gets double points, a mystery box for 10 points, no perk limit, or all of them (`points`, `box`, `perks`). It begins and ends in the running game: nobody is dropped, and players are told, also those who join later. The Discord message shows when the next one is.
+
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
 > **Before you open a server to strangers,** set a password, or choose who may open the mod menu: at first, every player can. Press the key next to a friend in the Players list on the Host page, pick them on the Mod menu page from those who have played here, or use `bsm trust NAME`. They are known by the ID of their game, which BOIII checks when they join, so nobody gets in with a copied name. That counts at once, also while the server runs. (A name you only type goes by the name, and anybody can take it.) If the password goes away while the server is public, the app warns you, and **Set a password** puts one into the running game.
@@ -144,6 +146,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe apply                                      # use changed settings in the running game, no restart
 .\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays
 .\bsm.exe automation open=18:00-23:30 open_days=mon-fri  # opening hours
+.\bsm.exe automation event=18:00-24:00 event_days=fri-sun event_gives=points,box  # an event every weekend
 .\bsm.exe start --continue 1                        # go on from saved game 1
 .\bsm.exe log --follow                              # what the server says
 .\bsm.exe backup D:\                                # settings, scores, saved games, bans and mods in one file

@@ -775,6 +775,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         )));
     }
     let announced = crate::public::is_announced(env);
+    // An event may begin in the meantime: then the server hears of it.
+    let started_with = env.settings.at_start();
     let console_password = write_config(env, &sel, log)?;
     let port = env.settings.port;
     // Without them it only says so and ends.
@@ -874,7 +876,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let run = load_run(env).unwrap_or(run);
     let port = run.port;
     // Only for the hint that a change waits for a restart.
-    let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&env.settings.at_start())?);
+    let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&started_with)?);
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
     if !env.settings.continue_save.is_empty() && menu_is_out(env) {
         log("The saved game is not loaded: that takes the mod menu's script, which is left out.");

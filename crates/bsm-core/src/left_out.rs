@@ -49,6 +49,8 @@ impl Part {
 
     /// Whether the settings ask for it.
     pub fn wanted(&self, settings: &Settings) -> bool {
+        // An event begins while the server runs.
+        let settings = &crate::event::at_its_height(settings);
         match self {
             Part::Menu => settings.any_script_option(),
             // With a menu, for the first rule that is switched on in a running

@@ -52,7 +52,7 @@ impl Clock {
     }
 
     /// `today at 18:00`, `tomorrow at 18:00` or `on Friday at 18:00`.
-    fn words(&self, time: i64) -> String {
+    pub(crate) fn words(&self, time: i64) -> String {
         let minutes = (time + (self.offset)(time)).rem_euclid(DAY) / 60;
         let day = match self.day_of(time) - self.day_of(self.time) {
             0 => "today".to_string(),
@@ -82,16 +82,21 @@ pub struct Hours {
 
 /// From opening to closing, in seconds since 1970.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Span {
-    from: i64,
-    until: i64,
+pub(crate) struct Span {
+    pub from: i64,
+    pub until: i64,
 }
 
 impl Hours {
+    /// None without a day.
+    pub(crate) fn new(from: u16, until: u16, days: u8) -> Option<Hours> {
+        let hours = Hours { opens: from, closes: until, days: days & EVERY_DAY };
+        (hours.days != 0).then_some(hours)
+    }
+
     /// None if the server opens and closes by hand only.
     pub fn of(s: &Settings) -> Option<Hours> {
-        let hours = Hours { opens: s.opens_at, closes: s.closes_at, days: s.open_days & EVERY_DAY };
-        (s.opening_hours && hours.days != 0).then_some(hours)
+        Self::new(s.opens_at, s.closes_at, s.open_days).filter(|_| s.opening_hours)
     }
 
     /// If it closes at an earlier time of day than it opens, that is on the
@@ -109,12 +114,12 @@ impl Hours {
         (0..=7).filter_map(|back| self.span(today - back, clock)).find(|span| span.from <= clock.time)
     }
 
-    fn next(&self, clock: Clock) -> Option<Span> {
+    pub(crate) fn next(&self, clock: Clock) -> Option<Span> {
         let today = clock.day_of(clock.time);
         (0..=7).filter_map(|on| self.span(today + on, clock)).find(|span| span.from > clock.time)
     }
 
-    fn now(&self, clock: Clock) -> Option<Span> {
+    pub(crate) fn now(&self, clock: Clock) -> Option<Span> {
         self.last(clock).filter(|span| clock.time < span.until)
     }
 

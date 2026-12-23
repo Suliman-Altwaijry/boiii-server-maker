@@ -13,9 +13,9 @@ use bsm_core::server::live::{self, in_words};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    automation, autostart, changes, content, crash, discord, hours, lag, left_out, net, netcheck, newer,
-    paths, phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log,
-    servers, steamcmd, trusted, tunnel, update, visits, Error,
+    automation, autostart, changes, content, crash, discord, event, hours, lag, left_out, net, netcheck,
+    newer, paths, phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite,
+    server_log, servers, steamcmd, trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -743,6 +743,9 @@ fn run() -> Result<i32, Error> {
             let runs = server::load_run(&env).is_some();
             if let Some(outlook) = hours::outlook(&settings, runs, Clock::now()) {
                 println!("Opening hours: {outlook}");
+            }
+            if let Some(outlook) = event::outlook(&settings, Clock::now()) {
+                println!("Event: {outlook}");
             }
             if args.positional.iter().any(|change| change.trim_start().starts_with("discord="))
                 && !settings.discord_webhook.is_empty()

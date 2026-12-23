@@ -6,7 +6,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::hours::{self, Clock};
 use bsm_core::phone::Reach;
-use bsm_core::{discord, server::State};
+use bsm_core::{discord, event, server::State};
 use eframe::egui::{self, RichText};
 
 const PAGE_HINT: &str = "This works while this window is open, and in the background when you close it and \
@@ -19,6 +19,10 @@ const WAITS_HINT: &str = "You can close this window: an icon near the clock wait
 const WAKE_HINT: &str = "From sleep, not when it is switched off. Windows may not allow it on battery.";
 const SIGN_IN_HINT: &str =
     "After a restart of Windows nobody opens the server, because \"Start with Windows\" is off.";
+
+const EVENT_HINT: &str =
+    "The running server begins and ends it by itself, and nobody is dropped. Players are \
+    told in the game, also those who join later, and your Discord channel shows when the next one is.";
 
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";
@@ -65,6 +69,17 @@ fn time_of_day(ui: &mut egui::Ui, enabled: bool, minutes: &mut u16, name: &str) 
     named(choice.response, &format!("{name} {text}"));
 }
 
+fn days_of_the_week(ui: &mut egui::Ui, days: &mut u8) {
+    ui.horizontal_wrapped(|ui| {
+        for (number, day) in hours::DAYS.iter().enumerate() {
+            let on = *days >> number & 1 == 1;
+            if named(ui.selectable_label(on, &day[..3]), day).clicked() {
+                *days ^= 1 << number;
+            }
+        }
+    });
+}
+
 /// Dark on white with a white border: that is what cameras look for.
 fn draw_code(ui: &mut egui::Ui, code: &[Vec<bool>]) -> egui::Response {
     const BORDER: usize = 4;
@@ -91,6 +106,7 @@ impl App {
         ui.add_space(8.0);
         card(ui, icons::CLOCK, "Opening hours", |ui| self.hours_card(ui, actions));
         card(ui, icons::ROTATION, "Schedule", |ui| self.schedule_card(ui));
+        card(ui, icons::STAR, "Event hours", |ui| self.event_card(ui));
         card(ui, icons::ANNOUNCE, "Messages in the game", |ui| self.messages_card(ui));
         card(ui, icons::PHONE, "Your phone", |ui| self.phone_card(ui, actions));
         card(ui, icons::CHAT, "Discord", |ui| self.discord_card(ui, actions));
@@ -158,14 +174,7 @@ impl App {
             time_of_day(ui, s.opening_hours, &mut s.closes_at, "Closes at");
         });
         if s.opening_hours {
-            ui.horizontal_wrapped(|ui| {
-                for (number, day) in hours::DAYS.iter().enumerate() {
-                    let on = s.open_days >> number & 1 == 1;
-                    if named(ui.selectable_label(on, &day[..3]), day).clicked() {
-                        s.open_days ^= 1 << number;
-                    }
-                }
-            });
+            days_of_the_week(ui, &mut s.open_days);
             match hours::outlook(s, runs, Clock::now()) {
                 Some(outlook) => icon_label(ui, icons::CLOCK, &outlook, 14.0, ACCENT),
                 None => icon_label(ui, icons::WARNING, "Choose at least one day.", 14.0, WARN),
@@ -185,6 +194,33 @@ impl App {
                 actions.push(Action::StartWithWindows(true));
             }
         }
+    }
+
+    fn event_card(&mut self, ui: &mut egui::Ui) {
+        let s = &mut self.settings;
+        ui.horizontal(|ui| {
+            switch(ui, &mut s.event, "Event hours");
+            ui.label("Everybody gets something extra from");
+            time_of_day(ui, s.event, &mut s.event_from, "Event begins at");
+            ui.label("to");
+            time_of_day(ui, s.event, &mut s.event_until, "Event ends at");
+        });
+        if s.event {
+            days_of_the_week(ui, &mut s.event_days);
+            ui.add_space(4.0);
+            switch_row(ui, &mut s.event_points, "Double points", "");
+            switch_row(ui, &mut s.event_box, "Mystery box for 10 points", "");
+            switch_row(ui, &mut s.event_perks, "No perk limit", "");
+            ui.add_space(4.0);
+            match event::outlook(s, Clock::now()) {
+                Some(outlook) => icon_label(ui, icons::CLOCK, &outlook, 14.0, ACCENT),
+                None => {
+                    let what = if s.event_days == 0 { "day" } else { "extra" };
+                    icon_label(ui, icons::WARNING, &format!("Choose at least one {what}."), 14.0, WARN)
+                }
+            };
+        }
+        muted(ui, EVENT_HINT);
     }
 
     fn schedule_card(&mut self, ui: &mut egui::Ui) {

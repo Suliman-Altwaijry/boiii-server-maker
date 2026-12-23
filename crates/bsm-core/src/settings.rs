@@ -1,5 +1,6 @@
 use crate::error::{io_ctx, Result};
-use crate::fsutil;
+use crate::hours::Clock;
+use crate::{event, fsutil};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +108,16 @@ pub struct Settings {
     pub open_days: u8,
     /// Wake this PC from sleep for it.
     pub wake_pc: bool,
+    /// At certain hours everybody gets something extra, see [`crate::event`].
+    /// Of a running server: it is on now.
+    pub event: bool,
+    /// Like the opening hours.
+    pub event_from: u16,
+    pub event_until: u16,
+    pub event_days: u8,
+    pub event_points: bool,
+    pub event_box: bool,
+    pub event_perks: bool,
     /// Messages shown to the players in turn, one per line.
     pub announcements: String,
     /// Minutes between two of them. 0 = none.
@@ -172,7 +183,8 @@ impl Settings {
     /// Only what a server reads when it starts. If this is not the same any
     /// more, a running server needs a restart to follow.
     pub fn at_start(&self) -> Settings {
-        let mut s = self.clone();
+        let clock = Clock::now();
+        let mut s = event::as_played(self, clock);
         s.sanitize();
         let d = Settings::default();
         Settings {
@@ -204,6 +216,13 @@ impl Settings {
             closes_at: d.closes_at,
             open_days: d.open_days,
             wake_pc: d.wake_pc,
+            event: event::is_on(self, clock),
+            event_from: d.event_from,
+            event_until: d.event_until,
+            event_days: d.event_days,
+            event_points: d.event_points,
+            event_box: d.event_box,
+            event_perks: d.event_perks,
             announcements: d.announcements,
             announce_minutes: d.announce_minutes,
             phone: d.phone,
@@ -317,6 +336,13 @@ impl Default for Settings {
             closes_at: 23 * 60,
             open_days: crate::hours::EVERY_DAY,
             wake_pc: true,
+            event: false,
+            event_from: 18 * 60,
+            event_until: 0,
+            event_days: 0b111_0000,
+            event_points: true,
+            event_box: false,
+            event_perks: false,
             announcements: String::new(),
             announce_minutes: 0,
             rules: crate::rules::Rules::default(),
@@ -464,6 +490,9 @@ impl Settings {
         self.opens_at %= crate::hours::MINUTES_OF_A_DAY;
         self.closes_at %= crate::hours::MINUTES_OF_A_DAY;
         self.open_days &= crate::hours::EVERY_DAY;
+        self.event_from %= crate::hours::MINUTES_OF_A_DAY;
+        self.event_until %= crate::hours::MINUTES_OF_A_DAY;
+        self.event_days &= crate::hours::EVERY_DAY;
         self.announce_minutes = self.announce_minutes.min(24 * 60);
         // Anything else is dropped, so that nothing is ever sent elsewhere.
         self.discord_webhook = crate::discord::normalize(&self.discord_webhook).unwrap_or_default();
