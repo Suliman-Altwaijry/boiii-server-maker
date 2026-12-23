@@ -16,7 +16,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 
 | Game rules | Script mods | Scoreboard |
 | --- | --- | --- |
-| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games](docs/images/scores.png)](docs/images/scores.png) |
+| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games, and buttons for the players and for who was here](docs/images/scores.png)](docs/images/scores.png) |
 
 <sub>Pictures of the real window with a test server and made-up players.</sub>
 

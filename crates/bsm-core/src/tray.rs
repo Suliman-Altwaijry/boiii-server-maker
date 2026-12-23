@@ -349,19 +349,6 @@ pub fn bring_to_front(window: isize) {
     }
 }
 
-/// Lets a window's button in the taskbar flash three times.
-pub fn flash(window: isize) {
-    let how = FLASHWINFO {
-        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-        hwnd: window as HWND,
-        dwFlags: FLASHW_TRAY,
-        uCount: 3,
-        dwTimeout: 0,
-    };
-    // SAFETY: the structure outlives the call, and Windows checks the handle.
-    unsafe { FlashWindowEx(&how) };
-}
-
 /// Asks a question in a small window of its own.
 pub fn ask(question: &str) -> bool {
     let (title, question) = (wide(APP_TITLE), wide(question));

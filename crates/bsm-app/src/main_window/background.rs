@@ -5,7 +5,7 @@
 //! applies at the start of the next frame.
 
 use crate::actions::ask;
-use crate::shell::{call_for_attention, open_url};
+use crate::shell::{call_for_attention, mention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Players};
@@ -274,7 +274,7 @@ impl App {
             if runs && care.in_charge(&env.data_dir) && server::load_run(&env).is_some() {
                 let seen = tray::is_in_front(window);
                 if icon.look(&env, &status, &joined, &errors.take(), seen) {
-                    tray::flash(window);
+                    mention(window as _);
                 }
             } else {
                 icon.hide();
