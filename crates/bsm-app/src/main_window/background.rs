@@ -26,7 +26,7 @@ use bsm_core::tray;
 use bsm_core::tunnel::{self, Found};
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, changes, crash, net, paths, proc, reached, room, saves, scores, script_mods, sent_invite,
+    antivirus, changes, crash, lag, net, paths, proc, reached, room, saves, scores, script_mods, sent_invite,
     update, Error, APP_TITLE,
 };
 use eframe::egui;
@@ -114,7 +114,8 @@ pub enum Message {
     Clipboard(String),
     /// Results of the network check.
     NetFindings(Vec<(Level, String)>),
-    LagFindings(Vec<(Level, String)>),
+    /// Why it lags, asked for or noticed.
+    LagFindings(lag::Found),
     /// A map picture was made (or could not be): map name and file.
     Picture(String, Option<PathBuf>),
     /// The scoreboard changed because a game finished.
@@ -214,6 +215,7 @@ impl App {
         let (mut last_little, mut last_reached, mut last_tunnel) = (None, None, None);
         let mut last_phone = Reach::Off;
         let mut last_left = (Vec::new(), false);
+        let mut last_lag = None;
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
         let (icon, window) = (self.icon.clone(), self.window as isize);
@@ -344,6 +346,10 @@ impl App {
                 icon.hide();
             }
             drop(icon);
+            if care.lag() != last_lag.as_ref() {
+                last_lag = care.lag().cloned();
+                last_lag.iter().for_each(|found| drop(tx.send(Message::LagFindings(found.clone()))));
+            }
             let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
             if left != last_left {
                 let _ = tx.send(Message::Departures(left.0.clone(), left.1));
@@ -593,6 +599,15 @@ impl App {
                 Message::Status(status) => {
                     self.seen = Seen::next(self.seen, &status, Instant::now());
                     let known = self.status.as_ref().and_then(|s| s.stopped_by.as_ref());
+                    // What was found is about the server and the map as they were. One
+                    // that lags may seem to load for a moment.
+                    let of = |s: &Status| (s.pid, s.info.get("mapname").cloned());
+                    if status.state == State::Stopped
+                        || status.state == State::Running && self.lag_of != Some(of(&status))
+                    {
+                        self.lag_findings = None;
+                        self.lag_of = (status.state == State::Running).then(|| of(&status));
+                    }
                     let ended = status.stopped_by.is_some() && status.stopped_by.as_ref() != known;
                     if self.last_state != Some(status.state) || ended {
                         if self.last_state.is_some() || ended {
@@ -603,8 +618,6 @@ impl App {
                             self.log.push(format!("BOIII's report about it: {}", report.display()));
                         }
                         self.last_state = Some(status.state);
-                        // They were about the server as it was.
-                        self.lag_findings = None;
                     }
                     self.status = Some(status);
                 }

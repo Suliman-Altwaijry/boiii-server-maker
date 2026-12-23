@@ -31,6 +31,7 @@ pub mod icon;
 pub mod install;
 pub mod joining;
 pub mod lag;
+pub mod lag_watch;
 pub mod left_out;
 mod natpmp;
 pub mod net;

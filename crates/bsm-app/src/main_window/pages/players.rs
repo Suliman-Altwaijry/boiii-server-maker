@@ -23,7 +23,8 @@ const NOBODY_AT_HOME: &str =
 const GIVE_BACK_HINT: &str = "Who drops out and joins the same game again has their points, weapons \
     and perks. Also on the Game rules page.";
 
-const LAG_HINT: &str = "Press it while it lags: it looks at the server, this PC, your line and each player.";
+const LAG_HINT: &str =
+    "Looks at the server, this PC, your line and each player. When it lags, also by itself.";
 
 /// Somebody who left longer ago, in seconds, is not shown any more.
 const LATELY: u64 = 3600;
@@ -182,8 +183,8 @@ impl App {
                 muted_beside(ui, LAG_HINT);
             }
         });
-        if let Some(findings) = &self.lag_findings {
-            ui.add_space(4.0);
+        if let Some((when, findings)) = &self.lag_findings {
+            muted(ui, &format!("Looked {}", autopilot::moment(*when)));
             findings_list(ui, findings);
         }
     }

@@ -15,8 +15,8 @@ use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autostart, discord, game, joining, lag, net, netcheck, paths, phone, public, report, saves, script_mods,
-    steam, steamcmd, update, Error,
+    autopilot, autostart, discord, game, joining, lag, net, netcheck, paths, phone, public, report, saves,
+    script_mods, steam, steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -356,7 +356,7 @@ impl App {
                 self.run_job(ctx, "Lag check", |env, log, tx| {
                     let findings = lag::look(env, log)?;
                     log(&netcheck::format_findings(&findings));
-                    let _ = tx.send(Message::LagFindings(findings));
+                    let _ = tx.send(Message::LagFindings((autopilot::now(), findings)));
                     Ok(())
                 });
             }

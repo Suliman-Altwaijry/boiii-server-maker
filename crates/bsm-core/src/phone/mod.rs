@@ -326,7 +326,7 @@ struct Papers {
     notes: Vec<String>,
     maps: Option<(Instant, Vec<(String, String)>)>,
     /// What was found last about the lag, and when.
-    lag: Option<(u64, Vec<(Level, String)>)>,
+    lag: Option<lag::Found>,
 }
 
 /// Between the page and the one who looks after the server.
@@ -734,6 +734,13 @@ impl Phone {
         match players {
             Ok(players) => (papers.view.players, papers.view.unknown) = (players.clone(), None),
             Err(why) => papers.view.unknown = Some(why.clone()),
+        }
+    }
+
+    /// It lagged, and this is why.
+    pub fn show_lag(&self, found: Option<&lag::Found>) {
+        if let Some((_, desk)) = &self.open {
+            desk.papers().lag = found.cloned();
         }
     }
 

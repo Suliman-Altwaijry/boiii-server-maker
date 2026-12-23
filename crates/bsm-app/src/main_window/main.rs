@@ -49,7 +49,8 @@ use bsm_core::settings::Settings;
 use bsm_core::tunnel::Found;
 use bsm_core::visits::Visit;
 use bsm_core::{
-    autostart, content, crash, install, net, paths, reached, sent_invite, tray, update, APP_TITLE, VERSION,
+    autostart, content, crash, install, lag, net, paths, reached, sent_invite, tray, update, APP_TITLE,
+    VERSION,
 };
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -312,7 +313,9 @@ struct App {
 
     net_findings: Option<Vec<(Level, String)>>,
     net_check_running: bool,
-    lag_findings: Option<Vec<(Level, String)>>,
+    lag_findings: Option<lag::Found>,
+    /// The server and the map that they are about.
+    lag_of: Option<(Option<u32>, Option<String>)>,
     lag_check_running: bool,
     /// Map name -> picture file (`None` while there is none, or none yet).
     pictures: HashMap<String, Option<PathBuf>>,
@@ -442,6 +445,7 @@ impl App {
             net_findings: None,
             net_check_running: false,
             lag_findings: None,
+            lag_of: None,
             lag_check_running: false,
             pictures: HashMap::new(),
             picker: None,

@@ -17,7 +17,10 @@ const PATIENCE: Duration = Duration::from_millis(1000);
 /// Cloudflare's name server: always there, and near to everybody.
 const FAR: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 /// Milliseconds. From here on a game no longer feels right.
-const SLOW: u32 = 180;
+pub(crate) const SLOW: u32 = 180;
+
+/// What was found, and when.
+pub type Found = (u64, Vec<(Level, String)>);
 
 /// How long answers took that were asked for again and again, in milliseconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -99,8 +102,15 @@ pub struct Look {
     tunnel: bool,
 }
 
-/// What it means, the likely reasons first.
-pub fn findings(look: &Look) -> Vec<(Level, String)> {
+impl Look {
+    /// Something here slows everybody down.
+    pub(crate) fn at_fault(&self) -> bool {
+        !about_this_pc(self).is_empty()
+    }
+}
+
+/// What is wrong with the server, this PC and its line.
+fn about_this_pc(look: &Look) -> Vec<(Level, String)> {
     let mut out = Vec::new();
     let mut warn = |text: String| out.push((Level::Warn, text));
     let slow_server = look.server.typical() > 120 || look.server.is_unsteady();
@@ -163,6 +173,12 @@ pub fn findings(look: &Look) -> Vec<(Level, String)> {
         )),
         _ => {}
     }
+    out
+}
+
+/// What it means, the likely reasons first.
+pub fn findings(look: &Look) -> Vec<(Level, String)> {
+    let mut out = about_this_pc(look);
     let at_fault = !out.is_empty();
     out.extend(about_players(look, at_fault));
     if !at_fault {
@@ -214,6 +230,10 @@ fn about_players(look: &Look, at_fault: bool) -> Option<(Level, String)> {
 
 /// Looks for a few seconds. For a server that is on a map.
 pub fn look(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<(Level, String)>> {
+    Ok(findings(&seen(env, log)?))
+}
+
+pub(crate) fn seen(env: &Env, log: &dyn Fn(&str)) -> Result<Look> {
     let status = server::status(env);
     match (status.state, status.pid) {
         (State::Running, Some(pid)) => {
@@ -224,7 +244,7 @@ pub fn look(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<(Level, String)>> {
             let players = server::console(env).and_then(|console| console.players()).unwrap_or_default();
             let theirs = players.into_iter().filter(|p| !p.is_bot());
             look.players = theirs.filter_map(|p| Some((p.name, p.ping?))).collect();
-            Ok(findings(&look))
+            Ok(look)
         }
         (State::Stopped, _) => {
             Err(Error::other("The server is not running. Start it, and look again while it lags."))
@@ -338,7 +358,7 @@ fn hungriest(shares: &HashMap<u32, (String, u32)>, server: u32, cores: u32) -> O
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn trips(times: &[u32], lost: usize) -> Trips {
@@ -358,6 +378,12 @@ mod tests {
             internet: Some(trips(&[14; 20], 0)),
             ..Look::default()
         }
+    }
+
+    /// A busy PC, one player with a bad line, and all well.
+    pub(crate) fn for_the_watch() -> (Look, Look, Look) {
+        let far = Look { players: vec![("Nova".into(), 40), ("Rex".into(), 250)], ..fine() };
+        (Look { busy: 97, ..far.clone() }, far, fine())
     }
 
     fn warnings(look: &Look) -> Vec<String> {

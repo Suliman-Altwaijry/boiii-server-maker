@@ -19,7 +19,8 @@ use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
 use crate::{
-    boiii_version, content, crash, departures, fsutil, net, proc, reached, room, trusted, tunnel, vpn,
+    boiii_version, content, crash, departures, fsutil, lag, lag_watch, net, proc, reached, room, trusted,
+    tunnel, vpn,
 };
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -106,6 +107,7 @@ pub struct Caretaker {
     departures: departures::Watch,
     visits: Visits,
     room: room::Watch,
+    lag: lag_watch::Watch,
     phone: Phone,
     /// Who joined since somebody asked.
     arrived: Vec<String>,
@@ -218,8 +220,12 @@ impl Caretaker {
         let shown = !env.settings.discord_webhook.is_empty();
         // Who has come? The server is asked only when their number changes.
         let changed = count_players(status) != self.players.count || self.ask_again;
-        let players = self.players.look(env, status, want_players || shown || changed, Some(log));
+        let pings = self.lag.wants_players(Instant::now());
+        let players = self.players.look(env, status, want_players || shown || changed || pings, Some(log));
         let known = players.as_ref().and_then(|players| players.as_deref().ok());
+        if self.lag.look(env, status, known, Instant::now(), log) {
+            self.phone.show_lag(self.lag.found());
+        }
         let new = self.visits.look(&env.data_dir, known, autopilot::now());
         let here = known.map_or(0, |players| players.iter().filter(|p| !p.is_bot()).count());
         // Nobody was there before.
@@ -366,6 +372,11 @@ impl Caretaker {
     /// Whether the page for the phone can be reached.
     pub fn phone(&self) -> &phone::Reach {
         self.phone.reach()
+    }
+
+    /// What was found the last time that it lagged.
+    pub fn lag(&self) -> Option<&lag::Found> {
+        self.lag.found()
     }
 
     /// The names of those who joined since the last call.
