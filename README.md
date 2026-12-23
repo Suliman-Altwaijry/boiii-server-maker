@@ -86,6 +86,8 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 **For a server that is always on,** switch on **Start with Windows** on the Host page, or run `bsm autostart on` (off by default). After you sign in to Windows, the server is started again in the background, public if it was public. An icon near the clock shows that it runs; the window opens only if the server does not start, and says why. Windows also restarts by itself for updates: with *Use my sign-in info to automatically finish setting up after an update* (Windows Settings > Accounts > Sign-in options) it signs you in afterwards and locks the PC, so that nobody has to be there. It adds one entry to your account's startup apps; the switch and the uninstaller remove it. If you move the portable version, open it once from its new folder.
 
+**For a server that is there in the evening,** choose **Opening hours** on the Automation page, or run `bsm automation open=18:00-23:30 open_days=mon-fri` (off by default). It opens by itself, public if it was public the last time, and at closing time it stops once nobody is playing. While it is closed, an icon near the clock waits for the next opening, and a sleeping PC is woken up for it if Windows allows that.
+
 **Who can find it:** a public server is shown in BOIII's server list, where everybody in the game can see it. The switch **Show in BOIII's server list** on the Friends page (or `--listed off`) keeps it out, so that only people with your invite join. A server that was only started, or that uses a tunnel, is never announced there.
 
 > **Before you open a server to strangers,** set a password or leave the mod menu off: with the menu on and no names listed, every player can use it, and names can be copied.
@@ -125,6 +127,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe rules map_vote=on                          # players vote for the next map: !map
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
 .\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays
+.\bsm.exe automation open=18:00-23:30 open_days=mon-fri  # opening hours
 .\bsm.exe start --continue 1                        # go on from saved game 1
 .\bsm.exe log --follow                              # what the server says
 .\bsm.exe report                                    # what a bug report needs

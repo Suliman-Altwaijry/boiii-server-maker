@@ -7,6 +7,7 @@
 //! Windows shows under Settings > Apps > Startup.
 
 use crate::error::{Error, Result};
+use crate::hours::{self, Clock};
 use crate::server::{self, Env, State};
 use crate::settings::Settings;
 use crate::{net, public};
@@ -161,6 +162,14 @@ pub fn resume(env: &Env, unwanted: &dyn Fn() -> bool, log: &dyn Fn(&str)) -> Res
         return Ok(());
     }
     let before = server::load_run(env);
+    let came_up = before.as_ref().map(|run| run.came_up());
+    if let Some(when) = hours::stays_closed(&env.settings, came_up, Clock::now()) {
+        // Or it would look like one that has crashed.
+        server::forget(env);
+        public::close(env, log);
+        log(&format!("The server is closed now. It opens {when}."));
+        return Ok(());
+    }
     let deadline = Instant::now() + NETWORK;
     if net::default_local_ip().is_none() {
         log("Waiting for the network...");

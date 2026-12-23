@@ -7,6 +7,7 @@
 
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
+use crate::hours::{self, Clock, Look, Opener, Wanted};
 use crate::left_out::Part;
 use crate::newer::{self, Newer};
 use crate::public::{self, Opening};
@@ -81,6 +82,7 @@ pub struct Caretaker {
     list_tried: Option<Instant>,
     players: PlayerWatch,
     pilot: Autopilot,
+    opener: Opener,
     discord: Discord,
     /// Windows is shutting down.
     ending: bool,
@@ -157,7 +159,8 @@ impl Caretaker {
                 let _ = server::note_map(env, map);
             }
         }
-        if self.repair(env, status, open, run, log) {
+        let (cared_for, started) = (self.watchdog.cares_for(run.as_ref()), run.is_some());
+        if self.repair(env, status, open, run, log) || self.open(env, status, open, cared_for, started, log) {
             return None;
         }
         self.keep_port_open(env, status, open, log);
@@ -228,6 +231,48 @@ impl Caretaker {
         });
     }
 
+    /// Starts the server at its opening time. Returns true if it did.
+    fn open(
+        &mut self,
+        env: &Env,
+        status: &Status,
+        public: Option<&Opening>,
+        cared_for: bool,
+        started: bool,
+        log: &dyn Fn(&str),
+    ) -> bool {
+        let network = net::default_local_ip().is_some();
+        let (settings, state) = (&env.settings, status.state);
+        let seen = Look { settings, state, public: public.is_some(), cared_for, started, network };
+        match self.opener.look(&env.data_dir, &seen, Clock::now(), Instant::now()) {
+            Wanted::Nothing => false,
+            Wanted::Open => {
+                // A PC that woke up for this goes back to sleep after two minutes.
+                proc::keep_awake(true);
+                self.awake = true;
+                log("--- Opening time: starting the server ---");
+                let env = Env::discover(env.settings.clone());
+                let worked = server::start(&env, log);
+                self.opener.opened(&env.data_dir, worked.is_ok(), Clock::now(), Instant::now());
+                if let Err(e) = worked {
+                    log(&format!("ERROR: the server did not open. {e}"));
+                    if !self.opener.has_given_up() {
+                        log("It is tried again in five minutes.");
+                    }
+                }
+                true
+            }
+            Wanted::Publish => {
+                log("--- It was public the last time: opening it to the internet ---");
+                let env = Env::discover(env.settings.clone());
+                if let Err(e) = public::go_unattended(&env, log) {
+                    log(&format!("ERROR: {e}"));
+                }
+                true
+            }
+        }
+    }
+
     /// Whether players would lose their game, or find nobody at home, if this
     /// PC went to sleep by itself now.
     fn needs_the_pc_awake(
@@ -239,7 +284,10 @@ impl Caretaker {
     ) -> bool {
         let given_up = run.is_some() && self.watchdog.given_up == run.map(id);
         // Friends on the internet can come at any time.
-        let expected = self.stays_up || open.is_some() || env.settings.tunnel_address().is_some();
+        let expected = self.stays_up
+            || open.is_some()
+            || env.settings.tunnel_address().is_some()
+            || hours::is_open(&env.settings, Clock::now());
         match status.state {
             State::Running => expected || count_players(status) > 0,
             _ if given_up => false,
@@ -332,11 +380,14 @@ impl Caretaker {
     /// Restarts, stops and messages by the clock. Returns true if what was
     /// seen of the server is out of date now.
     fn steer(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
+        let run = server::load_run(env);
         let seen = Seen {
             running: status.state == State::Running,
             players: count_players(status),
             outdated: self.versions.waits_for_restart(),
-            started: server::load_run(env).map_or(0, |run| proc::since_1970(run.created)),
+            started: run.as_ref().map_or(0, |run| proc::since_1970(run.created)),
+            // Not known: then it does not close by itself.
+            came_up: run.as_ref().map_or(u64::MAX, RunInfo::came_up),
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             offset: autopilot::clock_offset(),
         };
@@ -364,6 +415,10 @@ impl Caretaker {
                     self.watchdog.restart_failed(Instant::now());
                 }
                 done
+            }
+            Some(Step::Close) => {
+                log("--- Closing time: nobody is playing, so the server stops ---");
+                public::stop(env, log).map(drop)
             }
             Some(Step::Stop) => {
                 log(&format!(
@@ -528,7 +583,8 @@ pub fn count_players(status: &Status) -> u32 {
 fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
     let s = &env.settings;
     if status.state != State::Running {
-        return Notice { server: s.server_name.clone(), ..Notice::default() };
+        let opens = hours::next_opening(s, Clock::now()).filter(|_| status.state == State::Stopped);
+        return Notice { server: s.server_name.clone(), opens, ..Notice::default() };
     }
     let players = count_players(status);
     // Only an address that others can reach helps anybody there.
@@ -540,6 +596,7 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         players,
         room: status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into()),
         names: if players == 0 { Vec::new() } else { names.to_vec() },
+        opens: None,
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
     }
 }
@@ -651,6 +708,13 @@ impl Watchdog {
     /// The most that counts between two looks. When a PC wakes up, its server
     /// was asleep, not frozen.
     const LONGEST_STEP: Duration = Duration::from_secs(10);
+
+    /// It crashed, and [`Watchdog::look`] starts it again now or after a few
+    /// more looks.
+    fn cares_for(&self, run: Option<&RunInfo>) -> bool {
+        let id = run.map(id);
+        id.is_some() && id != self.given_up && (id == self.seen || self.restarting)
+    }
 
     /// Somebody else has just stopped the server to start it again, and it did
     /// not start.
@@ -809,6 +873,7 @@ mod tests {
             announced: false,
             round: None,
             mended: None,
+            since: None,
         }
     }
 

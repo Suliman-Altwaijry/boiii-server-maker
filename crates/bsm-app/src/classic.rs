@@ -13,7 +13,7 @@ use bsm_core::firewall::Answer;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
+    crash, hours, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
     APP_TITLE,
 };
 use std::cell::{Cell, RefCell};
@@ -311,7 +311,14 @@ impl App {
         if self.busy.get() {
             return nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes;
         }
-        !self.server_runs.get() || install::is_closing_windows() || self.leaves_the_server()
+        if install::is_closing_windows() {
+            return true;
+        }
+        if self.server_runs.get() {
+            return self.leaves_the_server();
+        }
+        wait_for_the_opening();
+        true
     }
 
     /// The window is closed while the server runs: it goes on, or it is stopped
@@ -794,9 +801,19 @@ impl App {
                     let _ = reply.send(again);
                 }
                 Msg::Done => self.set_busy(false),
-                Msg::Close => nwg::stop_thread_dispatch(),
+                Msg::Close => {
+                    wait_for_the_opening();
+                    nwg::stop_thread_dispatch();
+                }
             }
         }
+    }
+}
+
+/// The window closes while the server is closed, too.
+fn wait_for_the_opening() {
+    if hours::are_kept(&Settings::load(&paths::data_dir())) {
+        let _ = background::start(&paths::exe_dir(), &paths::data_dir());
     }
 }
 

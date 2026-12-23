@@ -24,6 +24,7 @@ pub mod fsutil;
 pub mod game;
 pub mod game_crash;
 pub mod game_error;
+pub mod hours;
 pub mod icon;
 pub mod install;
 pub mod joining;

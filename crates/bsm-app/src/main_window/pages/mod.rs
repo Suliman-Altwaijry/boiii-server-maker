@@ -8,7 +8,7 @@ use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::server::{Culprit, How, State};
-use bsm_core::{tray, update, VERSION};
+use bsm_core::{hours, tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -315,6 +315,10 @@ impl App {
                 chip(ui, icons::PERSON, &room, INK).on_hover_text("Room for players");
                 if !self.settings.password.is_empty() {
                     chip(ui, icons::KEY, "password", INK).on_hover_text("Players need the password");
+                }
+                if let Some(when) = hours::opens(&self.settings, hours::Clock::now()) {
+                    let text = format!("opens {when}");
+                    chip(ui, icons::CLOCK, &text, INK).on_hover_text("Opening hours: see Automation");
                 }
             }
         }

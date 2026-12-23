@@ -38,11 +38,16 @@ pub enum Wish {
     Open,
     CopyInvite,
     Stop,
+    Quit,
 }
 
 /// The menu; the first entry is what a click on the icon does.
 const MENU: [(Wish, &str); 3] =
     [(Wish::Open, "Open"), (Wish::CopyInvite, "Copy invite"), (Wish::Stop, "Stop server")];
+
+/// The same while the server is closed and somebody waits for its opening.
+const MENU_WHILE_CLOSED: [(Wish, &str); 2] =
+    [(Wish::Open, "Open"), (Wish::Quit, "Quit: the server does not open by itself")];
 
 /// What the icon says. Can be used from every thread.
 #[derive(Clone, Default)]
@@ -53,6 +58,7 @@ struct Said {
     window: AtomicIsize,
     /// Windows shows the icon.
     there: AtomicBool,
+    closed: AtomicBool,
     state: Mutex<String>,
     news: Mutex<VecDeque<(String, String)>>,
 }
@@ -69,6 +75,11 @@ impl Voice {
         if new || !self.0.there.load(Ordering::Acquire) {
             self.changed();
         }
+    }
+
+    /// The server is closed until its opening time.
+    pub fn is_closed(&self, closed: bool) {
+        self.0.closed.store(closed, Ordering::Release);
     }
 
     /// Shows a notification.
@@ -289,12 +300,14 @@ impl Here {
     fn menu(&self, window: HWND, x: i32, y: i32) -> Option<Wish> {
         // An "&" would underline the next letter.
         let state = wide(&held(&self.voice.0.state).replace('&', "&&"));
+        let closed = self.voice.0.closed.load(Ordering::Acquire);
+        let entries: &[(Wish, &str)] = if closed { &MENU_WHILE_CLOSED } else { &MENU };
         // SAFETY: the texts outlive the calls, which copy them.
         unsafe {
             let menu = CreatePopupMenu();
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, state.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            for (number, (_, text)) in MENU.iter().enumerate() {
+            for (number, (_, text)) in entries.iter().enumerate() {
                 AppendMenuW(menu, MF_STRING, number + 1, wide(text).as_ptr());
             }
             SetMenuDefaultItem(menu, 1, 0);
@@ -304,7 +317,7 @@ impl Here {
             let picked = TrackPopupMenuEx(menu, how, x, y, window, std::ptr::null());
             PostMessageW(window, WM_NULL, 0, 0);
             DestroyMenu(menu);
-            MENU.get((picked as usize).checked_sub(1)?).map(|(wish, _)| *wish)
+            entries.get((picked as usize).checked_sub(1)?).map(|(wish, _)| *wish)
         }
     }
 }

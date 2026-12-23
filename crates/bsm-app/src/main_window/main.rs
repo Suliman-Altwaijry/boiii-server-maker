@@ -45,7 +45,7 @@ use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
 use bsm_core::visits::Visit;
 use bsm_core::{
-    autostart, content, crash, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
+    autostart, content, crash, hours, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
 };
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -510,7 +510,7 @@ impl App {
         } else if self.has_own_server() && !install::is_closing_windows() {
             (Closing::Server, Dialog::about_the_server(self.open_to_internet().is_some()))
         } else {
-            return;
+            return self.leave_the_opening_hours();
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if self.closing.is_none() {
@@ -540,6 +540,14 @@ impl App {
             }
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// The window closes while the server is closed: somebody has to be there
+    /// at the opening time.
+    pub(crate) fn leave_the_opening_hours(&self) {
+        if hours::are_kept(&self.on_disk) && !install::is_closing_windows() {
+            let _ = bsm_core::background::start(&paths::exe_dir(), &paths::data_dir());
+        }
     }
 
     /// After a dialog or the gallery: back to where the keyboard was.

@@ -808,6 +808,30 @@ fn still_open(open: Option<&Opening>) -> Option<&'static str> {
     })
 }
 
+/// A running server that was public the last time is public again, without
+/// anybody at the PC: nothing is asked, and nothing happens that would have to be.
+pub fn go_unattended(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+    let plan = plan(env, false, log);
+    if plan.question().is_some() {
+        return Err(Error::other(
+            "The server is open for your own network only. Going public has something to ask you: press \
+             \"Go public\".",
+        ));
+    }
+    let report = go(env, &plan, log)?;
+    match &report.address {
+        Some(address) => {
+            log(&format!("{}: {address}", report.title()));
+            Ok(())
+        }
+        None => {
+            let bad = report.findings.iter().find(|(level, _)| *level == Level::Warn);
+            let why = bad.map(|(_, text)| format!(" {text}")).unwrap_or_default();
+            Err(Error::Other(format!("{}.{why}", report.title())))
+        }
+    }
+}
+
 /// Stops the server and closes what [`go`] opened on the router.
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let stopped = server::stop(env, log);

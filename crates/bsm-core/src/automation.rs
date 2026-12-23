@@ -2,15 +2,16 @@
 
 use crate::error::{Error, Result};
 use crate::settings::Settings;
-use crate::{discord, rules};
+use crate::{discord, hours, rules};
 use std::ops::RangeInclusive;
 
 /// Name, value and what it does. The address of a webhook is a secret, so
 /// only its number is told.
-pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 8] {
+pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 11] {
     let on = |on: bool| if on { "on" } else { "off" }.to_string();
     let minutes = |n: u16| if n == 0 { on(false) } else { n.to_string() };
     let restart = if s.daily_restart { format!("{:02}:00", s.restart_hour) } else { on(false) };
+    let times = format!("{}-{}", hours::time_text(s.opens_at), hours::time_text(s.closes_at));
     let messages: Vec<&str> = s.announcements.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let webhook = match s.discord_webhook.as_str() {
         "" => on(false),
@@ -19,6 +20,9 @@ pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 8] {
     [
         ("restart", restart, "Restart every day at this hour, once nobody is playing"),
         ("stop_when_empty", minutes(s.stop_when_empty), "Stop after so many minutes without players"),
+        ("open", if s.opening_hours { times } else { on(false) }, "Open and close the server at these times"),
+        ("open_days", hours::days_text(s.open_days), "The days on which it opens then"),
+        ("wake_pc", on(s.wake_pc), "Wake this PC from sleep to open it"),
         ("tell_joins", on(s.tell_joins), "A notification on this PC when somebody joins"),
         ("message_every", minutes(s.announce_minutes), "Minutes between two messages in the game"),
         ("messages", messages.join(" | "), "They take turns; a | is between two"),
@@ -51,6 +55,17 @@ pub fn set(s: &mut Settings, name: &str, value: &str) -> Result<()> {
             s.daily_restart = true;
         }
         "stop_when_empty" => s.stop_when_empty = minutes(5..=1440)?,
+        "open" if off => s.opening_hours = false,
+        "open" => {
+            (s.opens_at, s.closes_at) = hours::read_times(value)
+                .ok_or_else(|| Error::other("open needs two times, such as 18:00-23:30, or off."))?;
+            s.opening_hours = true;
+        }
+        "open_days" => {
+            s.open_days = hours::read_days(value)
+                .ok_or_else(|| Error::other("open_days needs days, such as mon-fri,sun or every day."))?;
+        }
+        "wake_pc" => s.wake_pc = switch()?,
         "tell_joins" => s.tell_joins = switch()?,
         "message_every" => s.announce_minutes = minutes(1..=240)?,
         "messages" if off => s.announcements.clear(),
@@ -103,6 +118,9 @@ mod tests {
         let wanted = [
             ("restart", "5", "05:00"),
             ("stop_when_empty", "60", "60"),
+            ("open", "18-1:30", "18:00-01:30"),
+            ("open_days", "fri-sun,mon", "Mon, Fri, Sat, Sun"),
+            ("wake_pc", "on", "on"),
             ("tell_joins", "ON", "on"),
             ("message_every", "15", "15"),
             ("messages", "Be nice|  Friday at 8 ", "Be nice | Friday at 8"),
@@ -130,10 +148,13 @@ mod tests {
         // Midnight is an hour, not "off".
         set(&mut s, "restart", "0").unwrap();
         assert_eq!(values(&s)[0].1, "00:00");
-        for (name, ..) in wanted {
+        for (name, ..) in wanted.into_iter().filter(|(name, ..)| *name != "open_days") {
             set(&mut s, name, "off").unwrap();
         }
-        assert_eq!(s, Settings { tell_joins: false, restart_hour: 0, ..Settings::default() });
+        set(&mut s, "open_days", "every day").unwrap();
+        let (opens_at, closes_at) = (18 * 60, 90); // for the next time
+        let off = Settings { tell_joins: false, restart_hour: 0, wake_pc: false, ..Settings::default() };
+        assert_eq!(s, Settings { opens_at, closes_at, ..off });
     }
 
     #[test]
@@ -143,6 +164,9 @@ mod tests {
             ("restart", "24", "from 0 to 23"),
             ("restart", "5:30", "from 0 to 23"),
             ("stop_when_empty", "3", "from 5 to 1440"),
+            ("open", "18:00", "two times"),
+            ("open_days", "off", "mon-fri"),
+            ("wake_pc", "5", "on or off"),
             ("message_every", "often", "from 1 to 240"),
             ("tell_joins", "maybe", "on or off"),
             ("discord", "https://example.com/api/webhooks/1/x", "not the address"),

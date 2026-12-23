@@ -23,9 +23,18 @@ pub struct RunInfo {
     /// It was started because the one before it crashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mended: Option<Mended>,
+    /// After a crash: when the first of them was started, like `created`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 impl RunInfo {
+    /// When the server came up, in seconds since 1970, whatever crashes there
+    /// have been since.
+    pub fn came_up(&self) -> u64 {
+        proc::since_1970(self.since.unwrap_or(self.created))
+    }
+
     /// The same start of the server, whatever was noted since.
     fn is(&self, other: &RunInfo) -> bool {
         (self.pid, self.created) == (other.pid, other.created)
@@ -529,7 +538,7 @@ pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<
         Some(run) => {
             let times = crashed.mended.map_or(0, |mended| mended.times).saturating_add(1);
             let mended = Some(Mended { frozen, at: autopilot::now(), times, round: run.round });
-            save_run(env, &RunInfo { mended, ..run })
+            save_run(env, &RunInfo { mended, since: Some(crashed.since.unwrap_or(crashed.created)), ..run })
         }
         None => Ok(()),
     }
@@ -800,6 +809,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         announced,
         round: saved_round(env),
         mended: None,
+        since: None,
     };
     save_run(env, &run)?;
     let run = load_run(env).unwrap_or(run);
@@ -878,6 +888,15 @@ pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let _one = one_at_a_time(env);
     stop_now(env, log)
+}
+
+/// After a restart of Windows: the server that ran before is gone, and is not
+/// to be started again.
+pub(crate) fn forget(env: &Env) {
+    let _one = one_at_a_time(env);
+    if load_run(env).is_some_and(|run| managed_process(&run).is_none()) {
+        let _ = fs::remove_file(env.run_file());
+    }
 }
 
 pub(super) fn stop_now(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {

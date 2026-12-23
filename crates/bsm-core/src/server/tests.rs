@@ -528,6 +528,7 @@ fn only_a_public_server_is_in_the_server_list() {
         announced,
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run(true)).unwrap();
     note_announced(&env, false).unwrap();
@@ -620,6 +621,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     // The note is gone: stopped on purpose.
     assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
@@ -645,6 +647,7 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
         announced: false,
         round: None,
         mended,
+        since: None,
     };
     fs::create_dir_all(&env.data_dir).unwrap();
     let mended = || load_run(&env).unwrap().mended;
@@ -705,6 +708,7 @@ fn a_map_change_that_fails_is_tried_again() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run).unwrap();
     let lines = RefCell::new(Vec::<String>::new());
@@ -804,6 +808,7 @@ fn after_a_crash_the_same_map_comes_back() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     lifecycle::note_map(&env, "zm_moon").unwrap();
     assert!(load_run(&env).is_none(), "no server");
@@ -1214,6 +1219,7 @@ fn says_which_script_ended_the_map() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     lifecycle::save_run(&env, &run).unwrap();
     assert_eq!(status(&env).stopped_by, None);
@@ -1279,6 +1285,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1338,6 +1345,7 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1429,6 +1437,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         announced: false,
         round: None,
         mended: None,
+        since: None,
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
     assert_eq!(status(&env).state, State::Stopped);
@@ -1503,6 +1512,7 @@ fn the_port_that_the_server_really_got_counts() {
         announced: true,
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run).unwrap();
     assert_eq!(load_run(&env).unwrap().port, 27017, "it has not said anything yet");

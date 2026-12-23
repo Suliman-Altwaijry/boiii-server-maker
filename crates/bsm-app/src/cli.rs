@@ -5,11 +5,12 @@ mod unseen;
 use bsm_core::background;
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
+use bsm_core::hours::Clock;
 use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    automation, autostart, crash, discord, left_out, net, netcheck, newer, paths, public, rcon, rules,
+    automation, autostart, crash, discord, hours, left_out, net, netcheck, newer, paths, public, rcon, rules,
     scores, script_mods, sent_invite, server_log, steamcmd, update, visits, Error,
 };
 use std::io::{BufRead, Write};
@@ -56,6 +57,7 @@ Boiii Server Maker - command line
                              Show or change what happens by itself: a daily restart,
                              stopping when nobody plays, messages in the game and
                              Discord, e.g. bsm automation restart=5 stop_when_empty=60
+                             Opening hours: bsm automation open=18:00-23:30 open_days=mon-fri
   bsm scripts                List the script mods. All that are on run together, and
                              players need no download
   bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
@@ -286,6 +288,12 @@ fn print_status(env: &Env) -> State {
     if let Some(why) = st.trouble(Duration::ZERO) {
         println!("{why}");
     }
+    if let Some(outlook) = hours::outlook(&env.settings, st.state != State::Stopped, Clock::now()) {
+        println!("Opening hours: {outlook}");
+        if st.state == State::Stopped && !background::is_looked_after(&env.data_dir) {
+            println!("Nobody waits for that: open the window app, or run bsm watch --background.");
+        }
+    }
     if st.state == State::Running {
         for newer in newer::now(env) {
             println!("Note: {}", newer.explain());
@@ -381,7 +389,7 @@ const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm s
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     let mut care = Caretaker::that_stays_up();
-    if server::load_run(&load()).is_none() {
+    if server::load_run(&load()).is_none() && !hours::are_kept(&load().settings) {
         return Err(Error::other(NOTHING_TO_WATCH));
     }
     if !care.in_charge(data) && background::relieve(data) {
@@ -412,7 +420,7 @@ fn watch(data: &Path) -> Result<i32, Error> {
         if env.settings.scoreboard {
             let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        gone < 10
+        gone < 10 || hours::are_kept(&env.settings)
     });
     println!("The server was stopped.");
     Ok(0)
@@ -547,6 +555,10 @@ fn run() -> Result<i32, Error> {
             }
             settings.save(&data)?;
             println!("Saved. A running server needs no restart for it.");
+            let runs = server::load_run(&Env::new(settings.clone(), data.clone(), Vec::new())).is_some();
+            if let Some(outlook) = hours::outlook(&settings, runs, Clock::now()) {
+                println!("Opening hours: {outlook}");
+            }
             if args.positional.iter().any(|change| change.trim_start().starts_with("discord="))
                 && !settings.discord_webhook.is_empty()
             {
@@ -705,8 +717,12 @@ fn run() -> Result<i32, Error> {
         }
         "watch" if args.unseen => unseen::watch(&data, window_app(), args.resume),
         "watch" if args.background => {
+            let outlook = hours::outlook(&settings, false, Clock::now());
             if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
-                return Err(Error::other(NOTHING_TO_WATCH));
+                let outlook = outlook.ok_or_else(|| Error::other(NOTHING_TO_WATCH))?;
+                background::start(&paths::exe_dir(), &data)?;
+                println!("{outlook} Until then it waits near the clock. The window app takes over when you open it.");
+                return Ok(0);
             }
             background::start(&paths::exe_dir(), &data)?;
             println!("The server is looked after in the background until it is stopped: see the icon near the clock. The window app takes over when you open it.");

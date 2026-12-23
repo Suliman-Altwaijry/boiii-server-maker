@@ -225,6 +225,37 @@ pub fn keep_awake(on: bool) {
     }
 }
 
+/// Wakes this PC from sleep at a time, if Windows allows that: its power
+/// options have a setting for it, which is often off on battery. Dropping this
+/// calls it off.
+pub struct WakeTimer(isize);
+
+impl WakeTimer {
+    /// `time`: in seconds since 1970.
+    pub fn at(time: i64) -> Option<WakeTimer> {
+        use windows_sys::Win32::System::Threading::{CreateWaitableTimerW, SetWaitableTimer};
+        // Windows counts in steps of 100 nanoseconds since 1601.
+        let due = time.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+        // SAFETY: a timer without a name, which nobody else has.
+        unsafe {
+            let timer = CreateWaitableTimerW(std::ptr::null(), 1, std::ptr::null());
+            if timer.is_null() {
+                return None;
+            }
+            let timer = WakeTimer(timer as isize);
+            let set = SetWaitableTimer(timer.0 as _, &due, 0, None, std::ptr::null(), 1);
+            (set != 0).then_some(timer)
+        }
+    }
+}
+
+impl Drop for WakeTimer {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this value's own.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+    }
+}
+
 /// Asks a program to close, as a click on the X of its window does. False if
 /// it has no window.
 pub fn ask_to_close(pid: u32) -> bool {
@@ -272,6 +303,13 @@ pub fn terminate(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_takes_an_alarm() {
+        let in_a_year = crate::autopilot::now() as i64 + 365 * 24 * 60 * 60;
+        assert!(WakeTimer::at(in_a_year).is_some());
+        assert!(WakeTimer::at(i64::MAX).is_none());
+    }
 
     #[test]
     fn same_file_sees_through_links() {

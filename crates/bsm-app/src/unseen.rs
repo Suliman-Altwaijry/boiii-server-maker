@@ -6,7 +6,7 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::icon::{needs_the_host, ServerIcon};
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, background, crash, public, scores, Error};
+use bsm_core::{autostart, background, crash, hours, public, scores, Error};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +19,8 @@ fn load(data: &Path) -> Env {
     Env::new(Settings::load(data), data.to_path_buf(), Vec::new())
 }
 
-/// Until the server is stopped or a window opens again. `resume`: Windows was
+/// Until the server is stopped or a window opens again; with opening hours it
+/// also waits while the server is closed. `resume`: Windows was
 /// started, and the server has to be started again first.
 pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Error> {
     let Some(duty) = background::on_duty(data) else { return Ok(1) };
@@ -44,7 +45,7 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         // A window that opens meanwhile waits, and then reads how it went.
         care.in_charge(data);
         icon.say("The server is starting");
-        note("--- Windows was started: starting the server ---");
+        note("--- Windows was started ---");
         if let Err(e) = bring_back(data, &|| icon.was_stopped(), &note) {
             note(&format!("ERROR: {e}"));
             // It tries once more, and says what is wrong. One that is open
@@ -78,9 +79,14 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         if env.settings.scoreboard && care.in_charge(data) {
             let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        if gone > 0 || !care.in_charge(data) {
+        let waits = hours::are_kept(&env.settings);
+        if icon.was_quit() && gone > 0 {
+            note("--- Quit near the clock: the server does not open by itself until this program is opened ---");
+            return false;
+        }
+        if (gone > 0 && !waits) || !care.in_charge(data) {
             icon.hide();
-            return gone < 10;
+            return gone < 10 || waits;
         }
 
         icon.look(&env, &status, &care.take_arrivals(), &errors.take(), false);

@@ -614,6 +614,7 @@ impl App {
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;
+                    self.leave_the_opening_hours();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Message::Done => {

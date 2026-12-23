@@ -4,11 +4,20 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
-use bsm_core::discord;
+use bsm_core::hours::{self, Clock};
+use bsm_core::{discord, server::State};
 use eframe::egui;
 
 const PAGE_HINT: &str = "This works while this window is open, and in the background when you close it and \
     keep the server running. Nothing here needs a restart of the server.";
+
+const HOURS_HINT: &str = "It starts by itself, public if it was public the last time. At closing time a game can \
+    be finished: the server stops once nobody is playing. If you start or stop it yourself, that counts until \
+    the next opening or closing time.";
+const WAITS_HINT: &str = "You can close this window: an icon near the clock waits for the opening.";
+const WAKE_HINT: &str = "From sleep, not when it is switched off. Windows may not allow it on battery.";
+const SIGN_IN_HINT: &str =
+    "After a restart of Windows nobody opens the server, because \"Start with Windows\" is off.";
 
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";
@@ -29,13 +38,69 @@ const CALL_HINT: &str = "A short message of its own when the server was empty, s
 
 const INVITE_HINT: &str = "Everybody in that channel then sees your address and the server password.";
 
+/// Every half hour, and the time that was set some other way.
+fn time_of_day(ui: &mut egui::Ui, enabled: bool, minutes: &mut u16, name: &str) {
+    let text = hours::time_text(*minutes);
+    if !enabled {
+        add_button(ui, false, egui::Button::new(text));
+        return;
+    }
+    let choice = egui::ComboBox::from_id_salt(name).width(90.0).selected_text(&text).show_ui(ui, |ui| {
+        for time in (0..hours::MINUTES_OF_A_DAY).step_by(30) {
+            ui.selectable_value(minutes, time, hours::time_text(time));
+        }
+    });
+    named(choice.response, &format!("{name} {text}"));
+}
+
 impl App {
     pub(crate) fn automation_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         icon_label(ui, icons::INFO, PAGE_HINT, 13.5, MUTED);
         ui.add_space(8.0);
-        card(ui, icons::CLOCK, "Schedule", |ui| self.schedule_card(ui));
+        card(ui, icons::CLOCK, "Opening hours", |ui| self.hours_card(ui, actions));
+        card(ui, icons::ROTATION, "Schedule", |ui| self.schedule_card(ui));
         card(ui, icons::ANNOUNCE, "Messages in the game", |ui| self.messages_card(ui));
         card(ui, icons::CHAT, "Discord", |ui| self.discord_card(ui, actions));
+    }
+
+    fn hours_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let runs = self.status.as_ref().is_some_and(|status| status.state != State::Stopped);
+        let s = &mut self.settings;
+        ui.horizontal(|ui| {
+            switch(ui, &mut s.opening_hours, "Open and close the server by itself");
+            ui.label("Open the server from");
+            time_of_day(ui, s.opening_hours, &mut s.opens_at, "Opens at");
+            ui.label("to");
+            time_of_day(ui, s.opening_hours, &mut s.closes_at, "Closes at");
+        });
+        if s.opening_hours {
+            ui.horizontal_wrapped(|ui| {
+                for (number, day) in hours::DAYS.iter().enumerate() {
+                    let on = s.open_days >> number & 1 == 1;
+                    if named(ui.selectable_label(on, &day[..3]), day).clicked() {
+                        s.open_days ^= 1 << number;
+                    }
+                }
+            });
+            match hours::outlook(s, runs, Clock::now()) {
+                Some(outlook) => icon_label(ui, icons::CLOCK, &outlook, 14.0, ACCENT),
+                None => icon_label(ui, icons::WARNING, "Choose at least one day.", 14.0, WARN),
+            };
+        }
+        muted(ui, HOURS_HINT);
+        if !s.opening_hours {
+            return;
+        }
+        muted(ui, WAITS_HINT);
+        ui.add_space(6.0);
+        switch_row(ui, &mut s.wake_pc, "Wake this PC for it", WAKE_HINT);
+        if !self.starts_with_windows {
+            ui.add_space(4.0);
+            icon_label(ui, icons::WARNING, SIGN_IN_HINT, 14.0, WARN);
+            if button(ui, icons::DONE, "Switch on \"Start with Windows\"").clicked() {
+                actions.push(Action::StartWithWindows(true));
+            }
+        }
     }
 
     fn schedule_card(&mut self, ui: &mut egui::Ui) {

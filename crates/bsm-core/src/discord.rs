@@ -71,6 +71,8 @@ pub struct Notice {
     pub players: u32,
     pub room: u32,
     pub names: Vec<String>,
+    /// When a server that is closed opens by itself, in seconds since 1970.
+    pub opens: Option<i64>,
     /// The command to join with; None if it is not to be shown.
     pub join: Option<String>,
 }
@@ -113,7 +115,9 @@ fn body(notice: &Notice, now: u64) -> Value {
             "description": if notice.online {
                 format!("The server is **online**, checked <t:{now}:R>.")
             } else {
-                format!("The server is **offline**, checked <t:{now}:R>.")
+                // Everybody sees it in the time of their own place.
+                let opens = notice.opens.map(|at| format!("\nIt opens at <t:{at}:t>, <t:{at}:R>."));
+                format!("The server is **offline**, checked <t:{now}:R>.{}", opens.unwrap_or_default())
             },
             "color": if notice.online { 0x4C_AF_50 } else { 0x9E_9E_9E },
             "fields": fields,
@@ -455,6 +459,7 @@ mod tests {
     #[test]
     fn the_message_shows_no_more_than_wanted() {
         let mut notice = Notice {
+            opens: None,
             online: true,
             server: "Ali's *server*".into(),
             map: "Shadows of Evil".into(),
@@ -473,6 +478,10 @@ mod tests {
         assert!(body(&notice, 5).to_string().contains("connect 1.2.3.4:27017"));
         notice.online = false;
         assert!(!body(&notice, 5).to_string().contains("connect"));
+        assert!(!body(&notice, 5).to_string().contains("opens"));
+        notice.opens = Some(1_800_000_000);
+        let text = body(&notice, 5).to_string();
+        assert!(text.contains("It opens at <t:1800000000:t>, <t:1800000000:R>."), "{text}");
     }
 
     /// A stand-in for Discord that gives these answers, one after another.

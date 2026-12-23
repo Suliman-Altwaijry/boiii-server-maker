@@ -1,6 +1,7 @@
 //! What a server can do by itself while somebody looks after it: a restart
 //! every night, a stop when nobody comes, and messages to the players.
 
+use crate::hours::{Clock, Hours};
 use crate::scores::date_text;
 use crate::settings::Settings;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,8 @@ pub struct Seen {
     pub outdated: bool,
     /// When the server was started, in seconds since 1970.
     pub started: u64,
+    /// The same, but of the first one if this one took over after a crash.
+    pub came_up: u64,
     /// The time now, in seconds since 1970, and what this PC's clock adds to it.
     pub time: u64,
     pub offset: i64,
@@ -33,7 +36,10 @@ pub enum Step {
     Restart,
     /// With the new version of its map, or of BOIII.
     Renew,
+    /// Nobody has come for a while.
     Stop,
+    /// The opening hours are over.
+    Close,
     Say(String),
 }
 
@@ -43,7 +49,13 @@ pub struct Autopilot {
     playing_since: Option<Instant>,
     said: Option<Instant>,
     message: usize,
+    /// The players know that it is closing time.
+    told: bool,
 }
+
+/// To those who still play then. The game may go on.
+pub const CLOSING: &str =
+    "It is closing time. Finish your game: the server closes when all of you have left.";
 
 impl Autopilot {
     /// What to do now, if anything.
@@ -52,17 +64,26 @@ impl Autopilot {
             *self = Autopilot { message: self.message, ..Autopilot::default() };
             return None;
         }
+        let clock = Clock { time: seen.time as i64, offset: seen.offset };
+        let over = Hours::of(s).is_some_and(|hours| hours.are_over(seen.came_up, clock));
         if seen.players > 0 {
             self.empty_since = None;
+            if over && !std::mem::replace(&mut self.told, over) {
+                return Some(Step::Say(CLOSING.into()));
+            }
             let since = *self.playing_since.get_or_insert(now);
             return self.next_message(s, since, now).map(Step::Say);
         }
-        (self.playing_since, self.said) = (None, None);
+        (self.playing_since, self.said, self.told) = (None, None, false);
         let empty = now.saturating_duration_since(*self.empty_since.get_or_insert(now));
         let minutes = u64::from(s.stop_when_empty);
         if minutes > 0 && empty >= Duration::from_secs(minutes * 60) {
             self.empty_since = None;
             return Some(Step::Stop);
+        }
+        if over && empty >= EMPTY_BEFORE_RESTART {
+            self.empty_since = None;
+            return Some(Step::Close);
         }
         if seen.outdated && empty >= EMPTY_BEFORE_RESTART {
             self.empty_since = None;
@@ -181,6 +202,7 @@ mod tests {
             players,
             outdated: false,
             started: started as u64,
+            came_up: started as u64,
             time: time as u64,
             offset: 0,
         }
@@ -274,6 +296,32 @@ mod tests {
         assert_eq!(pilot.look(&s, &seen(0, 1, 2), at(92)), None);
         let off = Settings::default();
         assert_eq!(pilot.look(&off, &seen(0, 1, 2), at(9000)), None);
+    }
+
+    #[test]
+    fn closes_when_the_last_player_has_left() {
+        // 2026-12-22 is a Tuesday.
+        let (opens_at, closes_at) = (18 * 60, 23 * 60);
+        let s = Settings { opening_hours: true, opens_at, closes_at, ..Settings::default() };
+        let mut pilot = Autopilot::default();
+        let start = Instant::now();
+        let mut look = |players: u32, came_up: i64, minute: i64| {
+            let time = MIDNIGHT + 22 * HOUR + minute * 60;
+            let started = MIDNIGHT + 23 * HOUR + 60; // after a crash, at 23:01
+            let seen = Seen { came_up: (MIDNIGHT + came_up * HOUR) as u64, ..seen(players, started, time) };
+            pilot.look(&s, &seen, start + Duration::from_secs(minute as u64 * 60))
+        };
+        assert_eq!(look(0, 18, 30), None);
+        assert_eq!(look(0, 18, 59), None, "22:59");
+        assert_eq!(look(2, 18, 61), Some(Step::Say(CLOSING.into())));
+        assert_eq!(look(2, 18, 62), None, "once");
+        assert_eq!(look(0, 18, 90), None);
+        assert_eq!(look(1, 18, 91), Some(Step::Say(CLOSING.into())), "somebody came back");
+        assert_eq!(look(0, 18, 92), None);
+        assert_eq!(look(0, 18, 93), Some(Step::Close));
+        // Started by hand at 23:00, or later.
+        assert_eq!(look(0, 23, 94), None);
+        assert_eq!(look(0, 23, 99), None);
     }
 
     #[test]

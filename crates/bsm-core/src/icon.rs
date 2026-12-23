@@ -2,6 +2,7 @@
 //! window, which can be behind others, and for the part in the background.
 
 use crate::caretaker::count_players;
+use crate::hours::{self, Clock};
 use crate::server::{self, Env, Mended, State, Status};
 use crate::settings::Settings;
 use crate::tray::{self, Tray, Voice, Wish};
@@ -25,6 +26,8 @@ struct Hands {
     log: Box<dyn Fn(&str) + Send + Sync>,
     /// Somebody has picked "Stop server".
     stopped: AtomicBool,
+    /// Somebody has picked "Quit".
+    quit: AtomicBool,
 }
 
 pub struct ServerIcon {
@@ -49,6 +52,7 @@ impl ServerIcon {
             open: Box::new(open),
             log: Box::new(log),
             stopped: AtomicBool::new(false),
+            quit: AtomicBool::new(false),
         };
         // What happened before is told by the window, or was told already.
         let mended = server::load_run(&hands.env()).and_then(|run| run.mended);
@@ -93,6 +97,11 @@ impl ServerIcon {
         self.hands.stopped.load(Ordering::Acquire)
     }
 
+    /// Nobody shall wait for the opening time any more.
+    pub fn was_quit(&self) -> bool {
+        self.hands.quit.load(Ordering::Acquire)
+    }
+
     /// Says how the server is, and what is new: who has `joined`, and what
     /// went wrong. Not while the user is looking at the window (`seen`), which
     /// says it too. Returns true if there was something to tell.
@@ -106,6 +115,9 @@ impl ServerIcon {
     ) -> bool {
         let state = describe(env, status, &mut self.map);
         self.say(&state);
+        if let Some(tray) = &self.tray {
+            tray.voice.is_closed(status.state == State::Stopped && hours::are_kept(&env.settings));
+        }
         let mended = server::load_run(env).and_then(|run| run.mended);
         let before = std::mem::replace(&mut self.mended, mended);
         let mut news = Vec::new();
@@ -139,7 +151,10 @@ fn describe(env: &Env, status: &Status, map: &mut (String, String)) -> String {
             format!("{}, {} of {} players", map.1, count_players(status), env.settings.max_players)
         }
         State::Starting => "The server is starting".into(),
-        State::Stopped => "The server is not running".into(),
+        State::Stopped => match hours::opens(&env.settings, Clock::now()) {
+            Some(when) => format!("The server is closed. It opens {when}"),
+            None => "The server is not running".into(),
+        },
     }
 }
 
@@ -165,6 +180,7 @@ impl Hands {
                     voice.tell(APP_TITLE, "The invite was not copied: another program uses the clipboard.");
                 }
             }
+            Wish::Quit => self.quit.store(true, Ordering::Release),
             Wish::Stop => {
                 let question = match count_players(&server::status(&env)) {
                     0 => None,

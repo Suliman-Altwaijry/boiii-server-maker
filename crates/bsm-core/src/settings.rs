@@ -87,6 +87,16 @@ pub struct Settings {
     pub restart_hour: u8,
     /// Stop the server after this many minutes without players. 0 = never.
     pub stop_when_empty: u16,
+    /// The server opens and closes by itself, see [`crate::hours`].
+    pub opening_hours: bool,
+    /// In minutes since midnight on this PC's clock. Closing is on the next
+    /// day if it is not later than opening.
+    pub opens_at: u16,
+    pub closes_at: u16,
+    /// One bit for each day of the week, Monday first.
+    pub open_days: u8,
+    /// Wake this PC from sleep for it.
+    pub wake_pc: bool,
     /// Messages shown to the players in turn, one per line.
     pub announcements: String,
     /// Minutes between two of them. 0 = none.
@@ -169,6 +179,11 @@ impl Settings {
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
             stop_when_empty: d.stop_when_empty,
+            opening_hours: d.opening_hours,
+            opens_at: d.opens_at,
+            closes_at: d.closes_at,
+            open_days: d.open_days,
+            wake_pc: d.wake_pc,
             announcements: d.announcements,
             announce_minutes: d.announce_minutes,
             guide_done: d.guide_done,
@@ -269,6 +284,11 @@ impl Default for Settings {
             daily_restart: false,
             restart_hour: 5,
             stop_when_empty: 0,
+            opening_hours: false,
+            opens_at: 18 * 60,
+            closes_at: 23 * 60,
+            open_days: crate::hours::EVERY_DAY,
+            wake_pc: true,
             announcements: String::new(),
             announce_minutes: 0,
             rules: crate::rules::Rules::default(),
@@ -403,6 +423,9 @@ impl Settings {
         }
         self.restart_hour = self.restart_hour.min(23);
         self.stop_when_empty = self.stop_when_empty.min(24 * 60);
+        self.opens_at %= crate::hours::MINUTES_OF_A_DAY;
+        self.closes_at %= crate::hours::MINUTES_OF_A_DAY;
+        self.open_days &= crate::hours::EVERY_DAY;
         self.announce_minutes = self.announce_minutes.min(24 * 60);
         // Anything else is dropped, so that nothing is ever sent elsewhere.
         self.discord_webhook = crate::discord::normalize(&self.discord_webhook).unwrap_or_default();
