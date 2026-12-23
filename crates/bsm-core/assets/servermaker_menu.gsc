@@ -16,8 +16,9 @@
 //   bsm_double_points 1 = double points, all game
 //   bsm_keep_perks    1 = players keep their perks when they go down
 //   bsm_scoreboard    1 = write each finished game to the game log for the scoreboard
-//   bsm_record        the best game on a map so far: map|round|players. Told by
-//                     Boiii Server Maker from its scoreboard while the server runs
+//   bsm_record        the best game on a map so far: map|round|players, with ~ for
+//                     a space. Told by Boiii Server Maker from its scoreboard
+//                     while the server runs
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
 //   bsm_give_back     1 = who drops out and joins again gets back what they had

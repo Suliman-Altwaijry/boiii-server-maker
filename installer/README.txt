@@ -226,6 +226,9 @@ Players       A welcome text; chat commands (!help, !round, !stats, !players,
               !give NAME POINTS, !stuck); a new game when everybody has left;
               removing players who do nothing for some minutes; and a vote
               for the next map: !map shows the maps, !map 3 votes for one.
+              Players can also vote a troublemaker out, if you allow it:
+              !kick NAME. More than half of the others have to agree, and
+              who has to go stays out for half an hour.
               When more than half agree, the game ends and that map comes
               next. The maps are those of your rotation, or without one all
               maps of the game on this PC. Whoever does not have a map's

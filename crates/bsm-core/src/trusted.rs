@@ -203,9 +203,10 @@ pub(crate) fn config_lines(s: &Settings) -> Result<Vec<String>> {
 }
 
 /// What the running server knows, and what it should. None: they are the same,
-/// there is no menu, or no server runs that would listen.
+/// nothing asks for it, or no server runs that would listen. The menu asks who
+/// may open it, and the vote against a player whom nobody can vote out.
 pub(crate) fn news(env: &Env) -> Option<(Vec<String>, Vec<String>)> {
-    if !env.settings.menu {
+    if !env.settings.menu && !env.settings.rules.kick_vote {
         return None;
     }
     let told = server::load_run(env).filter(|run| !run.menu.is_empty())?.menu;
@@ -213,7 +214,7 @@ pub(crate) fn news(env: &Env) -> Option<(Vec<String>, Vec<String>)> {
     (told != wanted).then_some((told, wanted))
 }
 
-/// Tells the running server who may open the menu now. False: it knows that,
+/// Tells the running server whom the host trusts now. False: it knows that,
 /// or none runs that would listen.
 pub fn tell(env: &Env) -> Result<bool> {
     let (Some((told, wanted)), Ok(console)) = (news(env), server::console(env)) else { return Ok(false) };

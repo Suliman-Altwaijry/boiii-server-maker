@@ -206,6 +206,9 @@ impl Caretaker {
         self.keep_the_menu_right(env, status, log);
         self.keep_the_event_right(env, status, log);
         self.look_for_records(env, status, server, log);
+        if let Some(news) = server::voted_out(env) {
+            log(&format!("--- {news} ---"));
+        }
         self.look_for_strangers(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
@@ -445,7 +448,8 @@ impl Caretaker {
         }
     }
 
-    /// Who may open the mod menu counts at once, without a restart.
+    /// Whom the host trusts counts at once, without a restart: for the mod
+    /// menu, and for the vote against a player.
     fn keep_the_menu_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
         let running = status.managed && status.state == State::Running;
         if !running || trusted::news(env).is_none() {
@@ -458,7 +462,11 @@ impl Caretaker {
         }
         self.menu_tried = Some(now);
         if trusted::tell(env).is_ok_and(|told| told) {
-            log(&format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings)));
+            log(&if env.settings.menu {
+                format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings))
+            } else {
+                "The server knows your changed list of trusted people now. Nobody can vote them out.".into()
+            });
         }
     }
 

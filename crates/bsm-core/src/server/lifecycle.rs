@@ -866,7 +866,11 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
         announced,
-        menu: if listens.menu { crate::trusted::config_lines(&env.settings)? } else { Vec::new() },
+        menu: if listens.menu || listens.rules {
+            crate::trusted::config_lines(&env.settings)?
+        } else {
+            Vec::new()
+        },
         listens,
         round: saved_round(env),
         mended: None,

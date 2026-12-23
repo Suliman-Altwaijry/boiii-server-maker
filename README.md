@@ -31,7 +31,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **One-click public server** | **Go public** starts the server, lets it through the Windows Firewall, opens the router's port (UPnP or NAT-PMP) and copies the invite. It asks before the first change, and says what to do when no way in can be opened. |
 | **Keeps running** | Starts the server again when it crashes or stops answering, also with the window closed, and, if you switch on **Start with Windows**, after a reboot. Says what happened when you come back. |
 | **5 to 8 players** | More than the game's four, with a script on the server. Players need no mod. |
-| **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands, a vote for the next map and more, all on the server. |
+| **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands, a vote for the next map, a vote against a troublemaker and more, all on the server. |
 | **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
 | **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. On the same drive the server uses the game's own files, so nothing is copied and the disk stays free. On a new PC, the Setup page shows the one step that comes next, with its button. Gets missing server files through Steam or SteamCMD. |
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
@@ -144,6 +144,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe players                                   # who is in the game
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe rules map_vote=on                          # players vote for the next map: !map
+.\bsm.exe rules kick_vote=on                         # players can vote somebody out: !kick NAME
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
 .\bsm.exe apply                                      # use changed settings in the running game, no restart
 .\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays

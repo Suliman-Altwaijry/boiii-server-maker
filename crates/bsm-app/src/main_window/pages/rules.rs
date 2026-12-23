@@ -13,6 +13,10 @@ const CHAT_HINT: &str = "Players type !help, !round, !stats, !players, !give NAM
 const VOTE_HINT: &str = "They type !map for the list and !map 3 to vote. When more than half agree, the game ends and \
     that map comes next. The list has the maps of your rotation; without a rotation, every map of the game on this PC.";
 
+const KICK_HINT: &str = "They type !kick NAME, also while you are away. From three players on, more than half of the \
+    others have to agree. Who is voted out stays out for half an hour. It does not work against people whom you \
+    let into the mod menu by their ID.";
+
 /// Quick picks next to the start round.
 const START_ROUNDS: [u8; 6] = [1, 5, 10, 15, 20, 30];
 
@@ -100,6 +104,7 @@ impl App {
             ui.add_space(4.0);
             switch_row(ui, &mut rules.chat_commands, "Chat commands", CHAT_HINT);
             switch_row(ui, &mut rules.map_vote, "Players vote for the next map", VOTE_HINT);
+            switch_row(ui, &mut rules.kick_vote, "Players can vote somebody out", KICK_HINT);
             let hint = "Starts over in round 1, so nobody joins a half-finished game.";
             switch_row(ui, &mut rules.fresh_game, "New game when everybody has left", hint);
             ui.horizontal(|ui| {

@@ -15,12 +15,16 @@
 //   bsm_join_at_once   1 = who joins a running game plays at once
 //   bsm_catch_up       1 = who joins later gets points for the rounds missed
 //   bsm_chat           1 = chat commands for players (!help)
-//   bsm_record         the best game on a map so far, for !round: map|round|players
+//   bsm_record         the best game on a map so far, for !round: map|round|players,
+//                      with ~ for a space
 //   bsm_map_vote       1 = players vote for the next map (!map)
 //   bsm_vote_maps      how many maps they can vote for
 //   bsm_vote_1 ...     those maps: name and title with a | between
 //   bsm_vote_by_tool   1 = the server cannot change the map by itself, so
 //                      Boiii Server Maker is told and does it
+//   bsm_kick_vote      1 = players can vote somebody out (!kick)
+//   bsm_trusted        how many people the host trusts, whom nobody can vote out:
+//   bsm_trusted_1 ...  their ids, each in all the ways the game may write it
 //   bsm_fresh_game     1 = start over when everybody has left
 //   bsm_afk_minutes    remove players who do nothing for that long; 0 = never
 //   bsm_welcome        text for players who join
@@ -44,6 +48,7 @@ autoexec function main()
     level.bsm_set = GetDvarString("bsm_set");
     level.bsm_set_upgraded = GetDvarInt("bsm_set_upgraded") != 0;
     level.bsm_order = [];
+    level.bsm_out = [];
     bsm_read_maps();
 
     level thread bsm_on_connect();
@@ -574,6 +579,14 @@ bsm_on_connect()
 bsm_player()
 {
     self endon("disconnect");
+    self.bsm_since = GetTime();
+    out = level.bsm_out[self bsm_key()];
+    if (isdefined(out) && GetTime() < out)
+    {
+        wait 1;
+        Kick(self GetEntityNumber());
+        return;
+    }
     self.bsm_played = false;
     self thread bsm_chat();
     self thread bsm_box_watch();
@@ -607,6 +620,10 @@ bsm_first_spawn()
     if (GetDvarInt("bsm_chat") != 0)
     {
         self iprintln("Type ^3!help^7 in the chat for the commands of this server");
+    }
+    else if (GetDvarInt("bsm_kick_vote") != 0)
+    {
+        self iprintln("Type ^3!kick^7 in the chat to vote somebody out");
     }
     if (level.bsm_maps.size > 1)
     {
@@ -724,6 +741,11 @@ bsm_chat()
             self bsm_vote(words);
             continue;
         }
+        if (words[0] == "!kick" && GetDvarInt("bsm_kick_vote") != 0)
+        {
+            self bsm_vote_out(words);
+            continue;
+        }
         if (GetDvarInt("bsm_chat") == 0)
         {
             continue;
@@ -740,13 +762,22 @@ bsm_chat()
                 {
                     self iprintln("^3!map^7  choose another map together");
                 }
+                if (GetDvarInt("bsm_kick_vote") != 0)
+                {
+                    self iprintln("^3!kick^7 NAME  vote somebody out");
+                }
                 break;
             case "!round":
                 self iprintln("Round " + level.round_number + ", " + bsm_zombies_left() + " zombies left");
                 record = StrTok(GetDvarString("bsm_record"), "|");
                 if (record.size > 2 && record[0] == level.script)
                 {
-                    self iprintln("Record on this map: ^3round " + record[1] + "^7 by " + record[2]);
+                    text = "Record on this map: ^3round " + record[1] + "^7 by";
+                    foreach (word in StrTok(record[2], "~"))
+                    {
+                        text = text + " " + word;
+                    }
+                    self iprintln(text);
                 }
                 break;
             case "!stats":
@@ -904,6 +935,158 @@ bsm_change_map(map)
         SetDvar("sv_maprotationcurrent", "gametype zclassic map " + map.name + " " + GetDvarString("sv_maprotationcurrent"));
     }
     level notify("end_game");
+}
+
+// "!kick" shows who is here, "!kick rook" and "!kick 3" vote against one. Who
+// has more than half of the others against them has to go.
+bsm_vote_out(words)
+{
+    players = GetPlayers();
+    if (players.size < 3)
+    {
+        self iprintln("It takes three players to vote somebody out");
+        return;
+    }
+    if (words.size < 2)
+    {
+        self iprintln("Vote somebody out by the number, for example ^3!kick " + (players[0] GetEntityNumber() + 1) + "^7:");
+        line = "";
+        for (i = 0; i < players.size; i++)
+        {
+            line = line + "^3" + (players[i] GetEntityNumber() + 1) + "^7 " + players[i].name + "   ";
+            if (i % 4 == 3 || i == players.size - 1)
+            {
+                self iprintln(line);
+                line = "";
+            }
+        }
+        return;
+    }
+    who = bsm_find_player(words);
+    if (!isdefined(who))
+    {
+        self iprintln("Who is that? ^3!kick^7 shows the numbers of all players");
+        return;
+    }
+    if (who == self)
+    {
+        self iprintln("You cannot vote against yourself");
+        return;
+    }
+    if (who bsm_is_trusted())
+    {
+        self iprintln(who.name + " cannot be voted out");
+        return;
+    }
+    // Two who come together must not throw out whoever was here before.
+    if (GetTime() - self.bsm_since < 120000)
+    {
+        self iprintln("You can vote once you have been here for two minutes");
+        return;
+    }
+    if (isdefined(who.bsm_leaving))
+    {
+        return;
+    }
+    self.bsm_against = who bsm_key();
+    self.bsm_against_time = GetTime();
+    votes = 0;
+    names = "";
+    foreach (player in players)
+    {
+        // A vote counts for two minutes.
+        if (player != who && isdefined(player.bsm_against) && player.bsm_against == self.bsm_against && GetTime() - player.bsm_against_time < 120000)
+        {
+            votes++;
+            if (names != "")
+            {
+                names = names + ", ";
+            }
+            names = names + player.name;
+        }
+    }
+    needed = Int((players.size - 1) / 2) + 1;
+    if (votes < needed)
+    {
+        bsm_tell_all(self.name + " wants ^3" + who.name + "^7 to leave (" + votes + " of " + needed + " votes)");
+        bsm_tell_all("Type ^3!kick " + (who GetEntityNumber() + 1) + "^7 in the chat to agree");
+        return;
+    }
+    // Boiii Server Maker tells the host.
+    writefile("servermaker/voted_out.txt", who.name + "\n" + names);
+    who thread bsm_voted_out();
+}
+
+bsm_voted_out()
+{
+    self endon("disconnect");
+    self.bsm_leaving = true;
+    // For half an hour, or until the next map.
+    level.bsm_out[self bsm_key()] = GetTime() + 1800000;
+    bsm_tell_all(self.name + " was voted out");
+    self iprintlnbold("The others have voted you out");
+    wait 2;
+    Kick(self GetEntityNumber());
+}
+
+// By the number that "!kick" shows, the whole name, or a part that only one has.
+bsm_find_player(words)
+{
+    wanted = words[1];
+    for (i = 2; i < words.size; i++)
+    {
+        wanted = wanted + " " + words[i];
+    }
+    found = undefined;
+    count = 0;
+    foreach (player in GetPlayers())
+    {
+        name = ToLower(player.name);
+        if (name == wanted || "" + (player GetEntityNumber() + 1) == wanted)
+        {
+            return player;
+        }
+        if (IsSubStr(name, wanted))
+        {
+            found = player;
+            count++;
+        }
+    }
+    if (count == 1)
+    {
+        return found;
+    }
+    return undefined;
+}
+
+// Tells players apart, also when they leave and come back.
+bsm_key()
+{
+    id = self GetXuid();
+    if (!isdefined(id) || "" + id == "0")
+    {
+        return "name " + ToLower(self.name);
+    }
+    return ToLower("" + id);
+}
+
+bsm_is_trusted()
+{
+    id = self bsm_key();
+    other = ToLower("" + self GetXuid(1));
+    count = GetDvarInt("bsm_trusted");
+    for (i = 1; i <= count; i++)
+    {
+        forms = StrTok(GetDvarString("bsm_trusted_" + i), "|");
+        foreach (form in forms)
+        {
+            if (form == id || form == other)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bsm_give_points(words)

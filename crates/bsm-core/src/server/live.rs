@@ -202,8 +202,8 @@ fn change(env: &Env, after: impl Fn(&Running) -> Settings) -> Result<Vec<String>
     if titles.is_empty() {
         return Ok(titles);
     }
-    if after.menu {
-        // Before the menu is there for everybody.
+    if after.menu || after.rules.kick_vote {
+        // Before the menu is there for everybody, or a vote against anybody.
         crate::trusted::tell(env)?;
     }
     let found = if after.rules.map_vote { env.content() } else { Default::default() };

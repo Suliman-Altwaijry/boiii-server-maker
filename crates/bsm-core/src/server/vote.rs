@@ -61,6 +61,19 @@ pub(super) fn take_answer(env: &Env) -> Option<String> {
     Some(answer.trim().to_string()).filter(|name| valid_map(name))
 }
 
+/// Whom the players have voted out, and who they were, once:
+/// `Rook was voted out by Nova, Moth`.
+pub fn voted_out(env: &Env) -> Option<String> {
+    let file = crate::saves::dir(&env.server_dir).join("voted_out.txt");
+    let text = fsutil::read(&file).ok()?;
+    let _ = fs::remove_file(&file);
+    let text = String::from_utf8_lossy(&text);
+    // Names of players, who can call themselves anything.
+    let mut lines = text.lines().map(content::clean_title).filter(|line| !line.trim().is_empty());
+    let (who, by) = (lines.next()?, lines.next()?);
+    Some(format!("{} was voted out by {}", who.trim(), by.trim()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +119,21 @@ mod tests {
             "{rotation}"
         );
         assert!(lines("zm_town", &[], true).contains("vote_maps \"0\""), "the server cannot leave it");
+    }
+
+    #[test]
+    fn the_host_reads_once_who_was_voted_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut env = Env::new(Settings::default(), folder.path().join("data"), Vec::new());
+        env.server_dir = folder.path().join("server");
+        assert_eq!(voted_out(&env), None);
+        let dir = crate::saves::dir(&env.server_dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("voted_out.txt"), "^1Rook\nNova, Moth").unwrap();
+        assert_eq!(voted_out(&env).as_deref(), Some("Rook was voted out by Nova, Moth"));
+        assert_eq!(voted_out(&env), None);
+        fs::write(dir.join("voted_out.txt"), "Rook").unwrap();
+        assert_eq!(voted_out(&env), None, "not written to its end");
     }
 
     #[test]

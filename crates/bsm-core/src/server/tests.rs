@@ -586,6 +586,13 @@ fn only_a_public_server_is_in_the_server_list() {
     assert!(text.contains(&only_nova.join("\n")) && !text.contains("bsm_menu_only \"0\""));
     note_menu(&env, &everybody, &everybody).unwrap();
     assert_eq!(load_run(&env).unwrap().menu, only_nova, "another start of the server meanwhile");
+    // The vote against a player asks for the list too, also without the menu.
+    for (menu, kick_vote) in [(true, false), (false, true), (false, false)] {
+        let mut settings = Settings { menu, ..env.settings.clone() };
+        settings.rules.kick_vote = kick_vote;
+        let same = Env::new(settings, env.data_dir.clone(), Vec::new());
+        assert_eq!(crate::trusted::news(&same).is_some(), menu || kick_vote, "{menu} {kick_vote}");
+    }
     // One that an older version started said nothing about it, and was announced.
     let old = serde_json::to_string(&run(false)).unwrap().replace(",\"announced\":false", "");
     fs::write(env.run_file(), old).unwrap();

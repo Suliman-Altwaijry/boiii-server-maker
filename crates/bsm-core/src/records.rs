@@ -30,11 +30,15 @@ fn round_by(game: &Game) -> String {
     }
 }
 
-/// What the script reads: `zm_zod|31|Nova and Moth`. Empty if nobody has
-/// finished a game on this map yet.
+/// What the script reads: `zm_zod|31|Nova~and~Moth`. Empty if nobody has
+/// finished a game on this map yet. The remote console loses what holds a text
+/// with spaces together, so a ~ stands for a space, as in [`crate::trusted`].
 fn to_beat(games: &[Game], map: &str) -> String {
     let Some(best) = best_on(games, map) else { return String::new() };
     clean_message(&format!("{map}|{}|{}", best.round, who(best).replace('|', "")))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("~")
 }
 
 /// `Round 31 on Shadows of Evil, a new record (before: round 24)`
@@ -115,7 +119,7 @@ impl Watch {
         let text = to_beat(&self.games, map);
         let known = self.told.as_ref().filter(|(told, _)| *told == server).map(|(_, text)| text.as_str());
         // The script minds the map, so an old record does no harm.
-        (!text.is_empty() && known != Some(text.as_str())).then(|| format!("set bsm_record \"{text}\""))
+        (!text.is_empty() && known != Some(text.as_str())).then(|| format!("set bsm_record {text}"))
     }
 
     pub(crate) fn has_told(&mut self, server: (u32, u64), map: &str) {
@@ -150,7 +154,7 @@ mod tests {
             game("4", "zm_town", 40, &[("Moth", 900)]),
             game("5", "zm_moon", 0, &[]),
         ];
-        assert_eq!(to_beat(&games, "zm_zod"), "zm_zod|31|Nova and abquit", "nothing that ends the text");
+        assert_eq!(to_beat(&games, "zm_zod"), "zm_zod|31|Nova~and~abquit", "nothing that ends the text");
         assert_eq!(to_beat(&games, "zm_town"), "zm_town|40|Moth");
         assert_eq!(to_beat(&games, "zm_moon"), "", "no round was played");
         assert_eq!(to_beat(&games[4..], "zm_zod"), "");
@@ -198,7 +202,7 @@ mod tests {
     fn a_server_is_told_once() {
         let mut watch = Watch { games: vec![game("1", "zm_zod", 24, &[("Moth", 300)])], ..Watch::default() };
         let (one, next) = ((1, 1), (2, 2));
-        assert_eq!(watch.news_for(one, "zm_zod").as_deref(), Some("set bsm_record \"zm_zod|24|Moth\""));
+        assert_eq!(watch.news_for(one, "zm_zod").as_deref(), Some("set bsm_record zm_zod|24|Moth"));
         watch.has_told(one, "zm_zod");
         assert_eq!(watch.news_for(one, "zm_zod"), None);
         assert_eq!(watch.news_for(one, "zm_moon"), None, "there is none to beat");
