@@ -39,6 +39,7 @@ pub mod public;
 pub mod rcon;
 pub(crate) mod renewal;
 pub mod report;
+pub mod room;
 pub mod router;
 pub mod rules;
 pub mod saves;

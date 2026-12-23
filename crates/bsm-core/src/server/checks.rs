@@ -272,6 +272,9 @@ pub fn checks(env: &Env) -> Vec<Check> {
     } else {
         Check { name: "BOIII data", state: Ok, detail: env.boiii_dir.join("data").display().to_string() }
     });
+    if let Some(little) = crate::room::little(env).filter(|_| env.has_server_files()) {
+        out.push(Check { name: "Free space", state: Missing, detail: little });
+    }
     out
 }
 

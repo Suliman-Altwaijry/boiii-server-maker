@@ -16,7 +16,7 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -92,6 +92,7 @@ pub struct Caretaker {
     versions: newer::Watch,
     departures: departures::Watch,
     visits: Visits,
+    room: room::Watch,
     /// Who joined since somebody asked.
     arrived: Vec<String>,
     /// The list of players could not be read when somebody had come.
@@ -158,6 +159,11 @@ impl Caretaker {
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
         self.see_who_left(env, log);
+        if status.state != State::Stopped {
+            if let Some(little) = self.room.look(env, Instant::now()) {
+                log(&format!("ERROR: {little}"));
+            }
+        }
         // A finished game moves a rotation with workshop maps on.
         if server::game_ended(env) {
             next_map(env, log);

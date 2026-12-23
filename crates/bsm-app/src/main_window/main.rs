@@ -201,6 +201,8 @@ struct App {
     on_disk: Settings,
     /// What is wrong with the settings file, if it cannot be read.
     damage: Option<String>,
+    /// A drive that the server writes to is nearly full.
+    little_room: Option<String>,
     /// The settings were changed elsewhere, so the maps and mods may be others.
     look_again: bool,
     /// Why the edited settings cannot be saved yet, shown under the page.
@@ -347,6 +349,7 @@ impl App {
             icon: Arc::new(Mutex::new(ServerIcon::new(&data, show_window, note))),
             on_disk: settings.clone(),
             damage: None,
+            little_room: None,
             look_again: false,
             saved: settings.clone(),
             settings,

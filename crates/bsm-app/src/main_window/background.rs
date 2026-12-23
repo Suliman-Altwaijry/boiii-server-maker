@@ -22,7 +22,8 @@ use bsm_core::steam::ServerTool;
 use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
+    antivirus, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update, Error,
+    APP_TITLE,
 };
 use eframe::egui;
 use std::cell::RefCell;
@@ -101,6 +102,8 @@ pub enum Message {
     SettingsFile,
     /// What is wrong with it, if it cannot be read.
     Damage(Option<String>),
+    /// What to say about a drive that is nearly full.
+    Room(Option<String>),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
@@ -180,6 +183,7 @@ impl App {
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
+        let mut last_little = None;
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
@@ -237,6 +241,11 @@ impl App {
                 told_damage = damage.clone();
             }
             last_damage = damage;
+            let little = room::little(&env).filter(|_| env.has_server_files());
+            if little != last_little {
+                let _ = tx.send(Message::Room(little.clone()));
+                last_little = little;
+            }
 
             let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
                 let started = proc::since_1970(process.created);
@@ -600,6 +609,7 @@ impl App {
                 }
                 Message::SettingsFile => self.follow_file(),
                 Message::Damage(damage) => self.damage = damage,
+                Message::Room(little) => self.little_room = little,
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;
