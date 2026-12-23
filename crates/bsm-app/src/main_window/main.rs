@@ -312,6 +312,8 @@ struct App {
 
     net_findings: Option<Vec<(Level, String)>>,
     net_check_running: bool,
+    lag_findings: Option<Vec<(Level, String)>>,
+    lag_check_running: bool,
     /// Map name -> picture file (`None` while there is none, or none yet).
     pictures: HashMap<String, Option<PathBuf>>,
     /// The map gallery, while it is open, and what is searched in it.
@@ -439,6 +441,8 @@ impl App {
             toast: None,
             net_findings: None,
             net_check_running: false,
+            lag_findings: None,
+            lag_check_running: false,
             pictures: HashMap::new(),
             picker: None,
             map_search: String::new(),
@@ -688,6 +692,7 @@ impl App {
             autostart::ACTION | autostart::IN_THE_WINDOW => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
+            "lag" => Action::LagCheck,
             "favorite" => Action::Favorite,
             "report" => Action::Report,
             _ => return,

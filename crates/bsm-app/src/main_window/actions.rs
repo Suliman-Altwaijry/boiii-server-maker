@@ -15,7 +15,7 @@ use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autostart, discord, game, joining, net, netcheck, paths, phone, public, report, saves, script_mods,
+    autostart, discord, game, joining, lag, net, netcheck, paths, phone, public, report, saves, script_mods,
     steam, steamcmd, update, Error,
 };
 use eframe::egui;
@@ -106,6 +106,8 @@ pub enum Action {
     /// Write the settings again over a file that cannot be read.
     MendSettings,
     NetCheck,
+    /// Look for the reason why the game lags.
+    LagCheck,
     /// Put what a helper needs to know on the clipboard.
     Report,
     /// Put text on the clipboard; the label names it in the toast ("Log copied").
@@ -345,6 +347,16 @@ impl App {
                     let kept_out = report.tunnel.is_none() && report.firewall.keeps_players_out();
                     let _ = tx.send(Message::KeptOut(kept_out));
                     let _ = tx.send(Message::NetFindings(netcheck::findings(&report)));
+                    Ok(())
+                });
+            }
+            Action::LagCheck => {
+                self.lag_findings = None;
+                self.lag_check_running = true;
+                self.run_job(ctx, "Lag check", |env, log, tx| {
+                    let findings = lag::look(env, log)?;
+                    log(&netcheck::format_findings(&findings));
+                    let _ = tx.send(Message::LagFindings(findings));
                     Ok(())
                 });
             }

@@ -6,9 +6,10 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, GetPriorityClass, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
-    SetPriorityClass, TerminateProcess, WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS,
-    NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
+    GetExitCodeProcess, GetPriorityClass, GetProcessTimes, GetSystemTimes, OpenProcess,
+    QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess, WaitForSingleObject,
+    ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
 };
 
 const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -127,6 +128,79 @@ pub fn go_first(pid: u32, first: bool) -> bool {
         CloseHandle(h);
         done
     }
+}
+
+/// The processor time that a process has used since its start.
+#[derive(Debug, Clone)]
+pub struct Used {
+    pub pid: u32,
+    /// Its file name.
+    pub name: String,
+    pub created: u64,
+    /// In steps of 100 nanoseconds.
+    pub time: u64,
+}
+
+/// Of every process that Windows lets us ask.
+pub fn time_used() -> Vec<Used> {
+    let ask = |p: Listed| {
+        let mut t = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+        // SAFETY: four places for the four times; the handle is closed.
+        let ok = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid);
+            if h.is_null() {
+                return None;
+            }
+            let [c, e, k, u] = &mut t;
+            let ok = GetProcessTimes(h, c, e, k, u);
+            CloseHandle(h);
+            ok != 0
+        };
+        let [created, _, kernel, user] = t.map(number);
+        ok.then_some(Used { pid: p.pid, name: p.name, created, time: kernel + user })
+    };
+    all().into_iter().filter_map(ask).collect()
+}
+
+fn number(time: FILETIME) -> u64 {
+    (time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64
+}
+
+/// How long all cores together had nothing to do, and how long there were.
+pub fn system_times() -> Option<(u64, u64)> {
+    let mut t = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 3];
+    let [i, k, u] = &mut t;
+    // SAFETY: three places for the three times.
+    let ok = unsafe { GetSystemTimes(i, k, u) };
+    // The time of the kernel includes the idle one.
+    let [idle, kernel, user] = t.map(number);
+    (ok != 0).then_some((idle, kernel + user))
+}
+
+/// How much of the processor was in use between two of those, in percent.
+pub fn busy_between(before: Option<(u64, u64)>, after: Option<(u64, u64)>) -> Option<u32> {
+    let ((idle, all), (idle_now, all_now)) = (before?, after?);
+    let all = all_now.checked_sub(all).filter(|all| *all > 0)?;
+    Some((100 - (idle_now.saturating_sub(idle) * 100 / all).min(100)) as u32)
+}
+
+/// Free memory and all of it, in megabytes.
+pub fn free_memory() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: only numbers, for which 0 is a value; Windows is told the size.
+    let mut memory: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut memory) };
+    (ok != 0).then_some((memory.ullAvailPhys >> 20, memory.ullTotalPhys >> 20))
+}
+
+/// Whether this PC runs on its battery.
+pub fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: only numbers, for which 0 is a value.
+    let mut power: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // 1: plugged in. 255: Windows does not know.
+    unsafe { GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0 }
 }
 
 /// A process' creation time as seconds since 1970.

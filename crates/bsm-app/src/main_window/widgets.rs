@@ -1,7 +1,9 @@
 //! Small building blocks shared by the pages: cards, buttons with icons,
 //! switches, chips.
 
+use crate::icons;
 use crate::theme::*;
+use bsm_core::netcheck::Level;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Align, Color32, FontId, Response, RichText, Rounding, Stroke};
 use std::ops::RangeInclusive;
@@ -248,6 +250,21 @@ pub fn muted(ui: &mut egui::Ui, text: &str) {
 /// The same at the end of a row, where text does not wrap by itself.
 pub fn muted_beside(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(MUTED).size(13.5)).wrap());
+}
+
+/// What a check has found, one below the other.
+pub fn findings_list(ui: &mut egui::Ui, findings: &[(Level, String)]) {
+    for (level, text) in findings {
+        let (icon, color, words) = match level {
+            Level::Good => (icons::DONE, GOOD, "Good"),
+            Level::Warn => (icons::WARNING, WARN, "Warning"),
+            Level::Info => (icons::INFO, MUTED, "Info"),
+        };
+        ui.horizontal_top(|ui| {
+            named(icon_label(ui, icon, "", 15.0, color), words);
+            ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
+        });
+    }
 }
 
 /// Workshop items can have very long titles.

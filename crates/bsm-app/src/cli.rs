@@ -12,9 +12,9 @@ use bsm_core::server::live::{self, in_words};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
-    phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd,
-    trusted, tunnel, update, visits, Error,
+    automation, autostart, changes, content, crash, discord, hours, lag, left_out, net, netcheck, newer,
+    paths, phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log,
+    steamcmd, trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -55,6 +55,8 @@ Boiii Server Maker - command line
   bsm test                   Test the running server: do changes reach the game at once,
                              do the scripts run, can games be saved, are players known
                              by their id? Best with somebody in the game.
+  bsm lag                    Why does it lag? Looks for five seconds at the server, this
+                             PC, the way to the internet and each player's ping
   bsm favorite               Add this server to the Favorites list of the game on this PC
   bsm restart                Stop the server and start it again, for changes that need
                              it. A public server stays public. Same options as start
@@ -1074,6 +1076,12 @@ fn run() -> Result<i32, Error> {
         }
         "test" => {
             let findings = server::probe::test_now(&Env::discover(settings), &log)?;
+            println!("{}", netcheck::format_findings(&findings).replace("\r\n", "\n"));
+            let well = findings.iter().all(|(level, _)| *level != netcheck::Level::Warn);
+            Ok(if well { 0 } else { 2 })
+        }
+        "lag" => {
+            let findings = lag::look(&Env::discover(settings), &log)?;
             println!("{}", netcheck::format_findings(&findings).replace("\r\n", "\n"));
             let well = findings.iter().all(|(level, _)| *level != netcheck::Level::Warn);
             Ok(if well { 0 } else { 2 })

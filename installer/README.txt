@@ -441,6 +441,7 @@ bsm.exe does the same from a terminal:
     bsm log --follow
     bsm update
     bsm test        (is everything well in the running server?)
+    bsm lag         (why does it lag? run it while it does)
     bsm report
     bsm players
     bsm kick 2

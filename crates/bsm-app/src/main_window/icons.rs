@@ -61,6 +61,7 @@ pub const SWAP: char = '\u{e8d4}'; // swap_horiz
 pub const MAIL: char = '\u{e158}'; // mail
 pub const KEY: char = '\u{e0da}'; // vpn_key
 pub const SHIELD: char = '\u{e8e8}'; // verified_user
+pub const SPEED: char = '\u{e9e4}'; // speed
 
 #[cfg(test)]
 mod tests {

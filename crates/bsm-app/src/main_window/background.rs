@@ -114,6 +114,7 @@ pub enum Message {
     Clipboard(String),
     /// Results of the network check.
     NetFindings(Vec<(Level, String)>),
+    LagFindings(Vec<(Level, String)>),
     /// A map picture was made (or could not be): map name and file.
     Picture(String, Option<PathBuf>),
     /// The scoreboard changed because a game finished.
@@ -602,6 +603,8 @@ impl App {
                             self.log.push(format!("BOIII's report about it: {}", report.display()));
                         }
                         self.last_state = Some(status.state);
+                        // They were about the server as it was.
+                        self.lag_findings = None;
                     }
                     self.status = Some(status);
                 }
@@ -678,6 +681,7 @@ impl App {
                     self.net_findings = Some(findings);
                     self.net_check_running = false;
                 }
+                Message::LagFindings(findings) => self.lag_findings = Some(findings),
                 Message::Picture(name, path) => {
                     self.pictures.insert(name, path);
                 }
@@ -700,6 +704,7 @@ impl App {
                     self.follow_file();
                     self.busy = None;
                     self.net_check_running = false;
+                    self.lag_check_running = false;
                 }
             }
         }

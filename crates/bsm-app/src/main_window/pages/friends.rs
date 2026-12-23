@@ -6,7 +6,7 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::joining;
 use bsm_core::net::{self, Addr, AddrKind};
-use bsm_core::netcheck::{self, Level};
+use bsm_core::netcheck;
 use bsm_core::{reached, tunnel};
 use eframe::egui::{self, RichText};
 
@@ -45,14 +45,6 @@ fn address_note(kind: AddrKind) -> String {
         AddrKind::Together(vpn) => format!("friends in your {} network", vpn.name()),
         AddrKind::Vpn => "address in a VPN, or shared by your provider".into(),
         AddrKind::Public => "public address of this PC".into(),
-    }
-}
-
-fn level_badge(level: Level) -> (char, egui::Color32, &'static str) {
-    match level {
-        Level::Good => (icons::DONE, GOOD, "Good"),
-        Level::Warn => (icons::WARNING, WARN, "Warning"),
-        Level::Info => (icons::INFO, MUTED, "Info"),
     }
 }
 
@@ -276,13 +268,7 @@ impl App {
 
         let Some(findings) = &self.net_findings else { return };
         ui.add_space(4.0);
-        for (level, text) in findings {
-            ui.horizontal_top(|ui| {
-                let (icon, color, words) = level_badge(*level);
-                named(icon_label(ui, icon, "", 15.0, color), words);
-                ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
-            });
-        }
+        findings_list(ui, findings);
         // While the server runs, a notice at the top has the button.
         if self.kept_out && !self.running() {
             self.let_friends_in_button(ui, actions);

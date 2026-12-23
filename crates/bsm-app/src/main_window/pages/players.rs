@@ -23,6 +23,8 @@ const NOBODY_AT_HOME: &str =
 const GIVE_BACK_HINT: &str = "Who drops out and joins the same game again has their points, weapons \
     and perks. Also on the Game rules page.";
 
+const LAG_HINT: &str = "Press it while it lags: it looks at the server, this PC, your line and each player.";
+
 /// Somebody who left longer ago, in seconds, is not shown any more.
 const LATELY: u64 = 3600;
 
@@ -113,6 +115,9 @@ impl App {
             icon_label(ui, icons::WARNING, departures::TOO_OFTEN, 14.0, WARN);
         }
         self.who_left(ui);
+        if self.running() {
+            self.lag_row(ui, actions);
+        }
         self.banned_list(ui, actions);
     }
 
@@ -161,6 +166,25 @@ impl App {
                 self.settings.rules.give_back = true;
                 self.toast_with_undo("From the next start, who drops out gets back what they had.", &before);
             }
+        }
+    }
+
+    fn lag_row(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            if button_if(ui, self.busy.is_none(), icons::SPEED, "Why does it lag?").clicked() {
+                actions.push(Action::LagCheck);
+            }
+            if self.lag_check_running {
+                ui.add(egui::Spinner::new());
+                muted(ui, "Looking for five seconds ...");
+            } else {
+                muted_beside(ui, LAG_HINT);
+            }
+        });
+        if let Some(findings) = &self.lag_findings {
+            ui.add_space(4.0);
+            findings_list(ui, findings);
         }
     }
 

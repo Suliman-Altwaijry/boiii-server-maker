@@ -6,7 +6,7 @@ use windows_sys::core::PWSTR;
 use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-    IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH,
+    IF_TYPE_IEEE80211, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, IP_ADAPTER_ADDRESSES_LH,
 };
 use windows_sys::Win32::NetworkManagement::Ndis::{
     IfOperStatusDown, IfOperStatusLowerLayerDown, IfOperStatusNotPresent,
@@ -59,6 +59,10 @@ impl Adapter {
             ("tailscale", Together::Tailscale),
         ];
         all.into_iter().find(|(name, _)| called.contains(name)).map(|(_, vpn)| vpn)
+    }
+
+    pub fn is_wifi(&self) -> bool {
+        self.kind == IF_TYPE_IEEE80211
     }
 
     /// Whether this address of it is one in a VPN.
