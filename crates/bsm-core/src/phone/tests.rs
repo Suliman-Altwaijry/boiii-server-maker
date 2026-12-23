@@ -2,6 +2,8 @@ use super::*;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
+mod in_a_browser;
+
 const KEY: &str = "00112233445566778899aabbccddeeff";
 
 /// An open page and a phone that knows the key.
