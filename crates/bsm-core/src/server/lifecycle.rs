@@ -703,6 +703,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     crate::game_crash::remove_old_reports(log);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
+    let _ = vote::take_answer(env);
     same_game_again(env);
     let arguments = launch_arguments(&env.settings, &sel);
     log(&format!("Starting: \"{}\" {arguments}", exe.display()));

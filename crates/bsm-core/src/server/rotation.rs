@@ -127,8 +127,21 @@ pub(super) fn first_that_starts(
 /// Number of maps in a rotation that this program drives. None if the game
 /// rotates by itself or there is no rotation.
 pub(super) fn rotation_length(env: &Env) -> Result<Option<usize>> {
+    Ok(tool_rotation(env)?.map(|maps| maps.len()))
+}
+
+/// The maps of a rotation that this program drives, by name.
+fn tool_rotation(env: &Env) -> Result<Option<Vec<String>>> {
     let sel = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id)?;
-    Ok(tool_rotates(&sel).then_some(1 + sel.more.len()))
+    Ok(tool_rotates(&sel).then(|| sel.all_maps().map(|m| m.name.clone()).collect()))
+}
+
+/// If the players voted for a map, the rotation goes on there.
+pub(super) fn follow_the_vote(env: &Env, maps: &[String], log: &dyn Fn(&str)) -> Result<()> {
+    let Some(name) = vote::take_answer(env) else { return Ok(()) };
+    let Some(index) = maps.iter().position(|map| *map == name) else { return Ok(()) };
+    log(&format!("The players voted for {name}."));
+    set_rotation_index(env, (index + maps.len() - 1) % maps.len())
 }
 
 /// Starts the stopped server on the next of so many maps.
@@ -143,11 +156,12 @@ pub(super) fn start_next_map(env: &Env, maps: usize, log: &dyn Fn(&str)) -> Resu
 /// server. Returns false (and does nothing) when the game rotates by itself
 /// or there is no rotation.
 pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
-    let Some(maps) = rotation_length(env)? else { return Ok(false) };
+    let Some(maps) = tool_rotation(env)? else { return Ok(false) };
     let _one = one_at_a_time(env);
     let before = load_run(env);
     stop_now(env, log)?;
-    let started = start_next_map(env, maps, log);
+    follow_the_vote(env, &maps, log)?;
+    let started = start_next_map(env, maps.len(), log);
     if let (Err(_), Some(before)) = (&started, &before) {
         // As after a crash: nobody stopped this server on purpose, so whoever
         // looks after it tries again in a moment.

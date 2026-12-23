@@ -79,6 +79,7 @@ mod seen;
 mod setup;
 #[cfg(test)]
 mod tests;
+mod vote;
 
 pub use checks::*;
 pub(crate) use config::own_scripts;

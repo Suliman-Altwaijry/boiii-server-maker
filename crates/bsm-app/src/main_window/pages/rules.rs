@@ -10,6 +10,8 @@ const PAGE_HINT: &str = "All of this runs on the server. Players need no mod and
     come from the map you play; new weapon models need a Workshop mod (see Mods).";
 
 const CHAT_HINT: &str = "Players type !help, !round, !stats, !players, !give NAME POINTS or !stuck.";
+const VOTE_HINT: &str = "They type !map for the list and !map 3 to vote. When more than half agree, the game ends and \
+    that map comes next. The list has the maps of your rotation; without a rotation, every map of the game on this PC.";
 
 /// Quick picks next to the start round.
 const START_ROUNDS: [u8; 6] = [1, 5, 10, 15, 20, 30];
@@ -95,6 +97,7 @@ impl App {
             named(ui.add(welcome), "Welcome text");
             ui.add_space(4.0);
             switch_row(ui, &mut rules.chat_commands, "Chat commands", CHAT_HINT);
+            switch_row(ui, &mut rules.map_vote, "Players vote for the next map", VOTE_HINT);
             let hint = "Starts over in round 1, so nobody joins a half-finished game.";
             switch_row(ui, &mut rules.fresh_game, "New game when everybody has left", hint);
             ui.horizontal(|ui| {

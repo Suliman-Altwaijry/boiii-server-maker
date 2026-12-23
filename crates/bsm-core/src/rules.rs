@@ -33,7 +33,7 @@ pub const BOX_CONTENTS: [Choice; 4] = [
 ];
 
 /// Every rule by its name in the settings file, for `bsm rules`.
-pub const HELP: [(&str, &str); 15] = [
+pub const HELP: [(&str, &str); 16] = [
     ("weapon_set", "weapons every player gets"),
     ("set_upgraded", "the weapons of the set are Pack-a-Punched"),
     ("box_contents", "what comes out of the mystery box"),
@@ -46,6 +46,7 @@ pub const HELP: [(&str, &str); 15] = [
     ("join_at_once", "who joins a running game plays at once"),
     ("catch_up", "who joins later gets points for the rounds missed"),
     ("chat_commands", "chat commands for players (!help)"),
+    ("map_vote", "players choose the next map together (!map)"),
     ("fresh_game", "start over when everybody has left"),
     ("afk_minutes", "remove players who do nothing for that long (0 = never)"),
     ("welcome", "text for players who join"),
@@ -81,6 +82,8 @@ pub struct Rules {
     pub catch_up: bool,
     /// Chat commands for players: `!help`, `!round`, `!give`, `!stuck` and others.
     pub chat_commands: bool,
+    /// Players vote for the next map in the chat: `!map`.
+    pub map_vote: bool,
     /// Start over in round 1 when everybody has left.
     pub fresh_game: bool,
     /// Remove players who do nothing for that many minutes. 0 = never.
@@ -193,6 +196,7 @@ impl Rules {
             ("bsm_join_at_once", on(self.join_at_once)),
             ("bsm_catch_up", on(self.catch_up)),
             ("bsm_chat", on(self.chat_commands)),
+            ("bsm_map_vote", on(self.map_vote)),
             ("bsm_fresh_game", on(self.fresh_game)),
             ("bsm_afk_minutes", self.afk_minutes.to_string()),
             ("bsm_welcome", self.welcome.clone()),
@@ -230,6 +234,7 @@ impl Rules {
             (self.join_at_once, "join at once"),
             (self.catch_up, "points for late joiners"),
             (self.chat_commands, "chat commands"),
+            (self.map_vote, "players vote for the map"),
             (self.fresh_game, "new game when empty"),
             (!self.welcome.is_empty(), "welcome text"),
         ] {
@@ -305,7 +310,7 @@ mod tests {
             assert!(SCRIPT.contains(&format!("//   {dvar} ")), "{dvar} is not explained");
             count += 1;
         }
-        assert_eq!(count, 15);
+        assert_eq!(count, 16);
         // Somebody could edit the settings file by hand.
         let bad = Rules { welcome: "x\" ; quit".into(), ..Rules::default() };
         assert!(bad.config_lines().is_err());

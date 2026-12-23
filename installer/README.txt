@@ -194,7 +194,12 @@ Game          Start in a later round, a counter of the zombies left, no limit
               players who come late.
 Players       A welcome text; chat commands (!help, !round, !stats, !players,
               !give NAME POINTS, !stuck); a new game when everybody has left;
-              removing players who do nothing for some minutes.
+              removing players who do nothing for some minutes; and a vote
+              for the next map: !map shows the maps, !map 3 votes for one.
+              When more than half agree, the game ends and that map comes
+              next. The maps are those of your rotation, or without one all
+              maps of the game on this PC. Whoever does not have a map's
+              add-on (DLC) cannot stay when it comes.
 
 Automation
 ----------

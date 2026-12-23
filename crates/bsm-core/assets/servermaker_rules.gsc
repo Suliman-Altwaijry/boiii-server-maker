@@ -15,6 +15,11 @@
 //   bsm_join_at_once   1 = who joins a running game plays at once
 //   bsm_catch_up       1 = who joins later gets points for the rounds missed
 //   bsm_chat           1 = chat commands for players (!help)
+//   bsm_map_vote       1 = players vote for the next map (!map)
+//   bsm_vote_maps      how many maps they can vote for
+//   bsm_vote_1 ...     those maps: name and title with a | between
+//   bsm_vote_by_tool   1 = the server cannot change the map by itself, so
+//                      Boiii Server Maker is told and does it
 //   bsm_fresh_game     1 = start over when everybody has left
 //   bsm_afk_minutes    remove players who do nothing for that long; 0 = never
 //   bsm_welcome        text for players who join
@@ -38,6 +43,11 @@ autoexec function main()
     level.bsm_set = GetDvarString("bsm_set");
     level.bsm_set_upgraded = GetDvarInt("bsm_set_upgraded") != 0;
     level.bsm_order = [];
+    level.bsm_maps = [];
+    if (GetDvarInt("bsm_map_vote") != 0)
+    {
+        bsm_read_maps();
+    }
 
     level thread bsm_on_connect();
     level thread bsm_prepare();
@@ -413,9 +423,9 @@ bsm_on_connect()
 bsm_player()
 {
     self endon("disconnect");
-    if (GetDvarInt("bsm_chat") != 0)
+    if (GetDvarInt("bsm_chat") != 0 || level.bsm_maps.size > 1)
     {
-        self thread bsm_chat();
+        self thread bsm_chat(GetDvarInt("bsm_chat") != 0);
     }
     if (GetDvarInt("bsm_box_upgraded") != 0)
     {
@@ -461,6 +471,10 @@ bsm_first_spawn()
     if (GetDvarInt("bsm_chat") != 0)
     {
         self iprintln("Type ^3!help^7 in the chat for the commands of this server");
+    }
+    if (level.bsm_maps.size > 1)
+    {
+        self iprintln("Type ^3!map^7 in the chat to vote for another map");
     }
     if (GetDvarInt("bsm_catch_up") != 0 && isdefined(level.round_number) && level.round_number > 2)
     {
@@ -553,7 +567,7 @@ bsm_afk(minutes)
 
 // --------------------------------------------------------------------- chat
 
-bsm_chat()
+bsm_chat(commands)
 {
     self endon("disconnect");
     for (;;)
@@ -568,6 +582,15 @@ bsm_chat()
         {
             continue;
         }
+        if (level.bsm_maps.size > 1 && (words[0] == "!map" || words[0] == "!maps" || words[0] == "!vote"))
+        {
+            self bsm_vote(words);
+            continue;
+        }
+        if (!commands)
+        {
+            continue;
+        }
         switch (words[0])
         {
             case "!help":
@@ -576,6 +599,10 @@ bsm_chat()
                 self iprintln("^3!players^7  who plays, and their points");
                 self iprintln("^3!give^7 NAME POINTS  give some of your points away");
                 self iprintln("^3!stuck^7  get free when you are stuck");
+                if (level.bsm_maps.size > 1)
+                {
+                    self iprintln("^3!map^7  choose another map together");
+                }
                 break;
             case "!round":
                 self iprintln("Round " + level.round_number + ", " + bsm_zombies_left() + " zombies left");
@@ -597,6 +624,139 @@ bsm_chat()
                 break;
         }
     }
+}
+
+bsm_read_maps()
+{
+    count = GetDvarInt("bsm_vote_maps");
+    for (i = 1; i <= count; i++)
+    {
+        parts = StrTok(GetDvarString("bsm_vote_" + i), "|");
+        if (parts.size == 2)
+        {
+            map = SpawnStruct();
+            map.name = parts[0];
+            map.title = parts[1];
+            level.bsm_maps[level.bsm_maps.size] = map;
+        }
+    }
+}
+
+// "!map" shows the maps, "!map 3" and "!map giant" vote for one.
+bsm_vote(words)
+{
+    if (isdefined(level.bsm_next_map))
+    {
+        self iprintln("The next map is ^3" + level.bsm_next_map.title);
+        return;
+    }
+    if (words.size < 2)
+    {
+        self thread bsm_show_maps();
+        return;
+    }
+    number = bsm_find_map(words);
+    if (!isdefined(number))
+    {
+        self iprintln("There is no such map. ^3!map^7 shows the list");
+        return;
+    }
+    map = level.bsm_maps[number - 1];
+    if (map.name == level.script)
+    {
+        self iprintln("You are on this map");
+        return;
+    }
+    self.bsm_vote = number;
+    self.bsm_vote_time = GetTime();
+    votes = 0;
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        // A vote counts for two minutes.
+        if (isdefined(player.bsm_vote) && player.bsm_vote == number && GetTime() - player.bsm_vote_time < 120000)
+        {
+            votes++;
+        }
+    }
+    needed = Int(players.size / 2) + 1;
+    if (votes >= needed)
+    {
+        level thread bsm_change_map(map);
+        return;
+    }
+    bsm_tell_all(self.name + " wants to play ^3" + map.title + "^7 (" + votes + " of " + needed + " votes)");
+    bsm_tell_all("Type ^3!map " + number + "^7 in the chat to agree");
+}
+
+bsm_find_map(words)
+{
+    number = Int(words[1]);
+    if (words.size == 2 && isdefined(number) && number >= 1 && number <= level.bsm_maps.size)
+    {
+        return number;
+    }
+    wanted = words[1];
+    for (i = 2; i < words.size; i++)
+    {
+        wanted = wanted + " " + words[i];
+    }
+    for (i = 0; i < level.bsm_maps.size; i++)
+    {
+        map = level.bsm_maps[i];
+        if (IsSubStr(ToLower(map.title), wanted) || IsSubStr(map.name, wanted))
+        {
+            return i + 1;
+        }
+    }
+    return undefined;
+}
+
+// Three in a line, and no more lines at once than the screen shows.
+bsm_show_maps()
+{
+    self endon("disconnect");
+    self notify("bsm_show_maps");
+    self endon("bsm_show_maps");
+    self iprintln("Vote for a map, for example ^3!map 2^7:");
+    line = "";
+    lines = 1;
+    for (i = 0; i < level.bsm_maps.size; i++)
+    {
+        line = line + "^3" + (i + 1) + "^7 " + level.bsm_maps[i].title + "   ";
+        if (i % 3 != 2 && i != level.bsm_maps.size - 1)
+        {
+            continue;
+        }
+        if (lines == 5)
+        {
+            wait 6;
+            lines = 0;
+        }
+        self iprintln(line);
+        lines++;
+        line = "";
+    }
+}
+
+bsm_change_map(map)
+{
+    level.bsm_next_map = map;
+    foreach (player in GetPlayers())
+    {
+        player iprintlnbold("The next map is ^3" + map.title + "^7. This game ends in 10 seconds");
+    }
+    wait 10;
+    if (GetDvarInt("bsm_vote_by_tool") != 0)
+    {
+        writefile("servermaker/next_map.txt", map.name);
+    }
+    else
+    {
+        // The rest of the rotation comes after it.
+        SetDvar("sv_maprotationcurrent", "gametype zclassic map " + map.name + " " + GetDvarString("sv_maprotationcurrent"));
+    }
+    level notify("end_game");
 }
 
 bsm_give_points(words)

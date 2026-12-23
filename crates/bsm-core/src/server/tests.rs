@@ -757,6 +757,36 @@ fn each_finished_game_is_reported_once_for_the_rotation() {
 }
 
 #[test]
+fn the_rotation_goes_on_where_the_players_want() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = Settings { server_dir: Some(tmp.path().join("server")), ..plain() };
+    let env = Env::new(settings, tmp.path().join("data"), Vec::new());
+    let answer = crate::saves::dir(&env.server_dir).join("next_map.txt");
+    fs::create_dir_all(answer.parent().unwrap()).unwrap();
+    let maps = ["zm_zod", "zm_factory", "zm_town"].map(String::from);
+    let next = |vote: Option<&str>| {
+        set_rotation_index(&env, 0).unwrap();
+        if let Some(vote) = vote {
+            fs::write(&answer, vote).unwrap();
+        }
+        follow_the_vote(&env, &maps, &|_| {}).unwrap();
+        assert!(!answer.exists(), "a vote counts once");
+        let mut went = String::new();
+        first_that_starts(rotation_index(&env), maps.len(), &|_| {}, |index| {
+            went = maps[index].clone();
+            Ok(())
+        })
+        .unwrap();
+        went
+    };
+    assert_eq!(next(None), "zm_factory");
+    assert_eq!(next(Some("zm_town")), "zm_town");
+    assert_eq!(next(Some("zm_zod\r\n")), "zm_zod");
+    assert_eq!(next(Some("zm_moon")), "zm_factory", "not in the rotation");
+    assert_eq!(next(Some("..\\evil; quit")), "zm_factory");
+}
+
+#[test]
 fn menu_script_is_complete_and_matches_the_config() {
     // Every dvar the config writes is read by the script, and the other way round.
     for dvar in [

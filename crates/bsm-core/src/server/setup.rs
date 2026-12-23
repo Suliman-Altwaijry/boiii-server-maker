@@ -401,7 +401,8 @@ pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<St
         // Without the script, the game has room for no more.
         settings.max_players = 4;
     }
-    let text = config_text(&settings, sel, &console_password, crate::public::is_announced(env))?;
+    let text = config_text(&settings, sel, &console_password, crate::public::is_announced(env))?
+        + &vote::config_lines(&env.content(), &settings);
     io_ctx(fs::create_dir_all(&zone), "create", &zone)?;
     let path = env.cfg_path();
     io_ctx(fs::write(&path, text), "write", &path)?;
