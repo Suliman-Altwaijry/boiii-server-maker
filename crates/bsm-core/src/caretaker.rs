@@ -19,8 +19,8 @@ use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
 use crate::{
-    boiii_version, content, crash, departures, event, fsutil, lag, lag_watch, net, proc, reached, room,
-    trusted, tunnel, vpn,
+    boiii_version, content, crash, departures, event, fsutil, lag, lag_watch, net, proc, reached, records,
+    room, trusted, tunnel, vpn,
 };
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -109,6 +109,7 @@ pub struct Caretaker {
     departures: departures::Watch,
     visits: Visits,
     room: room::Watch,
+    records: records::Watch,
     lag: lag_watch::Watch,
     phone: Phone,
     /// Who joined since somebody asked.
@@ -188,6 +189,7 @@ impl Caretaker {
             }
         }
         let (cared_for, started) = (self.watchdog.cares_for(run.as_ref()), run.is_some());
+        let server = run.as_ref().map(id);
         if self.repair(env, status, open, run, log) {
             return None;
         }
@@ -203,6 +205,7 @@ impl Caretaker {
         self.keep_the_list_right(env, status, log);
         self.keep_the_menu_right(env, status, log);
         self.keep_the_event_right(env, status, log);
+        self.look_for_records(env, status, server, log);
         self.look_for_strangers(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
@@ -254,12 +257,14 @@ impl Caretaker {
         if shown {
             let map = status.info.get("mapname").cloned().unwrap_or_default();
             if self.title.0 != map {
-                // Looks through all maps on the PC, so not each time.
-                let maps = Env::discover(env.settings.clone()).content().maps;
-                let title = maps.into_iter().find(|m| m.name == map).map_or(map.clone(), |m| m.title);
+                let title = title_of(env, &map);
                 self.title = (map, title);
             }
             let mut notice = notice(env, status, open, &self.names, &self.title.1);
+            if env.settings.scoreboard {
+                notice.last_game = self.records.last();
+                notice.record = self.records.on(&self.title.0).filter(|_| notice.online);
+            }
             notice.cut_off = notice.online && tunnel::trouble(env, status.port).is_some();
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
@@ -500,6 +505,28 @@ impl Caretaker {
             if let Err(e) = server::console(env).and_then(|console| console.say(&text)) {
                 log(&format!("The players were not told about it: {e}"));
             }
+        }
+    }
+
+    /// Says how a game went that has just ended, and tells the running server
+    /// which round is to beat.
+    fn look_for_records(&mut self, env: &Env, status: &Status, server: Option<Id>, log: &dyn Fn(&str)) {
+        if !env.settings.scoreboard {
+            return;
+        }
+        if let Some(news) = self.records.look(&env.data_dir, |map| title_of(env, map)) {
+            log(&format!("--- {news} ---"));
+        }
+        let running = status.managed && status.state == State::Running;
+        let (Some(id), Some(map)) = (server.filter(|_| running), status.info.get("mapname")) else { return };
+        let now = Instant::now();
+        if self.records.tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        let Some(command) = self.records.news_for(id, map) else { return };
+        self.records.tried = Some(now);
+        if server::console(env).and_then(|console| console.send(&command)).is_ok() {
+            self.records.has_told(id, map);
         }
     }
 
@@ -751,6 +778,12 @@ pub fn places(status: &Status, s: &Settings) -> u32 {
     status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into())
 }
 
+/// Looks through all maps on the PC, so not to be asked each time.
+fn title_of(env: &Env, map: &str) -> String {
+    let maps = Env::discover(env.settings.clone()).content().maps;
+    maps.into_iter().find(|m| m.name == map).map_or(map.to_string(), |m| m.title)
+}
+
 /// What Discord shows of the server.
 fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
     let s = &server::live::met(env);
@@ -772,6 +805,8 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         event: event::shown(&env.settings, Clock::now()),
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
         cut_off: false,
+        record: None,
+        last_game: None,
     }
 }
 

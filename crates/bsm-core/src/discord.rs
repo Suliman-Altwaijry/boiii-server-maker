@@ -9,6 +9,7 @@
 use crate::error::{Error, Result};
 use crate::event::Shown;
 use crate::fsutil;
+use crate::records::Last;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -80,6 +81,9 @@ pub struct Notice {
     pub cut_off: bool,
     /// An event of the server, now or the next one.
     pub event: Option<Shown>,
+    /// The best game on this map.
+    pub record: Option<String>,
+    pub last_game: Option<Last>,
 }
 
 /// Names of players may hold signs that Discord takes for formatting.
@@ -114,6 +118,9 @@ fn body(notice: &Notice, now: u64) -> Value {
             let names: Vec<String> = notice.names.iter().map(|n| plain(n)).collect();
             fields.push(json!({"name": "Playing now", "value": cut(names.join("\n"), 900)}));
         }
+        if let Some(record) = &notice.record {
+            fields.push(json!({"name": "Record on this map", "value": cut(plain(record), 300)}));
+        }
         if let Some(join) = notice.join.as_ref().filter(|_| !notice.cut_off) {
             // In a code block, so nothing in it is formatting.
             let join = join.replace('`', "'");
@@ -121,6 +128,10 @@ fn body(notice: &Notice, now: u64) -> Value {
                 json!({"name": "Join (BOIII console)", "value": format!("```\n{}\n```", cut(join, 300))}),
             );
         }
+    }
+    if let Some(last) = &notice.last_game {
+        let text = format!("{}, <t:{}:R>\n{}", plain(&last.round), last.when, cut(plain(&last.kills), 700));
+        fields.push(json!({"name": "Last game", "value": text.trim_end()}));
     }
     json!({
         "embeds": [{
@@ -489,7 +500,20 @@ mod tests {
             join: None,
             cut_off: false,
             event: Some(Shown { gifts: "double points".into(), on: false, time: 1_800_000_000 }),
+            record: Some("Round 31 by Nova".into()),
+            last_game: Some(Last {
+                round: "Round 9 on *Moon*".into(),
+                kills: "Nova 5 kills".into(),
+                when: 7,
+            }),
         };
+        let text = body(&notice, 5).to_string();
+        assert!(text.contains(r#""Record on this map","value":"Round 31 by Nova""#), "{text}");
+        assert!(
+            text.contains(r#""Last game","value":"Round 9 on \\*Moon\\*, <t:7:R>\nNova 5 kills""#),
+            "{text}"
+        );
+        (notice.record, notice.last_game) = (None, None);
         assert!(body(&notice, 5)
             .to_string()
             .contains(r#""Next event","value":"double points, <t:1800000000:F>"#));

@@ -16,6 +16,8 @@
 //   bsm_double_points 1 = double points, all game
 //   bsm_keep_perks    1 = players keep their perks when they go down
 //   bsm_scoreboard    1 = write each finished game to the game log for the scoreboard
+//   bsm_record        the best game on a map so far: map|round|players. Told by
+//                     Boiii Server Maker from its scoreboard while the server runs
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
 //   bsm_give_back     1 = who drops out and joins again gets back what they had
@@ -83,6 +85,7 @@ autoexec function main()
     level thread bsm_follow();
     level thread bsm_answer();
     level thread bsm_scoreboard();
+    level thread bsm_record_watch();
     level.bsm_autosave = GetDvarInt("bsm_autosave") != 0;
     level thread bsm_autosave_watch();
     if (GetDvarString("bsm_autoload") != "")
@@ -105,6 +108,39 @@ bsm_scoreboard()
     foreach (player in players)
     {
         LogPrint("BSM_PLAYER;" + level.bsm_game_id + ";" + player.name + ";" + bsm_number(player.kills) + ";" + bsm_number(player.score) + ";" + bsm_number(player.downs) + ";" + bsm_number(player.headshots) + "\n");
+    }
+}
+
+// Says so when this game gets as far as the best one on this map, and further.
+bsm_record_watch()
+{
+    level endon("end_game");
+    below = false;
+    near = false;
+    for (;;)
+    {
+        wait 1;
+        record = StrTok(GetDvarString("bsm_record"), "|");
+        if (!isdefined(level.round_number) || GetDvarInt("bsm_scoreboard") == 0 || record.size < 2 || record[0] != level.script)
+        {
+            continue;
+        }
+        best = Int(record[1]);
+        if (level.round_number < best)
+        {
+            // A game that starts at a high round has not come there by itself.
+            below = true;
+        }
+        else if (below && level.round_number > best)
+        {
+            bsm_tell_all("^3New record!^7 Nobody has reached round " + level.round_number + " on this map before");
+            return;
+        }
+        else if (below && !near)
+        {
+            near = true;
+            bsm_tell_all("^3Round " + best + "^7 is the record on this map: one more round to beat it");
+        }
     }
 }
 

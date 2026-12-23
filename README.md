@@ -39,7 +39,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |
 | **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
 | **Several servers** | More than one at the same time on one PC, each with its own port, settings, scores and window. They share the files of the game. |
-| **Scoreboard** | Finished games, and a ranking of the players of all of them. |
+| **Scoreboard** | Finished games, and a ranking of the players of all of them. Players see "New record!" in the game when they get further on a map than anybody before; Discord shows the record and the last game. |
 | **Automation** | Daily restart, stop when empty, timed messages, a page for your phone, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
 
@@ -125,7 +125,7 @@ While you play, the PC shows the game. Switch on **A page for your phone** on th
 
 ### Discord
 
-On the **Automation** page (or with `bsm automation discord=...`), paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. **Call the others when somebody starts playing** (off by default) adds a short message when the first player comes to an empty server, at most once an hour; the one before is deleted. The address stays in your settings on this PC and is left out of problem reports.
+On the **Automation** page (or with `bsm automation discord=...`), paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players, the record on the map and how the last game went. How to join is only shown if you switch it on, since it includes the password. **Call the others when somebody starts playing** (off by default) adds a short message when the first player comes to an empty server, at most once an hour; the one before is deleted. The address stays in your settings on this PC and is left out of problem reports.
 
 ### Command line
 

@@ -46,6 +46,18 @@ impl Game {
     pub fn kills(&self) -> u32 {
         self.players.iter().map(|p| p.kills).sum()
     }
+
+    /// The players, most kills first.
+    pub fn ranked(&self) -> Vec<&PlayerScore> {
+        let mut players: Vec<_> = self.players.iter().collect();
+        players.sort_by_key(|p| std::cmp::Reverse(p.kills));
+        players
+    }
+}
+
+/// `1 kill`, `812 kills`
+pub fn counted(number: u32, what: &str) -> String {
+    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
 }
 
 pub fn file(data_dir: &Path) -> PathBuf {
@@ -267,6 +279,9 @@ mod tests {
         assert_eq!(games[0].players[1].name, "a;b", "a ';' in a name does not shift the numbers");
         assert_eq!(games[0].players[1].kills, 7);
         assert_eq!(games[0].kills(), 237);
+        let turned = Game { players: games[0].players.iter().rev().cloned().collect(), ..games[0].clone() };
+        assert_eq!(turned.ranked()[0].name, "player1");
+        assert_eq!((counted(1, "down"), counted(0, "down")), ("1 down".to_string(), "0 downs".to_string()));
         assert_eq!(games[1].players.len(), 1);
         assert!(parse_log("nothing here").is_empty());
     }

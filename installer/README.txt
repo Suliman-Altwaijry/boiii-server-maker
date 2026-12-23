@@ -126,6 +126,8 @@ Automation  Opening hours, event hours (such as double points every weekend),
             daily restart, stop when empty, messages in the
             game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
+            Who gets further on a map than anybody before is told so in the
+            game: "New record!" !round in the chat shows the record.
 Setup       What to do next on a new PC, the checklist, Run setup, Repair
             files, getting the server files, and the folders.
 Log         What the program did, and a line for commands to the server.
@@ -264,7 +266,8 @@ Your phone          A page for your phone, while the PC shows the game: who is
                     you close the window, an icon near the clock waits for
                     your phone.
 Discord             One message in a channel that always shows whether the
-                    server is online, the map and the players. In Discord:
+                    server is online, the map, the players, the record on
+                    the map and the last game. In Discord:
                     Edit Channel > Integrations > Webhooks > New Webhook >
                     Copy Webhook URL, and paste it on the page. How to join
                     is only shown if you switch it on: everybody in the

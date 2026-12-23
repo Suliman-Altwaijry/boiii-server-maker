@@ -1260,10 +1260,14 @@ fn run() -> Result<i32, Error> {
                     g.map,
                     bsm_core::autopilot::day(g.when)
                 );
-                for p in &g.players {
+                for p in g.ranked() {
+                    let counted = bsm_core::scores::counted;
                     println!(
-                        "      {:<20} {} kills, {} points, {} downs",
-                        p.name, p.kills, p.points, p.downs
+                        "      {:<20} {}, {}, {}",
+                        p.name,
+                        counted(p.kills, "kill"),
+                        counted(p.points, "point"),
+                        counted(p.downs, "down")
                     );
                 }
             }

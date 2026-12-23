@@ -48,6 +48,7 @@ pub mod proc;
 pub mod public;
 pub mod rcon;
 pub mod reached;
+pub mod records;
 pub(crate) mod renewal;
 pub mod report;
 pub mod room;

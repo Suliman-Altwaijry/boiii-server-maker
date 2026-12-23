@@ -15,6 +15,7 @@
 //   bsm_join_at_once   1 = who joins a running game plays at once
 //   bsm_catch_up       1 = who joins later gets points for the rounds missed
 //   bsm_chat           1 = chat commands for players (!help)
+//   bsm_record         the best game on a map so far, for !round: map|round|players
 //   bsm_map_vote       1 = players vote for the next map (!map)
 //   bsm_vote_maps      how many maps they can vote for
 //   bsm_vote_1 ...     those maps: name and title with a | between
@@ -730,7 +731,7 @@ bsm_chat()
         switch (words[0])
         {
             case "!help":
-                self iprintln("^3!round^7  round and zombies left");
+                self iprintln("^3!round^7  round, zombies left and the record here");
                 self iprintln("^3!stats^7  your kills, headshots and downs");
                 self iprintln("^3!players^7  who plays, and their points");
                 self iprintln("^3!give^7 NAME POINTS  give some of your points away");
@@ -742,6 +743,11 @@ bsm_chat()
                 break;
             case "!round":
                 self iprintln("Round " + level.round_number + ", " + bsm_zombies_left() + " zombies left");
+                record = StrTok(GetDvarString("bsm_record"), "|");
+                if (record.size > 2 && record[0] == level.script)
+                {
+                    self iprintln("Record on this map: ^3round " + record[1] + "^7 by " + record[2]);
+                }
                 break;
             case "!stats":
                 self iprintln("Kills " + bsm_number(self.kills) + ", headshots " + bsm_number(self.headshots) + ", downs " + bsm_number(self.downs));

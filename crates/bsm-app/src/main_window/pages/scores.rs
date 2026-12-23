@@ -19,7 +19,9 @@ pub(crate) enum Scores {
 /// The scoreboard shows at most this many games.
 const SHOWN_GAMES: usize = 50;
 
-const RECORD_HINT: &str = "When a game ends, the round reached and each player's kills and points are saved.";
+const RECORD_HINT: &str =
+    "When a game ends, the round reached and each player's kills and points are saved. \
+     Who gets further on a map than anybody before is told so in the game.";
 
 const NO_GAMES_YET: &str = "No finished games yet. A game is recorded when it ends (everyone is down), \
     while this program or the server keeps running.";
@@ -151,12 +153,16 @@ impl App {
             });
             let grid = egui::Grid::new(("game", rank)).num_columns(5).spacing([22.0, 3.0]);
             grid.min_col_width(70.0).show(ui, |ui| {
-                for p in &game.players {
+                let counted = |number: u32, what: &str| match number {
+                    1 => scores::counted(1, what),
+                    more => format!("{} {what}s", grouped(more.into())),
+                };
+                for p in game.ranked() {
                     ui.label(RichText::new(&p.name).strong());
-                    muted(ui, &format!("{} kills", grouped(p.kills.into())));
-                    muted(ui, &format!("{} headshots", grouped(p.headshots.into())));
-                    muted(ui, &format!("{} points", grouped(p.points.into())));
-                    muted(ui, &format!("{} downs", p.downs));
+                    muted(ui, &counted(p.kills, "kill"));
+                    muted(ui, &counted(p.headshots, "headshot"));
+                    muted(ui, &counted(p.points, "point"));
+                    muted(ui, &counted(p.downs, "down"));
                     ui.end_row();
                 }
             });
