@@ -188,7 +188,7 @@ mod tests {
     use super::*;
 
     fn player(id: &str) -> Player {
-        Player { slot: 0, id: id.into(), name: "Nova".into(), ping: Some(20) }
+        Player { slot: 0, id: id.into(), name: "Nova".into(), ping: Some(20), from: None }
     }
 
     fn all_well() -> Facts {

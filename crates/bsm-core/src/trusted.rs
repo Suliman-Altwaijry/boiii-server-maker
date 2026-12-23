@@ -317,7 +317,13 @@ mod tests {
 
     #[test]
     fn those_who_played_here_can_be_chosen() {
-        let player = |id: &str, name: &str| Player { slot: 0, id: id.into(), name: name.into(), ping: None };
+        let player = |id: &str, name: &str| Player {
+            slot: 0,
+            id: id.into(),
+            name: name.into(),
+            ping: None,
+            from: None,
+        };
         let visit = |id: &str, name: &str| Visit { id: id.into(), name: name.into(), from: 1, to: Some(2) };
         let visits = [visit("a2", "Moth"), visit("a1", "Nova, last week"), visit("a3", "")];
         let known = known(&[player("a1", "Nova"), player("bot0", "Bot")], visits.iter());

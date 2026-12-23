@@ -242,6 +242,8 @@ pub struct Report {
     pub tunnel: Option<String>,
     /// Where players on the internet connect to, while the server is public.
     pub open: Option<String>,
+    /// When somebody was last seen who came in from there.
+    pub reached: Option<u64>,
 }
 
 /// Runs all checks. Takes several seconds (firewall query, master servers).
@@ -276,6 +278,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         masters,
         listed: env.settings.listed,
         tunnel: env.settings.tunnel_address().map(|s| s.to_string()),
+        reached: open.as_ref().and_then(|open| crate::reached::last(&env.data_dir, open)),
         open: open.map(|o| o.address),
     }
 }
@@ -337,6 +340,11 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
             out.push((Level::Info, format!("Your public address is {ip}.")));
             if let Some(address) = &r.open {
                 out.push((Level::Good, format!("The server is public: players connect to {address}.")));
+                if let Some(when) = r.reached {
+                    out.push((Level::Good, crate::reached::proof(when)));
+                } else if r.tunnel.is_none() {
+                    out.push((Level::Info, crate::reached::NOT_YET.into()));
+                }
             } else if shared {
                 out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use a tunnel (Friends page), or Radmin VPN, Hamachi or ZeroTier.".into()));
             } else {
@@ -483,6 +491,7 @@ mod tests {
             listed: true,
             tunnel: None,
             open: None,
+            reached: None,
         };
         let text = format(&base);
         assert!(text.contains("[ OK ] The server is running"));
@@ -514,6 +523,11 @@ mod tests {
         good.open = Some("51.235.8.110:27019".into());
         let text = format(&good);
         assert!(text.contains("players connect to 51.235.8.110:27019") && !text.contains("press Go public"));
+        good.tunnel = None;
+        assert!(format(&good).contains("Not proven yet that friends get in"));
+        good.reached = Some(crate::autopilot::now());
+        let text = format(&good);
+        assert!(text.contains("[ OK ] Friends get in") && !text.contains("Not proven yet"), "{text}");
 
         let mut home = base.clone();
         home.masters.clear();

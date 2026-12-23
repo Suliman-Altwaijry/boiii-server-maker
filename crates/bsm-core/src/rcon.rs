@@ -85,6 +85,8 @@ pub struct Player {
     pub name: String,
     /// None while the player is still connecting.
     pub ping: Option<u32>,
+    /// Where they connect from. Shown nowhere and kept nowhere (see [`crate::reached`]).
+    pub from: Option<Ipv4Addr>,
 }
 
 impl Player {
@@ -127,8 +129,9 @@ fn parse_row(line: &str) -> Option<Player> {
     let (rest, qport) = rest.rsplit_once(char::is_whitespace)?;
     qport.parse::<i64>().ok()?;
     let rest = rest.trim_end();
-    let name = rest.rsplit_once(char::is_whitespace).map(|(name, _address)| name).unwrap_or_default();
-    Some(Player { slot, id: id.to_lowercase(), name: clean_title(name), ping: ping.parse().ok() })
+    let (name, address) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
+    let from = address.split(':').next().and_then(|ip| ip.parse().ok());
+    Some(Player { slot, id: id.to_lowercase(), name: clean_title(name), ping: ping.parse().ok(), from })
 }
 
 /// What is left of a message once everything is gone that means something to
@@ -291,6 +294,9 @@ num score ping xuid             name             address                  qport
             ]
         );
         assert!(players[2].is_bot() && !players[0].is_bot());
+        // Not the address that somebody has in their name.
+        let from = |ip: [u8; 4]| Some(Ipv4Addr::from(ip));
+        assert_eq!((players[0].from, players[3].from), (from([203, 0, 113, 7]), from([192, 0, 2, 1])));
         assert_eq!(parse_status("Server is not running.\n"), []);
         assert_eq!(parse_status("--- ---\nrubbish\n 1 2\n 1 2 3 4\n"), []);
         // Somebody without a name can still be removed.
@@ -380,7 +386,7 @@ num score ping xuid             name             address                  qport
     #[test]
     fn bans_are_kept_and_lifted() {
         let tmp = tempfile::tempdir().unwrap();
-        let player = Player { slot: 1, id: "aa".into(), name: "Old".into(), ping: None };
+        let player = Player { slot: 1, id: "aa".into(), name: "Old".into(), ping: None, from: None };
         ban(tmp.path(), &player).unwrap();
         ban(tmp.path(), &Player { name: "New".into(), ..player.clone() }).unwrap();
         let list = banned(tmp.path());

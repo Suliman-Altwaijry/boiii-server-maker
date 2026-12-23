@@ -4,6 +4,7 @@
 
 **New**
 
+- **You see when a friend from the internet got in.** After "Go public", nobody could say whether it really works: this PC cannot try its own public address. Now the first player who comes in over the internet is the proof. The Friends page, "Can friends reach me?", `bsm status` and the next "Go public" say "Friends get in", with the time, and until then the Host page asks you to let one friend try. Players at home or in a VPN with friends do not count. Only the time is kept, no address.
 - **The next step, with its button.** On a new PC, the Setup page showed a list with four red lines, and nobody could see where to begin. Now it starts with the one thing that comes next: get Steam, install the game, switch on its Zombies files, get the server files, or run setup. The window looks every few seconds whether Steam is done and goes on to the next step by itself. `bsm status` says the same. A game that Steam is still installing no longer counts as "OK", a game without Zombies is told before setup fails on it, and the window asks to start the server only when everything is there, not already when the server files are. Start and Go public, in the window, in a terminal and from the phone, name the same step, before anything is copied.
 - **After an update, the window says so once**, with a button to what is new. If a server was running meanwhile, it also says that the server gets the news with its next restart.
 - **`bsm start` sets up what is missing**, like the button in the window. Before, it only said "Run Setup first".

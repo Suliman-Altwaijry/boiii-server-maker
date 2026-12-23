@@ -25,8 +25,8 @@ use bsm_core::settings::Settings;
 use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, changes, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update,
-    Error, APP_TITLE,
+    antivirus, changes, crash, net, paths, proc, reached, room, saves, scores, script_mods, sent_invite,
+    update, Error, APP_TITLE,
 };
 use eframe::egui;
 use std::cell::RefCell;
@@ -52,6 +52,8 @@ pub enum Message {
     Status(Status),
     /// The server was opened to the internet, or closed again.
     Public(Option<Opening>),
+    /// When somebody was last seen who came in over the internet.
+    Reached(Option<u64>),
     /// Who is in the game, or why that cannot be told.
     Players(Players),
     /// Memory and age of the server process.
@@ -203,7 +205,7 @@ impl App {
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
-        let mut last_little = None;
+        let (mut last_little, mut last_reached) = (None, None);
         let mut last_phone = Reach::Off;
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
@@ -225,6 +227,11 @@ impl App {
             if open != last_open {
                 let _ = tx.send(Message::Public(open.clone()));
                 last_open = open.clone();
+            }
+            let reached = open.as_ref().and_then(|open| reached::last(&env.data_dir, open));
+            if reached != last_reached {
+                let _ = tx.send(Message::Reached(reached));
+                last_reached = reached;
             }
             let old_invite = match &open {
                 Some(open) => sent_invite::outdated(&env, Some(open)),
@@ -589,6 +596,7 @@ impl App {
                     self.status = Some(status);
                 }
                 Message::Public(open) => self.public = open,
+                Message::Reached(when) => self.reached = when,
                 Message::OldInvite(address) => self.old_invite = address,
                 Message::OldPassword(old) => self.old_password = old,
                 Message::Strangers(strangers) => self.strangers = strangers,

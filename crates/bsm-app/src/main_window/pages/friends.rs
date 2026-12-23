@@ -7,6 +7,7 @@ use crate::{icons, App};
 use bsm_core::joining;
 use bsm_core::net::{self, Addr, AddrKind};
 use bsm_core::netcheck::{self, Level};
+use bsm_core::reached;
 use eframe::egui::{self, RichText};
 
 const PUBLIC_HINT: &str =
@@ -89,6 +90,13 @@ impl App {
             return;
         };
         icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        match self.reached {
+            Some(when) => {
+                icon_label(ui, icons::DONE, &reached::proof(when), 15.0, GOOD);
+            }
+            None if open.is_direct() => muted(ui, reached::NOT_YET),
+            None => {}
+        }
         muted(ui, LOOKED_AFTER_HINT);
         ui.add_space(4.0);
         if button_if(ui, idle, icons::PUBLIC_OFF, "Close to the internet").clicked() {

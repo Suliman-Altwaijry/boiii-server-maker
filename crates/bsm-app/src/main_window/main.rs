@@ -265,6 +265,8 @@ struct App {
     updated_from: Option<String>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
+    /// When somebody was last seen who came in over the internet.
+    reached: Option<u64>,
     /// The invite that friends have holds a password that was changed since.
     old_password: bool,
     /// Strangers can join and open the mod menu.
@@ -406,6 +408,7 @@ impl App {
             mended: None,
             updated_from: update::has_come_from(&paths::data_dir()),
             old_invite: None,
+            reached: None,
             old_password: false,
             strangers: false,
             kept_out: false,

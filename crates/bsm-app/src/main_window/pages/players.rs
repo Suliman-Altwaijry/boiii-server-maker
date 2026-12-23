@@ -8,7 +8,7 @@ use crate::{icons, App};
 use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
 use bsm_core::trusted::{self, Trusted};
-use bsm_core::{autopilot, departures, visits};
+use bsm_core::{autopilot, departures, reached, visits};
 use eframe::egui::{self, RichText};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -68,6 +68,10 @@ impl App {
             muted(ui, if here > 0 { "Asking the server who is playing ..." } else { nobody });
             if let Some(last) = visits::last_one(&self.visits).filter(|_| here == 0) {
                 muted(ui, &last);
+            }
+            let open = self.open_to_internet().filter(|open| open.is_direct() && here == 0);
+            if open.is_some() && self.reached.is_none() {
+                muted(ui, reached::NOT_YET);
             }
         }
         if !self.players.is_empty() {

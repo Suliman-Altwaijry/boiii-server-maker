@@ -68,7 +68,7 @@ impl Trial {
 }
 
 fn player(slot: u8, id: &str, name: &str) -> Player {
-    Player { slot, id: id.into(), name: name.into(), ping: Some(20) }
+    Player { slot, id: id.into(), name: name.into(), ping: Some(20), from: None }
 }
 
 #[test]

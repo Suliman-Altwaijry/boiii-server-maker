@@ -18,7 +18,7 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room, trusted, vpn};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc, reached, room, trusted, vpn};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -220,6 +220,11 @@ impl Caretaker {
         for name in new {
             log(&format!("{name} joined the game."));
             self.arrived.push(name);
+        }
+        if let (Some(open), Some(players)) = (open, known) {
+            if reached::look(&env.data_dir, open, players, autopilot::now()) {
+                log("It works: somebody has come in over the internet, so your other friends can join too.");
+            }
         }
         if let Some(players) = &players {
             self.phone.show(players);

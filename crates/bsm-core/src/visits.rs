@@ -184,7 +184,7 @@ mod tests {
     const START: u64 = 1_800_000_000;
 
     fn player(id: &str, name: &str) -> Player {
-        Player { slot: 0, id: id.into(), name: name.into(), ping: Some(40) }
+        Player { slot: 0, id: id.into(), name: name.into(), ping: Some(40), from: None }
     }
 
     /// Name, from and to, counted from the start.

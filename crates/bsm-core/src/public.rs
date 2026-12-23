@@ -17,9 +17,9 @@ use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
 use crate::next_step::files_at_hand;
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
-use crate::sent_invite;
 use crate::server::{self, Env, SetupOptions, State, Status};
 use crate::settings::Settings;
+use crate::{reached, sent_invite};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -578,6 +578,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
                 findings.push((Level::Warn, text.into()));
             }
             sent_invite::note(&env.data_dir, &address, &server::live::met(&env).password);
+            let proof = reached::last(&env.data_dir, &open);
             saved.open = Some(open);
             store(&env, &saved)?;
             findings.extend(tell_the_list(&env));
@@ -585,6 +586,8 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
                 0,
                 if confirmed {
                     (Level::Good, "The server answers at its public address.".into())
+                } else if let Some(when) = proof {
+                    (Level::Good, reached::proof(when))
                 } else {
                     (
                         Level::Info,

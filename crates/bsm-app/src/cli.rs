@@ -13,8 +13,8 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
-    phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, trusted,
-    update, visits, Error,
+    phone, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd,
+    trusted, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -403,6 +403,9 @@ fn print_status(env: &Env) -> State {
     }
     if let Some(open) = public::current(env).filter(|_| st.state != State::Stopped) {
         println!("Open to the internet at {}", open.address);
+        if let Some(known) = reached::describe(&env.data_dir, &open) {
+            println!("{known}");
+        }
         if let Some(old) = sent_invite::outdated(env, Some(&open)) {
             println!("Note: the last invite had {old}. Send friends the new one: bsm join");
         }
