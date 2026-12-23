@@ -44,6 +44,7 @@ pub mod paths;
 pub mod payload;
 pub mod phone;
 pub mod plain_path;
+pub mod presets;
 pub mod proc;
 pub mod public;
 pub mod rcon;

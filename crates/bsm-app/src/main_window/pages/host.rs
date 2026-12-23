@@ -7,8 +7,17 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab};
 use bsm_core::content::{self, Kind};
+use bsm_core::presets;
 use bsm_core::saves::{self, Save};
 use eframe::egui::{self, Color32, RichText, Rounding};
+
+const PRESETS_HINT: &str =
+    "A preset remembers the map, the rotation, the mods, the game rules and the cheats. For \
+    another server, another PC or a friend, copy it as a code and paste that here.";
+
+const COPY_PRESET_HINT: &str =
+    "Copy as a code: one line of text for another server, another PC or a friend. Your \
+    server's name, password and players are not in it.";
 
 const ROTATION_HINT: &str = "Several maps one after another: when a game ends, the server loads the next \
     map, and starts again at the top after the last.";
@@ -403,14 +412,18 @@ impl App {
     }
 
     fn presets_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        muted(ui, "A preset remembers the map, the rotation, the mods, the game rules and the cheats.");
+        muted(ui, PRESETS_HINT);
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.preset_name)
-                .desired_width(260.0)
-                .hint_text(example("Name for the current choices"));
-            let name = named(ui.add(name), "Name for the new preset");
+                .desired_width(320.0)
+                .hint_text(example("Name for the current choices, or a code"));
+            let name = named(ui.add(name), "Name for the new preset, or a code of one");
             let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if button(ui, icons::SAVE, "Save as preset").clicked() || enter {
+            let (icon, label) = match presets::is_in(&self.preset_name) {
+                true => (icons::ADD, "Add this preset"),
+                false => (icons::SAVE, "Save as preset"),
+            };
+            if button(ui, icon, label).clicked() || enter {
                 actions.push(Action::SavePreset);
             }
         });
@@ -432,6 +445,10 @@ impl App {
                             let delete = icon_button(ui, true, icons::DELETE, "Delete this preset");
                             if named(delete, &format!("Delete the preset {name}")).clicked() {
                                 actions.push(Action::DeletePreset(name.clone()));
+                            }
+                            let copy = icon_button(ui, true, icons::COPY, COPY_PRESET_HINT);
+                            if named(copy, &format!("Copy the preset {name} as a code")).clicked() {
+                                actions.push(Action::CopyPreset(name.clone()));
                             }
                             let used = *preset == current;
                             let label = if used { "In use" } else { "Use" };

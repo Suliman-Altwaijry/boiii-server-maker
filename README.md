@@ -34,7 +34,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands, a vote for the next map, a vote against a troublemaker and more, all on the server. |
 | **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
 | **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. On the same drive the server uses the game's own files, so nothing is copied and the disk stays free. On a new PC, the Setup page shows the one step that comes next, with its button. Gets missing server files through Steam or SteamCMD. |
-| **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
+| **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets, which you can share as a code. |
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |
 | **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
@@ -145,6 +145,8 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe rules map_vote=on                          # players vote for the next map: !map
 .\bsm.exe rules kick_vote=on                         # players can vote somebody out: !kick NAME
+.\bsm.exe preset save Gun game night                 # keep the map, mods, rules and cheats of now
+.\bsm.exe preset code Gun game night                 # one line of text; elsewhere: bsm preset add CODE
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
 .\bsm.exe apply                                      # use changed settings in the running game, no restart
 .\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays

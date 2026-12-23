@@ -9,6 +9,7 @@ use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
 use bsm_core::backup::{self, Backup};
 use bsm_core::changes::Change;
+use bsm_core::content::Content;
 use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::next_step::files_at_hand;
@@ -16,8 +17,8 @@ use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autopilot, autostart, discord, game, joining, lag, net, netcheck, paths, phone, public, report, saves,
-    script_mods, servers, steam, steamcmd, update, Error,
+    autopilot, autostart, discord, game, joining, lag, net, netcheck, paths, phone, presets, public, report,
+    saves, script_mods, servers, steam, steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -158,6 +159,7 @@ pub enum Action {
     // Presets and saved games
     SavePreset,
     LoadPreset(String),
+    CopyPreset(String),
     DeletePreset(String),
     ContinueSave(String),
     DeleteSave(String),
@@ -609,11 +611,18 @@ impl App {
 
             Action::SavePreset => {
                 let name = self.preset_name.trim().to_string();
-                if self.settings.save_preset(&name) {
+                if presets::is_in(&name) {
+                    self.add_shared_preset(&name);
+                } else if self.settings.save_preset(&name) {
                     self.preset_name.clear();
                     self.toast(format!("Preset \"{name}\" saved"));
-                } else {
+                } else if name.is_empty() {
                     self.toast("Type a name for the preset first");
+                } else {
+                    let begin = presets::START;
+                    self.toast(format!(
+                        "That is too long for a name. If it is a code: it begins with {begin}"
+                    ));
                 }
             }
             Action::LoadPreset(name) => {
@@ -621,6 +630,12 @@ impl App {
                     let before = self.settings.clone();
                     self.settings.apply_preset(&preset);
                     self.toast_with_undo(format!("Preset \"{name}\" loaded"), &before);
+                }
+            }
+            Action::CopyPreset(name) => {
+                if let Some(preset) = self.settings.presets.get(&name) {
+                    ctx.copy_text(presets::code(&name, preset, &self.found()));
+                    self.toast("Code copied. It goes into the field for the name, on another server or PC");
                 }
             }
             Action::DeletePreset(name) => {
@@ -740,6 +755,29 @@ impl App {
         let next_step = if self.running() { "Restart the server" } else { "Start the server" };
         let map = self.discovery.map_title(&save.map);
         self.toast(format!("{next_step} to continue at round {} on {map}", save.round));
+    }
+
+    fn found(&self) -> Content {
+        Content { maps: self.discovery.maps.clone(), mods: self.discovery.mods.clone() }
+    }
+
+    fn add_shared_preset(&mut self, text: &str) {
+        let shared = match presets::read(text) {
+            Ok(shared) => shared,
+            Err(e) => {
+                self.dialog = Some(Dialog::notice("That preset did not arrive", e.to_string()));
+                return;
+            }
+        };
+        self.preset_name.clear();
+        let before = self.settings.clone();
+        let name = shared.add_to(&mut self.settings);
+        self.toast_with_undo(format!("Preset \"{name}\" added"), &before);
+        let missing = shared.missing(&self.found(), &self.discovery.script_mods);
+        if !missing.is_empty() {
+            let text = format!("This PC does not have everything for it yet:\n\n{}", missing.join("\n\n"));
+            self.dialog = Some(Dialog::notice(format!("\"{name}\" is one of your presets now"), text));
+        }
     }
 
     fn delete_save(&mut self, slot: &str) {

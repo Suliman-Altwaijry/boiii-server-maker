@@ -240,7 +240,30 @@ pub fn checks(env: &Env) -> Vec<Check> {
         Check { name: "Server config", state: Todo, detail: "will be written".into() }
     });
 
-    let s = &env.settings;
+    let extras = options_in_words(&env.settings);
+    out.push(Check {
+        name: "Extras",
+        state: Info,
+        detail: if extras.is_empty() { "off (normal game)".into() } else { extras.join(", ") },
+    });
+
+    out.push(if boiii_files::missing(&env.boiii_dir) {
+        Check {
+            name: "BOIII data",
+            state: Info,
+            detail: "not there yet. Setup and the first start download it (8 MB).".into(),
+        }
+    } else {
+        Check { name: "BOIII data", state: Ok, detail: env.boiii_dir.join("data").display().to_string() }
+    });
+    if let Some(little) = crate::room::little(env).filter(|_| env.has_server_files()) {
+        out.push(Check { name: "Free space", state: Missing, detail: little });
+    }
+    out
+}
+
+/// What is not as in the normal game, in a few words each.
+pub fn options_in_words(s: &Settings) -> Vec<String> {
     let mut extras = Vec::new();
     if s.menu {
         extras.push(format!("menu for {}", crate::trusted::who(s)));
@@ -273,25 +296,7 @@ pub fn checks(env: &Env) -> Vec<Check> {
     if !s.script_mods.is_empty() {
         extras.push(format!("script mods: {}", s.script_mods.join(", ")));
     }
-    out.push(Check {
-        name: "Extras",
-        state: Info,
-        detail: if extras.is_empty() { "off (normal game)".into() } else { extras.join(", ") },
-    });
-
-    out.push(if boiii_files::missing(&env.boiii_dir) {
-        Check {
-            name: "BOIII data",
-            state: Info,
-            detail: "not there yet. Setup and the first start download it (8 MB).".into(),
-        }
-    } else {
-        Check { name: "BOIII data", state: Ok, detail: env.boiii_dir.join("data").display().to_string() }
-    });
-    if let Some(little) = crate::room::little(env).filter(|_| env.has_server_files()) {
-        out.push(Check { name: "Free space", state: Missing, detail: little });
-    }
-    out
+    extras
 }
 
 pub fn format_checks(checks: &[Check]) -> String {

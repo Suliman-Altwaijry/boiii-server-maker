@@ -14,8 +14,8 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, event, hours, lag, left_out, net, netcheck,
-    newer, paths, phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite,
-    server_log, servers, steamcmd, trusted, tunnel, update, visits, Error,
+    newer, paths, phone, presets, proc, public, rcon, reached, rules, saves, scores, script_mods,
+    sent_invite, server_log, servers, steamcmd, trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -88,6 +88,10 @@ Boiii Server Maker - command line
   bsm mods                   List the workshop mods found on this PC
   bsm rules [NAME=VALUE ...] Show or change the house rules: weapon sets, mystery box,
                              chat commands and others, e.g. bsm rules weapon_set=smg
+  bsm preset                 List the presets: the map, mods, rules and cheats of a game
+  bsm preset save|use|remove NAME
+  bsm preset code NAME       Show one as a line of text, for another server, another PC
+                             or a friend; there: bsm preset add CODE
   bsm automation [NAME=VALUE ...]
                              Show or change what happens by itself: a daily restart,
                              stopping when nobody plays, messages in the game and
@@ -727,6 +731,7 @@ fn run() -> Result<i32, Error> {
             }
             Ok(0)
         }
+        "preset" | "presets" => preset_command(&args.positional, settings, &data),
         "automation" => {
             for change in &args.positional {
                 let (name, value) = change.split_once('=').ok_or_else(|| {
@@ -1379,6 +1384,76 @@ fn run() -> Result<i32, Error> {
         }
         other => Err(Error::other(format!("unknown command \"{other}\". Run: bsm help"))),
     }
+}
+
+fn preset_command(words: &[String], mut settings: Settings, data: &Path) -> Result<i32, Error> {
+    let what = words.first().map(String::as_str);
+    let rest = words.get(1..).unwrap_or_default().join(" ");
+    let named = |settings: &Settings| {
+        let all = settings.presets.iter();
+        let mut found = all.filter(|(name, _)| name.to_lowercase() == rest.to_lowercase());
+        found
+            .next()
+            .map(|(name, preset)| (name.clone(), preset.clone()))
+            .ok_or_else(|| Error::Other(format!("There is no preset \"{rest}\". See: bsm preset")))
+    };
+    match (what, rest.as_str()) {
+        (None, _) => {
+            for (name, preset) in &settings.presets {
+                let map = content::official_title(&preset.map).unwrap_or(&preset.map);
+                let with = presets::in_words(preset, &settings).join(", ");
+                println!("{name:<24} {map}{}{with}", if with.is_empty() { "" } else { ": " });
+            }
+            if settings.presets.is_empty() {
+                println!("There is no preset yet.");
+            }
+            println!("\nKeep the map, mods, rules and cheats of now:  bsm preset save NAME");
+            println!("Take one:                                     bsm preset use NAME");
+            println!("One as a line of text for somebody else:      bsm preset code NAME");
+            println!("Take in such a line:                          bsm preset add CODE");
+            return Ok(0);
+        }
+        (Some("code"), _) => {
+            let (name, preset) = named(&settings)?;
+            // Nothing else, for: bsm preset code NAME | clip
+            println!("{}", presets::code(&name, &preset, &Env::discover(settings).content()));
+            return Ok(0);
+        }
+        (Some("save"), _) => {
+            if !settings.save_preset(&rest) {
+                return Err(Error::other("Write it like this: bsm preset save NAME (up to 60 letters)"));
+            }
+            settings.save(data)?;
+            println!("Saved as the preset \"{rest}\".");
+        }
+        (Some("use"), _) => {
+            let (name, preset) = named(&settings)?;
+            settings.apply_preset(&preset);
+            settings.save(data)?;
+            println!("The preset \"{name}\" is used now.{}", how_it_follows(settings));
+        }
+        (Some("remove"), _) => {
+            let (name, _) = named(&settings)?;
+            settings.presets.remove(&name);
+            settings.save(data)?;
+            println!("Removed: \"{name}\". To take that back: bsm changes");
+        }
+        (Some("add"), _) => {
+            let shared = presets::read(&rest)?;
+            let name = shared.add_to(&mut settings);
+            settings.save(data)?;
+            println!("Added: \"{name}\". To play it: bsm preset use \"{name}\"");
+            let with = presets::in_words(&settings.presets[&name], &settings);
+            println!("In it: {}", if with.is_empty() { "the normal game".into() } else { with.join(", ") });
+            let missing = shared.missing(&Env::discover(settings).content(), &script_mods::list(data));
+            if !missing.is_empty() {
+                println!("\nThis PC does not have everything for it:");
+                missing.iter().for_each(|line| println!("  {line}"));
+            }
+        }
+        _ => return Err(Error::other("Write it like this: bsm preset save|use|code|add|remove NAME")),
+    }
+    Ok(0)
 }
 
 fn servers_command(words: &[String], env: &Env, log: &dyn Fn(&str)) -> Result<i32, Error> {

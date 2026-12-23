@@ -114,7 +114,9 @@ The pages
 Host        Who is in the game (while the server runs), the map, server name,
             password, room for players, port, the map rotation, saved games
             and presets. A preset remembers the map, the rotation, the mods,
-            the game rules and the cheats.
+            the game rules and the cheats. Copied as a code, it is one line
+            of text for another server, another PC or a friend, who pastes it
+            into the field for the name of a preset.
 Game rules  Weapon sets, the mystery box, the start round, chat commands and
             more. Everything here works without a mod for the players.
 Mods        Script mods for the server, and one Workshop mod.
