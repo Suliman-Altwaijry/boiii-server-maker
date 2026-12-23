@@ -41,7 +41,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Several servers** | More than one at the same time on one PC, each with its own port, settings, scores and window. They share the files of the game. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. Players see "New record!" in the game when they get further on a map than anybody before; Discord shows the record and the last game. |
 | **Automation** | Opening hours, daily restart, a preset for each day, stop when empty, timed messages, a page for your phone, and one Discord message that always shows the state of the server. |
-| **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
+| **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords, addresses and the names of your players. |
 
 Only **Go public** changes the router, only **Go public** and **Let friends in** change the firewall, and only after you agree. **Stop server** closes the router's port again; the firewall rule for `boiii.exe` stays until you remove it. Everything else, including **Check network**, only looks.
 

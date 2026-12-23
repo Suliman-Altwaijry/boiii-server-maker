@@ -136,8 +136,8 @@ Setup       What to do next on a new PC, the checklist, Run setup, Repair
             files, getting the server files, and the folders.
 Log         What the program did, and a line for commands to the server.
             "Copy problem report" puts what a helper needs to know on the
-            clipboard, without passwords, account names and internet
-            addresses.
+            clipboard, without passwords, account names, internet
+            addresses and the names of players.
 
 Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
 Tab key reaches every button. Screen readers such as Narrator work too.

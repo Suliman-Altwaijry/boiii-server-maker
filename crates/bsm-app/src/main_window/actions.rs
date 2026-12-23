@@ -25,8 +25,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
 
 const REPORT_COPIED: &str = "The report is on the clipboard. Paste it into your bug report or message.\n\n\
-    Passwords, account names, your Windows user name, internet addresses and player ids were taken out. \
-    Player names can still be in the server's output, so read it before you post it.";
+    Passwords, account names, your Windows user name, internet addresses and player ids were taken out, and \
+    the names of all players that this PC remembers. Read it all the same before you post it.";
 
 const FILES_HERE: &str = "Everything that was missing is on this PC now. Go on?\n\n\
     The first start puts the files in place, which can take a few minutes.";

@@ -127,7 +127,7 @@ Boiii Server Maker - command line
                              did: crashes, restarts, a new address
   bsm update [install]       Look for a newer version of this program, or install it
   bsm report                 Show what a bug report needs, without passwords, account
-                             names and internet addresses
+                             names, internet addresses and names of players
   bsm fetch-server --steam-user NAME
                              Download the server files with steamcmd (you type the
                              password in steamcmd itself; this tool never sees it)
