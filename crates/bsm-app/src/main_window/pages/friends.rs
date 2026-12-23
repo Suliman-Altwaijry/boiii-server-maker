@@ -35,12 +35,12 @@ const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, w
     the mod, and the command.";
 
 /// Who can use a connect command for this kind of address.
-fn address_note(kind: AddrKind) -> &'static str {
+fn address_note(kind: AddrKind) -> String {
     match kind {
-        AddrKind::Lan => "same home network",
-        AddrKind::Radmin => "friends in your Radmin VPN network",
-        AddrKind::Vpn => "shared or VPN address",
-        AddrKind::Public => "public address of this PC",
+        AddrKind::Lan => "same home network".into(),
+        AddrKind::Together(vpn) => format!("friends in your {} network", vpn.name()),
+        AddrKind::Vpn => "address in a VPN, or shared by your provider".into(),
+        AddrKind::Public => "public address of this PC".into(),
     }
 }
 
@@ -153,7 +153,7 @@ impl App {
                     actions.push(Action::Copy(command.clone(), "Command"));
                 }
                 ui.label(RichText::new(command).monospace());
-                muted(ui, address_note(address.kind));
+                muted(ui, &address_note(address.kind));
             });
         }
     }

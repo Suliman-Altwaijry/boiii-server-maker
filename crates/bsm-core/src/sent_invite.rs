@@ -26,7 +26,7 @@ pub fn note(data_dir: &Path, address: &str) {
 /// The same for an address of this PC, while the server is not public.
 pub fn note_at_home(data_dir: &Path, address: &Addr, port: u16) {
     let mut text = SocketAddrV4::new(address.ip, port).to_string();
-    if address.kind == AddrKind::Vpn {
+    if matches!(address.kind, AddrKind::Vpn | AddrKind::Together(_)) {
         text.push_str(IN_A_VPN);
     }
     write(data_dir, HOME, &text);
@@ -69,6 +69,7 @@ pub fn outdated_at_home(env: &Env, port: u16, here: &[Addr]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::net::Together;
     use crate::settings::Settings;
 
     #[test]
@@ -99,7 +100,8 @@ mod tests {
         let mut env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
         let addr = |ip: &str, kind| Addr { adapter: String::new(), ip: ip.parse().unwrap(), kind };
         let (before, after) = (addr("192.168.1.20", AddrKind::Lan), addr("192.168.1.77", AddrKind::Lan));
-        let (cable, vpn) = (addr("192.168.1.21", AddrKind::Lan), addr("26.1.2.3", AddrKind::Radmin));
+        let (cable, vpn) =
+            (addr("192.168.1.21", AddrKind::Lan), addr("26.1.2.3", AddrKind::Together(Together::Radmin)));
         let at_home = |env: &Env, port, here: &[&Addr]| {
             outdated_at_home(env, port, &here.iter().map(|a| (*a).clone()).collect::<Vec<_>>())
         };
@@ -121,7 +123,7 @@ mod tests {
         env.settings.use_playit = false;
         note_at_home(&env.data_dir, &vpn, 27017);
         assert_eq!(at_home(&env, 27017, &[&after]), None, "the VPN is only switched off");
-        note_at_home(&env.data_dir, &addr("10.147.17.5", AddrKind::Vpn), 27017);
+        note_at_home(&env.data_dir, &addr("10.147.17.5", AddrKind::Together(Together::ZeroTier)), 27017);
         assert_eq!(at_home(&env, 27017, &[&after]), None, "its address looks like one at home");
         assert_eq!(at_home(&env, 27018, &[&after]).as_deref(), Some("10.147.17.5:27017"));
     }

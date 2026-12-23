@@ -24,27 +24,52 @@ pub struct Adapter {
     pub addresses: Vec<Ipv4Addr>,
 }
 
+/// A VPN that people join to play together: everybody in the same network of
+/// it reaches the others over the internet, without a router in the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Together {
+    Radmin,
+    Hamachi,
+    ZeroTier,
+    Tailscale,
+}
+
+impl Together {
+    pub fn name(self) -> &'static str {
+        match self {
+            Together::Radmin => "Radmin VPN",
+            Together::Hamachi => "Hamachi",
+            Together::ZeroTier => "ZeroTier",
+            Together::Tailscale => "Tailscale",
+        }
+    }
+}
+
 impl Adapter {
+    fn called(&self) -> String {
+        format!("{}\n{}", self.name, self.driver).to_lowercase()
+    }
+
+    pub fn together(&self) -> Option<Together> {
+        let called = self.called();
+        let all = [
+            ("radmin", Together::Radmin),
+            ("hamachi", Together::Hamachi),
+            ("zerotier", Together::ZeroTier),
+            ("tailscale", Together::Tailscale),
+        ];
+        all.into_iter().find(|(name, _)| called.contains(name)).map(|(_, vpn)| vpn)
+    }
+
     /// Whether this address of it is one in a VPN.
     pub fn is_vpn(&self, ip: Ipv4Addr) -> bool {
-        const NAMES: [&str; 11] = [
-            "vpn",
-            "tap-windows",
-            "wintun",
-            "wireguard",
-            "tunnel",
-            "hamachi",
-            "zerotier",
-            "tailscale",
-            "nordlynx",
-            "anyconnect",
-            "fortinet",
-        ];
-        let called = format!("{}\n{}", self.name, self.driver).to_lowercase();
+        const NAMES: [&str; 8] =
+            ["vpn", "tap-windows", "wintun", "wireguard", "tunnel", "nordlynx", "anyconnect", "fortinet"];
+        let called = self.called();
         // Some providers are dialled from the PC (PPPoE): that is the same
         // kind of adapter, with an internet address.
         let kind = matches!(self.kind, IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL);
-        NAMES.iter().any(|name| called.contains(name)) || kind && ip.is_private()
+        self.together().is_some() || NAMES.iter().any(|name| called.contains(name)) || kind && ip.is_private()
     }
 }
 
@@ -130,8 +155,11 @@ mod tests {
         let dialled = Adapter { name: "Internet".into(), kind: IF_TYPE_PPP, ..Default::default() };
         assert!(!dialled.is_vpn(Ipv4Addr::new(51, 235, 8, 110)));
         // An address that looks like the internet, but is not.
-        let hamachi = Adapter { name: "Hamachi".into(), kind: ETHERNET, ..Default::default() };
+        let driver = "LogMeIn Hamachi Virtual Ethernet Adapter".to_string();
+        let hamachi = Adapter { name: "Ethernet 4".into(), driver, kind: ETHERNET, ..Default::default() };
         assert!(hamachi.is_vpn(Ipv4Addr::new(25, 1, 2, 3)));
+        assert_eq!(hamachi.together(), Some(Together::Hamachi));
+        assert_eq!(dialled.together(), None);
     }
 
     #[test]

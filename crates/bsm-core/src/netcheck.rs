@@ -314,11 +314,13 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
             format!("Invites use your tunnel address {t}. Keep the tunnel program running while you host."),
         ));
     }
-    if let Some(a) = r.addresses.iter().find(|a| a.kind == AddrKind::Radmin) {
+    for a in &r.addresses {
+        let AddrKind::Together(vpn) = a.kind else { continue };
         out.push((
             Level::Good,
             format!(
-                "Radmin VPN is active ({}). Friends in your Radmin network can join with that address.",
+                "{0} is active ({1}). Friends in your {0} network can join with that address.",
+                vpn.name(),
                 a.ip
             ),
         ));
@@ -466,7 +468,7 @@ mod tests {
             addresses: vec![Addr {
                 adapter: "Radmin VPN".into(),
                 ip: Ipv4Addr::new(26, 1, 2, 3),
-                kind: AddrKind::Radmin,
+                kind: AddrKind::Together(net::Together::Radmin),
             }],
             vpn: None,
             public_ip: Some(Ipv4Addr::new(100, 70, 1, 2)),

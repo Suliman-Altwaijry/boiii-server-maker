@@ -331,7 +331,7 @@ impl Facts {
 
     fn verdict(&self) -> Verdict {
         const OTHER_WAYS: &str =
-            "Use a tunnel instead (Friends page, for example playit.gg, free), or Radmin VPN with \
+            "Use a tunnel instead (Friends page, for example playit.gg, free), or Radmin VPN, Hamachi or ZeroTier with \
              friends you know: both work without the router.";
         let Some((ip, port)) = self.candidate() else {
             return Verdict::Closed(
