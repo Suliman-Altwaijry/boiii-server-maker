@@ -23,8 +23,8 @@ use bsm_core::steam::ServerTool;
 use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update, Error,
-    APP_TITLE,
+    antivirus, changes, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update,
+    Error, APP_TITLE,
 };
 use eframe::egui;
 use std::cell::RefCell;
@@ -156,6 +156,7 @@ impl App {
         let saved = self.saved.clone();
         self.settings.take_over(&saved, &before, &now);
         self.saved.take_over(&saved, &before, &now);
+        self.changes = changes::list(&paths::data_dir());
         // Those two are changed by a start of the server.
         let started = Settings { port: now.port, continue_save: now.continue_save.clone(), ..before };
         if started != now {
@@ -460,6 +461,7 @@ impl App {
         }
         self.on_disk = settings.clone();
         self.saved = settings.clone();
+        self.changes = changes::list(&data);
         self.busy = Some(title.to_string());
         self.log.push(format!("--- {title} ---"));
         let tx = self.tx.clone();

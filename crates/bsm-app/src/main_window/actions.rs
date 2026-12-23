@@ -7,6 +7,7 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::changes::Change;
 use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
 use bsm_core::rcon::{self, Player};
@@ -102,6 +103,8 @@ pub enum Action {
     PickServerDir,
     PickGameDir,
     AutoDirs,
+    /// Set back one of the last changes of the settings.
+    Undo(Change),
     Open(PathBuf),
     OpenUrl(String),
     /// Asks now whether there is a newer version of this program.
@@ -341,6 +344,17 @@ impl App {
                 self.settings.game_dir = None;
                 self.refresh(ctx);
             }
+            Action::Undo(change) => {
+                let folders = change.touches("game_dir") || change.touches("server_dir");
+                if !change.undo(&mut self.settings) {
+                    self.toast("It is like that already");
+                    return;
+                }
+                self.toast("Undone. Everything else stays as it is");
+                if folders {
+                    self.refresh(ctx);
+                }
+            }
             Action::Open(path) => open_in_explorer(&path),
             Action::OpenUrl(url) => open_url(&url),
             Action::LookForUpdate => self.run_job(ctx, "Looking for a newer version", |env, log, tx| {
@@ -406,13 +420,15 @@ impl App {
             }
             Action::LoadPreset(name) => {
                 if let Some(preset) = self.settings.presets.get(&name).cloned() {
+                    let before = self.settings.clone();
                     self.settings.apply_preset(&preset);
-                    self.toast(format!("Preset \"{name}\" loaded"));
+                    self.toast_with_undo(format!("Preset \"{name}\" loaded"), &before);
                 }
             }
             Action::DeletePreset(name) => {
+                let before = self.settings.clone();
                 self.settings.presets.remove(&name);
-                self.toast(format!("Preset \"{name}\" deleted"));
+                self.toast_with_undo(format!("Preset \"{name}\" deleted"), &before);
             }
             Action::ContinueSave(slot) => self.continue_from_save(slot),
             Action::DeleteSave(slot) => self.delete_save(&slot),

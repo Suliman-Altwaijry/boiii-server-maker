@@ -275,7 +275,9 @@ impl App {
             self.picker = Some(Picker::Rotation);
         }
         if clear {
+            let before = self.settings.clone();
             self.settings.rotation.clear();
+            self.toast_with_undo("The rotation was cleared", &before);
         }
     }
 

@@ -269,8 +269,9 @@ impl App {
 
     /// Hosts this map from now on.
     pub(crate) fn choose_map(&mut self, map: &str) {
+        let before = self.settings.clone();
         if self.settings.choose_map(map) {
-            self.toast("The rotation was cleared: it started on another map");
+            self.toast_with_undo("The rotation was cleared: it started on another map", &before);
         }
     }
 

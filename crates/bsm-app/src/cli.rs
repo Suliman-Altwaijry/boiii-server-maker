@@ -10,8 +10,9 @@ use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    automation, autostart, crash, discord, hours, left_out, net, netcheck, newer, paths, public, rcon, rules,
-    scores, script_mods, sent_invite, server_log, steamcmd, update, visits, Error,
+    automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
+    public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, update, visits,
+    Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -58,6 +59,8 @@ Boiii Server Maker - command line
                              stopping when nobody plays, messages in the game and
                              Discord, e.g. bsm automation restart=5 stop_when_empty=60
                              Opening hours: bsm automation open=18:00-23:30 open_days=mon-fri
+  bsm changes                Show the last changes of the settings, with numbers
+  bsm changes undo NUMBER    Set one of them back; everything else stays as it is
   bsm scripts                List the script mods. All that are on run together, and
                              players need no download
   bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
@@ -198,7 +201,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--autosave" => settings.autosave = on_off("--autosave", &value("--autosave")?)?,
             "--continue" => {
                 let v = value("--continue")?;
-                if !bsm_core::saves::valid_slot(&v) {
+                if !saves::valid_slot(&v) {
                     return Err("--continue takes 1, 2, 3, auto, old1, old2 or old3 (see: bsm saves)".into());
                 }
                 settings.continue_save = v;
@@ -261,6 +264,8 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
 fn on_off(name: &str, v: &str) -> Result<bool, String> {
     rules::on_or_off(v).ok_or_else(|| format!("{name} needs on or off"))
 }
+
+const UNDO_HINT: &str = "Set one back with: bsm changes undo NUMBER";
 
 const NO_NOTES: &str =
     "Nothing yet, or the window app has it: it takes this over to its Log page when it opens.";
@@ -570,6 +575,43 @@ fn run() -> Result<i32, Error> {
             println!(
                 "It is done while the window is open, after bsm public, and with bsm watch --background."
             );
+            Ok(0)
+        }
+        "changes" => {
+            let all = changes::list(&data);
+            let title = |name: &str| content::official_title(name).unwrap_or(name).to_string();
+            match args.positional.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [] => {
+                    for (number, change) in (1..).zip(&all) {
+                        let undone = if change.is_undone(&settings) { "   (as before again)" } else { "" };
+                        println!("{number:>3}  {}{undone}", saves::age_text(change.when));
+                        for line in change.lines(&title) {
+                            println!("       {line}");
+                        }
+                    }
+                    println!("{}", if all.is_empty() { "Nothing was changed yet." } else { UNDO_HINT });
+                }
+                ["undo", number] => {
+                    let change = number.parse::<usize>().ok().and_then(|n| all.get(n.checked_sub(1)?));
+                    let change =
+                        change.ok_or_else(|| Error::other("There is no such number. See: bsm changes"))?;
+                    let started = settings.at_start();
+                    if !change.undo(&mut settings) {
+                        println!("It is like that already.");
+                        return Ok(0);
+                    }
+                    server::validate_settings(&settings)?;
+                    settings.save(&data)?;
+                    println!("Undone:");
+                    for line in change.lines(&title) {
+                        println!("  {line}");
+                    }
+                    if settings.at_start() != started {
+                        println!("A running server follows after a restart.");
+                    }
+                }
+                _ => return Err(Error::other("Write it like this: bsm changes undo 1")),
+            }
             Ok(0)
         }
         "scripts" => {

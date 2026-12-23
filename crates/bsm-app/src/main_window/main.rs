@@ -26,6 +26,7 @@ mod widgets;
 
 use actions::Action;
 use background::Message;
+use bsm_core::changes::{self, Change};
 use bsm_core::content::{Item, Needed};
 use bsm_core::departures::Departure;
 use bsm_core::icon::ServerIcon;
@@ -105,6 +106,13 @@ impl Discovery {
             None => content::official_title(name).unwrap_or(name).to_string(),
         }
     }
+}
+
+/// A short note at the bottom of the window. It goes away by itself.
+struct Toast {
+    text: String,
+    since: Instant,
+    undo: Option<Change>,
 }
 
 /// What the running server process uses.
@@ -199,6 +207,10 @@ struct App {
     saved: Settings,
     /// What the settings file had in it when this window last wrote or read it.
     on_disk: Settings,
+    /// The last changes of them, the newest first.
+    changes: Vec<Change>,
+    /// Show more than the first few.
+    all_changes: bool,
     /// What is wrong with the settings file, if it cannot be read.
     damage: Option<String>,
     /// A drive that the server writes to is nearly full.
@@ -273,7 +285,7 @@ struct App {
     tx: Sender<Message>,
     rx: Receiver<Message>,
     dialog: Option<Dialog>,
-    toast: Option<(String, Instant)>,
+    toast: Option<Toast>,
 
     net_findings: Option<Vec<(Level, String)>>,
     net_check_running: bool,
@@ -348,6 +360,8 @@ impl App {
             window,
             icon: Arc::new(Mutex::new(ServerIcon::new(&data, show_window, note))),
             on_disk: settings.clone(),
+            changes: changes::list(&data),
+            all_changes: false,
             damage: None,
             little_room: None,
             look_again: false,
@@ -558,7 +572,16 @@ impl App {
     }
 
     fn toast(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        self.toast = Some(Toast { text: text.into(), since: Instant::now(), undo: None });
+    }
+
+    /// For what is quickly pressed by mistake: with a button that sets it back.
+    /// The settings were `before`.
+    fn toast_with_undo(&mut self, text: impl Into<String>, before: &Settings) {
+        self.toast(text);
+        if let Some(toast) = &mut self.toast {
+            toast.undo = Change::between(before, &self.settings);
+        }
     }
 
     /// Files dropped on the window become script mods.
@@ -586,6 +609,7 @@ impl App {
                 if s.save(&paths::data_dir()).is_ok() {
                     self.on_disk = s;
                     self.saved = self.settings.clone();
+                    self.changes = changes::list(&paths::data_dir());
                 }
             }
             Err(e) => self.settings_error = Some(e.to_string()),
@@ -665,7 +689,7 @@ impl eframe::App for App {
                 });
             });
         self.map_gallery(ctx);
-        self.draw_overlays(ctx);
+        self.draw_overlays(ctx, &mut actions);
 
         for action in actions {
             self.perform(ctx, action);

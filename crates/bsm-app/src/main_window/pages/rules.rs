@@ -118,7 +118,9 @@ impl App {
             let text = format!("On: {}", rules.summary().join(", "));
             ui.label(RichText::new(text).color(MUTED).size(13.5));
             if button(ui, icons::RESTART, "Back to the normal game").clicked() {
-                *rules = Default::default();
+                let before = self.settings.clone();
+                self.settings.rules = Default::default();
+                self.toast_with_undo("All game rules were set back", &before);
             }
         }
     }

@@ -13,6 +13,7 @@ pub mod background;
 pub mod boiii_files;
 pub mod boiii_version;
 pub mod caretaker;
+pub mod changes;
 pub mod content;
 pub mod crash;
 pub mod departures;

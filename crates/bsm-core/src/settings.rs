@@ -403,9 +403,14 @@ impl Settings {
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
-        let path = Self::file(data_dir);
+        let before = Self::read(data_dir);
         let text = serde_json::to_string_pretty(self)?;
-        fsutil::write_whole(&path, &text)
+        fsutil::write_whole(&Self::file(data_dir), &text)?;
+        // Only for "Undo": the settings are safe without it.
+        if let Some(before) = before {
+            let _ = crate::changes::note(data_dir, &before, self, crate::autopilot::now());
+        }
+        Ok(())
     }
 
     pub fn sanitize(&mut self) {

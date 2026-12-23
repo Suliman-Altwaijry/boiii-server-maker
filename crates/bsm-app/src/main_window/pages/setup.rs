@@ -4,6 +4,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::saves;
 use bsm_core::server::{Check, CheckState};
 use bsm_core::steam::ServerTool;
 use bsm_core::update;
@@ -23,6 +24,13 @@ const INSTALLING: &str =
 const STEAMCMD_HINT: &str = "Without the Steam client: steamcmd. Only your login name goes here; \
     the password is typed in steamcmd's own window.";
 
+const CHANGES_HINT: &str =
+    "Changed something by mistake? Undo sets it back, and leaves everything else as it is.";
+
+/// So many changes are shown at first, and so many lines of each.
+const FEW_CHANGES: usize = 5;
+const FEW_LINES: usize = 3;
+
 /// Icon, colour and short label for a checklist entry.
 fn check_badge(state: CheckState) -> (char, egui::Color32, &'static str) {
     match state {
@@ -41,9 +49,57 @@ fn path_label(ui: &mut egui::Ui, text: String) {
 impl App {
     pub(crate) fn setup_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         card(ui, icons::DONE, "Checklist", |ui| self.checklist_card(ui, actions));
+        if !self.changes.is_empty() {
+            card(ui, icons::HISTORY, "Last changes", |ui| self.changes_card(ui, actions));
+        }
         card(ui, icons::DOWNLOAD, "Server files", |ui| self.server_files_card(ui, actions));
         card(ui, icons::FOLDER, "Folders", |ui| self.folders_card(ui, actions));
         card(ui, icons::REFRESH, "New versions of this app", |ui| self.update_card(ui, actions));
+    }
+
+    /// What was changed in the settings, to set one of it back.
+    fn changes_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        muted(ui, CHANGES_HINT);
+        let title = |name: &str| match self.discovery.mods.iter().find(|m| m.id == name) {
+            Some(found) => found.title.clone(),
+            None => self.discovery.map_title(name),
+        };
+        let shown = if self.all_changes { self.changes.len() } else { FEW_CHANGES };
+        for change in self.changes.iter().take(shown) {
+            let lines = change.lines(&title);
+            let undone = change.is_undone(&self.settings);
+            inset(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let width = ui.available_width() - 230.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        let (first, rest) = lines.split_at(lines.len().min(FEW_LINES));
+                        for line in first {
+                            ui.add(egui::Label::new(line).truncate());
+                        }
+                        if !rest.is_empty() {
+                            let more =
+                                ui.label(RichText::new(format!("and {} more", rest.len())).color(MUTED));
+                            more.on_hover_text(rest.join("\n"));
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let label = if undone { "As before" } else { "Undo" };
+                        let undo = button_if(ui, !undone && self.busy.is_none(), icons::UNDO, label);
+                        if named(undo, &format!("{label}: {}", lines.join(", "))).clicked() {
+                            actions.push(Action::Undo(change.clone()));
+                        }
+                        muted(ui, &saves::age_text(change.when));
+                    });
+                });
+            });
+        }
+        if self.changes.len() > FEW_CHANGES {
+            let label = if self.all_changes { "Show less" } else { "Show all" };
+            if ui.small_button(label).clicked() {
+                self.all_changes = !self.all_changes;
+            }
+        }
     }
 
     fn update_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

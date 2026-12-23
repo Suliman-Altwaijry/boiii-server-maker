@@ -129,7 +129,8 @@ Log         What the program did, and a line for commands to the server.
 Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
 Tab key reaches every button. Screen readers such as Narrator work too.
 When a change needs a restart of the server, the window says so and has a
-button for it.
+button for it. The Setup page lists the last changes with "Undo" next to
+each, which sets back only that one.
 
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions
@@ -415,6 +416,7 @@ bsm.exe does the same from a terminal:
     bsm scripts add mymod.zip
     bsm automation restart=5 stop_when_empty=60
     bsm automation open=18:00-23:30 open_days=mon-fri
+    bsm changes undo 1
     bsm play
     bsm stop
     bsm join
