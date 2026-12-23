@@ -84,7 +84,8 @@ If it says the server is not open to the internet yet:
   press "Go public" again.
 - "Your provider shares one address" (common on 4G/5G): no program can open
   a port then. Use a free UDP tunnel such as playit.gg (Friends page), or
-  Radmin VPN with friends you know.
+  Radmin VPN, Hamachi or ZeroTier with friends you know: with one of them
+  running, the invite has your address there.
 
 A public server is in BOIII's server list, where everybody in the game can
 find it. "Show in BOIII's server list" (Friends page) keeps it out. A server
@@ -368,10 +369,10 @@ afterwards. The antivirus program can stay on.
 
 The icon near the clock
 -----------------------
-While the server runs, with or without a window, the program's icon is near
-the clock, perhaps behind the small arrow there. It names the map and the number
-of players. A click opens the window; a right-click offers "Copy invite" and
-"Stop server".
+While the server runs, with or without a window, the program's icon is near the
+clock, perhaps behind the small arrow there. It names the map and the number of
+players. A click opens the window; a right-click offers "Copy invite" and "Stop
+server".
 
 Who was here
 ------------
