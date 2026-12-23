@@ -10,6 +10,7 @@ use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::departures::Departure;
+use bsm_core::icon::needs_the_host;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
@@ -216,8 +217,8 @@ impl App {
             }
             let errors = RefCell::new(Vec::new());
             let log = |line: &str| {
-                if let Some(error) = line.strip_prefix("ERROR") {
-                    errors.borrow_mut().push(error.trim_start_matches([':', ' ']).to_string());
+                if let Some(error) = needs_the_host(line) {
+                    errors.borrow_mut().push(error.to_string());
                 }
                 let _ = tx.send(Message::Log(line.to_string()));
             };

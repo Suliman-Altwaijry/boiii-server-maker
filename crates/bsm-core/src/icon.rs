@@ -10,6 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// What is wrong, if this line of the log is worth a notification. A mistake in
+/// a script (`ERROR in ...`) is not: the server goes on without the host. If it
+/// ended the map, the server is started again, and what became of it is told.
+pub fn needs_the_host(line: &str) -> Option<&str> {
+    line.strip_prefix("ERROR:").map(str::trim_start)
+}
+
 /// What the icon's menu needs.
 struct Hands {
     data_dir: PathBuf,
@@ -232,6 +239,19 @@ mod tests {
         let mut map = Default::default();
         assert_eq!(describe(&env, &status(State::Starting), &mut map), "The server is starting");
         assert_eq!(describe(&env, &status(State::Stopped), &mut map), "The server is not running");
+    }
+
+    #[test]
+    fn mistakes_in_scripts_do_not_call_the_host() {
+        let full = "ERROR: Only 900 MB are free on drive C:.";
+        assert_eq!(needs_the_host(full), Some("Only 900 MB are free on drive C:."));
+        for line in [
+            "ERROR in the script mod hud: hud.gsc, line 4: undefined is not an int",
+            "ERROR in a script of the game or of the map, which ended the map: x",
+            "Nova joined the game.",
+        ] {
+            assert_eq!(needs_the_host(line), None);
+        }
     }
 
     #[test]

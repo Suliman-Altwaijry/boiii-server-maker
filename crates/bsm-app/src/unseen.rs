@@ -3,7 +3,7 @@
 //! clock shows that the server runs.
 
 use bsm_core::caretaker::{self, Caretaker};
-use bsm_core::icon::ServerIcon;
+use bsm_core::icon::{needs_the_host, ServerIcon};
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
 use bsm_core::{autostart, background, crash, public, scores, Error};
@@ -26,8 +26,8 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
     let errors = RefCell::new(Vec::new());
     let note = |line: &str| {
         background::note(data, line);
-        if let Some(error) = line.strip_prefix("ERROR") {
-            errors.borrow_mut().push(error.trim_start_matches([':', ' ']).to_string());
+        if let Some(error) = needs_the_host(line) {
+            errors.borrow_mut().push(error.to_string());
         }
     };
     let mut care = Caretaker::default();
