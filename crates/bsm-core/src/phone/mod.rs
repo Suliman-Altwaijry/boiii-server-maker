@@ -1,5 +1,5 @@
 //! A page for the phone of the host: who is playing, a message to them, and
-//! the server's start, stop and map, while the PC shows the game.
+//! the server's start, stop, map and game rules, while the PC shows the game.
 //!
 //! It is off at first, and only for the home network: it listens at the PC's
 //! address there, no router is asked to let anybody through, and it turns away
@@ -10,6 +10,7 @@
 
 mod web;
 
+use crate::changes::Change;
 use crate::content;
 use crate::error::{Error, Result};
 use crate::firewall::{self, Answer};
@@ -18,9 +19,10 @@ use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall};
 use crate::public;
 use crate::rcon::{self, Player};
+use crate::rules::{Choice, Rules, BOX_CONTENTS, HELP, WEAPON_SETS, WELCOME_LENGTH};
 use crate::server::{self, Env, State, Status};
 use crate::settings::Settings;
-use crate::{autopilot, crash, fsutil, paths};
+use crate::{autopilot, changes, crash, fsutil, paths};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -49,6 +51,9 @@ const MAPS_KEPT: Duration = Duration::from_secs(60);
 
 /// Nobody reads more of what happened on a phone.
 const MOST_TOLD: usize = 6;
+
+/// Those who were banned last. The window shows all.
+const MOST_BANNED: usize = 100;
 
 /// Phones and browsers that are told apart.
 const MOST_GUESTS: usize = 64;
@@ -170,6 +175,17 @@ enum Wish {
         slot: u8,
         id: String,
     },
+    /// Somebody who was banned may join again.
+    Unban {
+        id: String,
+    },
+    /// Every game rule, and how it is set.
+    Rules,
+    /// Change one of them, by its name.
+    Rule {
+        name: String,
+        value: String,
+    },
     Start,
     Stop,
     Restart,
@@ -217,10 +233,7 @@ impl Told {
     fn list(&self) -> Vec<Value> {
         let line = |(when, text, bad): &(u64, String, bool)| {
             // Behind "ERROR: " most go on in small letters.
-            let mut letters = text.chars();
-            let first = letters.next().map(|letter| letter.to_uppercase().to_string()).unwrap_or_default();
-            let text = first + letters.as_str();
-            json!({ "when": autopilot::moment(*when), "text": text, "bad": bad })
+            json!({ "when": autopilot::moment(*when), "text": capital(text), "bad": bad })
         };
         self.all().iter().rev().map(line).collect()
     }
@@ -231,6 +244,38 @@ const BY_PHONE: &str = "From the phone";
 /// The others name files on the PC, or are the server's last output.
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default().trim_end()
+}
+
+/// The text with a big letter in front.
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default() + letters.as_str()
+}
+
+/// Every game rule with all that the page needs to show it.
+fn shown(rules: &Rules) -> Value {
+    let all = serde_json::to_value(rules).unwrap_or_default();
+    let choices = |all: &[Choice]| -> Value {
+        all.iter().map(|(id, title, _)| json!({ "id": id, "title": title })).collect()
+    };
+    let one = |(name, help): &(&str, &str)| {
+        let title = changes::title_of(&format!("rules.{name}")).to_string();
+        let mut rule = json!({ "name": name, "title": title, "help": capital(help), "value": all[name] });
+        match *name {
+            "weapon_set" => rule["choices"] = choices(&WEAPON_SETS),
+            "box_contents" => rule["choices"] = choices(&BOX_CONTENTS),
+            // 0 is the normal game, too.
+            "start_round" => {
+                (rule["value"], rule["least"], rule["most"]) =
+                    (rules.start_round.max(1).into(), 1.into(), 100.into());
+            }
+            "afk_minutes" => (rule["least"], rule["most"]) = (0.into(), (24 * 60).into()),
+            "welcome" => rule["most"] = WELCOME_LENGTH.into(),
+            _ => {}
+        }
+        rule
+    };
+    HELP.iter().map(one).collect()
 }
 
 /// What the one who looks after the server sees.
@@ -348,6 +393,12 @@ impl Desk {
             Wish::Say { text } => done(server::console(&self.env()).and_then(|console| console.say(&text))),
             Wish::Kick { slot, id } => done(self.kick(slot, &id, false)),
             Wish::Ban { slot, id } => done(self.kick(slot, &id, true)),
+            Wish::Unban { id } => done(self.unban(&id)),
+            Wish::Rules => Ok(json!({ "rules": shown(&self.env().settings.rules) })),
+            Wish::Rule { name, value } => self
+                .set_rule(&name, &value)
+                .map(|rules| json!({ "rules": shown(&rules) }))
+                .map_err(|e| e.to_string()),
             Wish::Start => self.work(STARTING, |env, log| {
                 server::validate_settings(&env.settings)?;
                 server::start(env, log).map(drop)
@@ -388,14 +439,24 @@ impl Desk {
             .filter(|p| !p.is_bot())
             .map(|p| json!({ "slot": p.slot, "id": p.id, "name": p.name, "ping": p.ping }))
             .collect();
+        let banned = rcon::banned(&self.data_dir);
+        let banned = banned.iter().rev().take(MOST_BANNED);
+        let banned: Vec<Value> = banned
+            .map(|b| json!({ "id": b.id, "name": b.name, "when": autopilot::moment(b.when) }))
+            .collect();
         let open = public::current(&env);
         let running = papers.view.state != "stopped";
+        let waits = |started: Settings| started != env.settings.at_start();
         json!({
             "name": env.settings.server_name,
             "state": papers.view.state,
             "map": title,
             "players": players,
+            "banned": banned,
             "room": env.settings.max_players,
+            "rules": env.settings.rules.summary().join(", "),
+            // The server runs with other settings than those of now.
+            "waits": running && server::started_with(&env).is_some_and(waits),
             "unknown": papers.view.unknown,
             "trouble": papers.view.trouble,
             "told": self.told.list(),
@@ -432,6 +493,35 @@ impl Desk {
         papers.view.players.retain(|p| *p != player);
         papers.notes.push(format!("{BY_PHONE}: {} was {what}.", player.name));
         Ok(())
+    }
+
+    fn unban(&self, id: &str) -> Result<()> {
+        let mut papers = self.papers();
+        let banned = rcon::banned(&self.data_dir).into_iter().find(|banned| banned.id == id);
+        // Somebody at the PC may have been faster.
+        let Some(banned) = banned else { return Ok(()) };
+        rcon::unban(&self.data_dir, id)?;
+        papers.notes.push(format!("{BY_PHONE}: {} may join again.", banned.name));
+        Ok(())
+    }
+
+    /// Returns all of them: some hang together.
+    fn set_rule(&self, name: &str, value: &str) -> Result<Rules> {
+        // Two phones at the same time would undo each other.
+        let mut papers = self.papers();
+        let before = Settings::load(&self.data_dir);
+        let mut settings = before.clone();
+        settings.rules.set(name, value).map_err(|e| {
+            // It is meant for those who typed the name of the rule.
+            Error::Other(e.to_string().replace(name, changes::title_of(&format!("rules.{name}"))))
+        })?;
+        if let Some(change) = Change::between(&before, &settings) {
+            settings.save(&self.data_dir)?;
+            papers
+                .notes
+                .extend(change.lines(&str::to_string).iter().map(|line| format!("{BY_PHONE}: {line}")));
+        }
+        Ok(settings.rules)
     }
 
     /// For what takes longer than anybody waits for an answer.

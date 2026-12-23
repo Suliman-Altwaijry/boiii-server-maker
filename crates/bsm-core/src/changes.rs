@@ -88,6 +88,11 @@ const NAMES: [(&str, &str); 58] = [
     ("rules.welcome", "Welcome text"),
 ];
 
+/// What a person reads for the setting with this name.
+pub(crate) fn title_of(setting: &str) -> &str {
+    NAMES.iter().find(|(name, _)| *name == setting).map_or(setting, |(_, title)| title)
+}
+
 /// One setting that was changed. `Null` is a preset that is not there.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Step {
@@ -245,8 +250,7 @@ impl Step {
             };
             return format!("Preset \"{preset}\": {what}");
         }
-        let name =
-            NAMES.iter().find(|(name, _)| *name == self.name).map_or(self.name.as_str(), |(_, name)| name);
+        let name = title_of(&self.name);
         let what = match (&self.before, &self.after) {
             (_, Value::Bool(on)) => if *on { "switched on" } else { "switched off" }.to_string(),
             (Value::Array(before), Value::Array(after)) => {

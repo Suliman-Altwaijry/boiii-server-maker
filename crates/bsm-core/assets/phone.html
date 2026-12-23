@@ -41,8 +41,20 @@ ul { list-style: none; margin: 0; padding: 0; }
 li { background: var(--well); border-radius: 10px; padding: 8px 8px 8px 14px; margin-top: 8px; }
 code { display: block; background: var(--well); border-radius: 10px; padding: 12px; overflow-wrap: anywhere; user-select: all;
   -webkit-user-select: all; font-size: 15px; }
-#note { border-color: var(--blue); }
+/* It has to be seen from further down, too. */
+#note { border-color: var(--blue); position: sticky; top: 8px; z-index: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
 #note.bad, #trouble { border-color: var(--red); }
+summary { cursor: pointer; padding: 10px 0; }
+#banned-box { margin-top: 6px; }
+.rule { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 10px 0;
+  border-top: 1px solid var(--line); }
+.rule .grow { flex: 1; min-width: 60%; }
+.rule:has(:disabled) { opacity: .5; }
+.rule small { display: block; color: var(--muted); font-size: 14px; }
+.rule input[type=checkbox] { width: 28px; min-height: 28px; margin: 0; flex: none; accent-color: var(--blue); }
+.rule input[type=number] { width: 92px; }
+.rule select, .rule input[type=text] { width: 100%; }
+#waits { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
 #told li + li { margin-top: 10px; }
 #told .bad { border-left: 3px solid var(--red); padding-left: 10px; }
 dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; max-width: 420px;
@@ -59,13 +71,17 @@ dialog button { flex: 1; white-space: nowrap; }
     <h1 id="name">Zombies server</h1>
     <div class="chips" role="status"><span class="chip" id="state">Asking the PC...</span><span class="chip" id="map" hidden></span><span class="chip" id="public" hidden>open to the internet</span></div>
   </header>
-  <section id="note" role="alert" hidden><p id="note-text"></p></section>
+  <section id="note" role="alert" hidden><div class="row"><p class="grow" id="note-text"></p><button id="note-read">OK</button></div></section>
   <div id="all" class="cards" hidden>
     <section id="trouble" role="alert" hidden><p id="trouble-text"></p></section>
     <section aria-labelledby="players-title">
       <h2 id="players-title">Players</h2>
       <p class="muted" id="nobody">Nobody is playing.</p>
       <ul id="players"></ul>
+      <details id="banned-box" hidden>
+        <summary id="banned-title">Banned</summary>
+        <ul id="banned"></ul>
+      </details>
     </section>
     <section aria-labelledby="say-title" id="say-card">
       <h2 id="say-title">Message to everybody in the game</h2>
@@ -85,6 +101,18 @@ dialog button { flex: 1; white-space: nowrap; }
       <div class="row">
         <select class="grow" id="maps" aria-label="Map"></select>
         <button id="play">Play it</button>
+      </div>
+    </section>
+    <section aria-labelledby="rules-title">
+      <h2 id="rules-title">Game rules</h2>
+      <p class="muted" id="rules-now"></p>
+      <details id="rules-box">
+        <summary>Change them</summary>
+        <div id="rules"></div>
+      </details>
+      <div class="row" id="waits" hidden>
+        <p class="grow">Changes wait for a restart of the server.</p>
+        <button class="main" id="restart-now">Restart</button>
       </div>
     </section>
     <section aria-labelledby="invite-title" id="invite-card">
@@ -154,7 +182,7 @@ function seal(key, message) {
   return hex(sha256(joined(block(0x5c), sha256(joined(block(0x36), message)))));
 }
 
-let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", now = {};
+let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", now = {};
 const who = hex(crypto.getRandomValues(new Uint8Array(8)));
 
 async function send(wish) {
@@ -180,7 +208,10 @@ async function send(wish) {
 // One after another, so that they arrive in this order.
 const ask = wish => last = last.catch(() => {}).then(() => send(wish));
 
+let read;
 function note(text, bad) {
+  clearTimeout(read);
+  if (text && !bad) { read = setTimeout(() => note(""), 8000); }
   $("note").hidden = !text;
   $("note").className = bad ? "bad" : "";
   if ($("note-text").textContent !== text) { $("note-text").textContent = text; }
@@ -230,6 +261,15 @@ function draw(all) {
     shown = list;
     $("players").replaceChildren(...all.players.map(player));
   }
+  const out = JSON.stringify(all.banned.map(b => [b.id, b.name]));
+  if (out !== kept) {
+    kept = out;
+    $("banned").replaceChildren(...all.banned.map(banned));
+    $("banned-title").textContent = `Banned (${all.banned.length})`;
+    $("banned-box").hidden = all.banned.length === 0;
+  }
+  $("rules-now").textContent = all.rules ? "On: " + all.rules : "The normal game.";
+  $("waits").hidden = !all.waits;
   if ($("trouble-text").textContent !== (all.trouble || "")) { $("trouble-text").textContent = all.trouble || ""; }
   $("trouble").hidden = !all.trouble;
   $("told-card").hidden = all.told.length === 0;
@@ -238,7 +278,7 @@ function draw(all) {
   $("start").hidden = all.state !== "stopped";
   $("again").hidden = !all.again;
   $("restart").hidden = $("stop").hidden = all.state === "stopped";
-  for (const id of ["start", "restart", "stop", "play"]) { $(id).disabled = busy; }
+  for (const id of ["start", "restart", "restart-now", "stop", "play"]) { $(id).disabled = busy; }
   $("invite-card").hidden = !all.invite;
   $("invite").textContent = all.invite || "";
   $("invite-hint").textContent = all.public
@@ -268,11 +308,68 @@ function player(p) {
   button.onclick = async () => {
     const answer = await sure(`Remove ${p.name} from the game?`, ["Remove", "main"], ["Ban for good", "bad"], ["Cancel", ""]);
     if (answer === 0) { wish({ do: "kick", slot: p.slot, id: p.id }, p.name + " was removed."); }
-    if (answer === 1) { wish({ do: "ban", slot: p.slot, id: p.id }, p.name + " was banned. The PC can undo that."); }
+    if (answer === 1) { wish({ do: "ban", slot: p.slot, id: p.id }, p.name + " was banned. Under the players you can allow them again."); }
   };
   row.append(name, button);
   return row;
 }
+
+function banned(b) {
+  const row = document.createElement("li"), who = document.createElement("div"), when = document.createElement("p"), button = document.createElement("button");
+  row.className = "row";
+  who.className = "grow";
+  who.textContent = b.name || "Somebody without a name";
+  when.className = "muted";
+  when.textContent = b.when;
+  who.append(when);
+  button.textContent = "Allow again";
+  button.setAttribute("aria-label", "Allow again: " + b.name);
+  button.onclick = () => wish({ do: "unban", id: b.id }, b.name + " may join again.");
+  row.append(who, button);
+  return row;
+}
+
+// The game rules: made once, so that nobody loses the place where they type.
+const controls = {};
+function rule(r) {
+  const row = document.createElement("label"), title = document.createElement("span"), help = document.createElement("small");
+  const control = document.createElement(r.choices ? "select" : "input"), on = typeof r.value === "boolean";
+  row.className = "rule";
+  title.className = "grow";
+  title.textContent = r.title;
+  help.textContent = r.help;
+  title.append(help);
+  if (r.choices) {
+    control.append(...r.choices.map(c => new Option(c.title, c.id)));
+  } else {
+    control.type = on ? "checkbox" : typeof r.value === "number" ? "number" : "text";
+    if (control.type === "number") { control.min = r.least; control.max = r.most; control.inputMode = "numeric"; }
+    if (control.type === "text") { control.maxLength = r.most; control.autocomplete = "off"; }
+  }
+  control.onchange = async () => {
+    try {
+      fill(await ask({ do: "rule", name: r.name, value: on ? (control.checked ? "on" : "off") : control.value }));
+      await look();
+    } catch (e) {
+      note(e.message, true);
+      rules().catch(() => {});
+    }
+  };
+  controls[r.name] = control;
+  row.append(title, control);
+  return row;
+}
+function fill(all) {
+  if (!$("rules").children.length) { $("rules").replaceChildren(...all.rules.map(rule)); }
+  for (const r of all.rules) {
+    if (typeof r.value === "boolean") { controls[r.name].checked = r.value; } else { controls[r.name].value = r.value; }
+  }
+  const none = controls.weapon_set.value === "";
+  controls.set_upgraded.disabled = none;
+  for (const option of controls.box_contents.options) { option.disabled = none && option.value === "set"; }
+}
+const rules = async () => fill(await ask({ do: "rules" }));
+$("rules-box").ontoggle = () => { if ($("rules-box").open) { rules().catch(e => note(e.message, true)); } };
 
 const somebody = () => now.players && now.players.length ? " The game of everybody on it ends." : "";
 $("say").onsubmit = e => {
@@ -281,7 +378,8 @@ $("say").onsubmit = e => {
   if (text) { wish({ do: "say", text }, "Sent: " + text).then(() => $("text").value = ""); }
 };
 $("start").onclick = () => wish({ do: "start" });
-$("restart").onclick = async () => {
+$("note-read").onclick = () => note("");
+$("restart").onclick = $("restart-now").onclick = async () => {
   if (await sure("Restart the server?" + somebody(), ["Restart", "main"], ["Cancel", ""]) === 0) { wish({ do: "restart" }); }
 };
 $("stop").onclick = async () => {

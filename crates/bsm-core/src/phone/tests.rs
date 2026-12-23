@@ -266,3 +266,58 @@ fn a_new_link_ends_the_old_one() {
     let code = qr("http://192.168.178.123:27080/#00112233445566778899aabbccddeeff");
     assert!(code.len() <= 37 && code.iter().all(|row| row.len() == code.len()), "{}", code.len());
 }
+
+#[test]
+fn bans_are_taken_back_and_rules_are_changed() {
+    let mut t = Trial::new();
+    let data = t.data.path().to_path_buf();
+    assert_eq!(t.ask(json!({ "do": "look" }))["banned"], json!([]));
+    rcon::ban(&data, &player(1, "11", "Nova")).unwrap();
+    rcon::ban(&data, &player(2, "22", "<b>Moth")).unwrap();
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!((&seen["banned"][0]["name"], &seen["banned"][1]["id"]), (&json!("<b>Moth"), &json!("11")));
+    for _ in 0..2 {
+        // The second time it was somebody at the PC.
+        assert_eq!(t.ask(json!({ "do": "unban", "id": "22" })), json!({}));
+    }
+    assert_eq!(rcon::banned(&data).len(), 1);
+
+    let of = |all: &Value, name: &str| {
+        all["rules"].as_array().unwrap().iter().find(|rule| rule["name"] == name).unwrap().clone()
+    };
+    let all = t.ask(json!({ "do": "rules" }));
+    assert_eq!(all["rules"].as_array().unwrap().len(), HELP.len());
+    assert_eq!(of(&all, "counter")["title"], "Zombie counter");
+    assert_eq!(of(&all, "start_round")["value"], 1);
+    assert_eq!(of(&all, "weapon_set")["choices"][2], json!({ "id": "ar", "title": "Assault rifles" }));
+
+    let mut set = |name: &str, value: &str| t.ask(json!({ "do": "rule", "name": name, "value": value }));
+    assert_eq!(of(&set("counter", "on"), "counter")["value"], true);
+    set("weapon_set", "ar");
+    assert_eq!(of(&set("box_contents", "set"), "box_contents")["value"], "set");
+    // Without a set there is nothing to fill the box with.
+    assert_eq!(of(&set("weapon_set", ""), "box_contents")["value"], "");
+    assert_eq!(set("start_round", "many")["error"], "Start in round needs a number.");
+    assert_eq!(set("start_round", "900")["error"], "900 is too much for Start in round.");
+    assert!(set("password", "x")["error"].as_str().unwrap().contains("no rule"));
+    set("counter", "on");
+    let rules = Settings::load(&data).rules;
+    assert_eq!(rules, Rules { counter: true, ..Rules::default() });
+
+    let notes = t.desk.papers().notes.clone();
+    assert_eq!(
+        notes[..2],
+        ["From the phone: <b>Moth may join again.", "From the phone: Zombie counter: switched on"]
+    );
+    assert_eq!(notes.len(), 6, "what changes nothing is not told: {notes:?}");
+
+    // The server was started with other rules.
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!((&seen["rules"], &seen["waits"]), (&json!("zombie counter"), &json!(false)));
+    let started = serde_json::to_string(&Settings::default().at_start()).unwrap();
+    std::fs::write(data.join("started-with.json"), started).unwrap();
+    t.desk.papers().view.state = "running".into();
+    assert_eq!(t.ask(json!({ "do": "look" }))["waits"], true);
+    t.ask(json!({ "do": "rule", "name": "counter", "value": "off" }));
+    assert_eq!(t.ask(json!({ "do": "look" }))["waits"], false);
+}
