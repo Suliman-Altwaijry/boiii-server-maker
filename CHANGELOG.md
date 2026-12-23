@@ -5,6 +5,7 @@
 **New**
 
 - **A warning when strangers could cheat.** Going public always asked first when there was no password and the mod menu opened for everybody. But a password can also be taken away later, while the server is public. Now the window, `bsm status` and the phone page say so, and **Set a password** puts one into the running game at once, without anybody being dropped.
+- **`bsm restart`** stops the server and starts it again with the options you give it. A public server stays public.
 - **Test the running server.** One button on the Setup page (or `bsm test`) asks the server that runs, in ten seconds, what nobody could see from outside: does the remote console answer, do changes reach a game that is on, do the scripts run, can games be saved, and do the scripts know the players by their ID. Each line says what it means, and a problem report has the result. Nobody in the game notices it.
 - **5 to 8 players**, without a mod for anybody: a script on the server takes away the game's limit of four, finds a place to start for everybody, and shows the points of players 5 to 8. Host page, "Room for". The original maps are adapted where they count on four: the teleporter of Kino der Toten, Pack-a-Punch on Shangri-La, the lander of Ascension, and the fights and teleporters of the newer maps.
 - **Game rules** page, on the server only: weapon sets (assault rifles, snipers, lucky dip, roulette, gun game and others, all with the weapons of the map), what comes out of the mystery box and what it costs, no perk limit, the start round, a zombie counter, joining a running game at once, points for late players, chat commands (`!help`), a new game when everybody has left, removing players who are away, and a welcome text. Also `bsm rules`.
@@ -112,6 +113,8 @@
 
 **Fixed**
 
+- **"Stop server" could leave the port open on the router.** When a window was just asking the router to keep the port open while `bsm stop` closed it in a terminal, the port was open again afterwards, with no server behind it. Now two programs wait for each other at the router.
+- `bsm apply` saves the options that you give it, like every other command.
 - **A rotation with a Workshop map starts where it should.** The window says that the server starts on the first map, but it went on with the number of the map from the last time, even in a new rotation. Now every start and restart begins with the first map, also when you pick that map on the phone page. And a map that you add, move or take out while the server runs no longer makes it skip another one or play one twice: it goes on behind the map that is being played.
 - **The closing time still counts after a restart.** When the server started again without a broken script, or a rotation with Workshop maps moved on to the next map after closing time, it was taken for one that somebody had just started, and stayed open all night. Now it closes once nobody is playing, as it should.
 - **After a crash on a map the players had just voted for**, the server promised to go on from a round of the map before, which the game cannot load there. It begins a new game now and says so.

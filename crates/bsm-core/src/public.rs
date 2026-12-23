@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// A port the router forwards to this PC, as asked for by this program.
@@ -96,11 +96,13 @@ struct Saved {
     open: Option<Opening>,
 }
 
-/// Going public, closing and renewing never run at the same time.
+/// Going public, closing and renewing never run at the same time, also not
+/// between a window and `bsm`: a port that one has just closed would be open
+/// again, with no server behind it.
 static ROUTER_WORK: Mutex<()> = Mutex::new(());
 
-fn router_work() -> MutexGuard<'static, ()> {
-    ROUTER_WORK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+fn router_work(env: &Env) -> fsutil::Alone {
+    fsutil::one_at_a_time(&ROUTER_WORK, &env.data_dir.join("router.lock"))
 }
 
 fn file(env: &Env) -> PathBuf {
@@ -142,7 +144,7 @@ pub fn strangers_can_cheat(env: &Env) -> bool {
 
 /// The host wants it that way.
 pub fn let_strangers_cheat(env: &Env) -> Result<()> {
-    let _one_at_a_time = router_work();
+    let _one_at_a_time = router_work(env);
     store(env, &Saved { menu_for_strangers: true, ..load(env) })
 }
 
@@ -658,7 +660,7 @@ fn open_router(
     port: u16,
     log: &dyn Fn(&str),
 ) -> (RouterAnswer, Option<Mapping>, Option<Ipv4Addr>) {
-    let _one_at_a_time = router_work();
+    let _one_at_a_time = router_work(env);
     log("Looking for your router...");
     let Some(router) = Router::find() else {
         log("No router answered.");
@@ -721,7 +723,7 @@ fn same_server(here: &BTreeMap<String, String>, there: &BTreeMap<String, String>
 /// after a week. Also follows a changed server port or public address.
 /// Does nothing when the server is not public or uses a tunnel.
 pub fn keep_open(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), String> {
-    let _one_at_a_time = router_work();
+    let _one_at_a_time = router_work(env);
     let Some(open) = load(env).open else { return Ok(()) };
     let status = server::status(env);
     if status.state == State::Stopped {
@@ -806,7 +808,7 @@ pub fn close(env: &Env, log: &dyn Fn(&str)) {
 
 /// An error says that the port is still open on the router.
 fn try_close(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), String> {
-    let _one_at_a_time = router_work();
+    let _one_at_a_time = router_work(env);
     let mut saved = load(env);
     let Some(open) = saved.open.take() else { return Ok(()) };
     if let Err(e) = store(env, &saved) {
@@ -880,6 +882,17 @@ pub fn go_unattended(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
             Err(Error::Other(format!("{}.{why}", report.title())))
         }
     }
+}
+
+/// Stops the server and starts it again. A public one stays public, also on
+/// another port.
+pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+    server::restart(env, log)?;
+    keep_open(env, log).map_err(|why| {
+        Error::other(format!(
+            "The server runs again, but the router could not be asked to keep its port open ({why})."
+        ))
+    })
 }
 
 /// Stops the server and closes what [`go`] opened on the router.
@@ -1116,6 +1129,24 @@ mod tests {
         assert_eq!(cut_off(&env, 27017), None);
         let (level, text) = cut_off(&env, 27018).unwrap();
         assert!(level == Level::Warn && text.contains("your router leads to 27017"), "{text}");
+    }
+
+    #[test]
+    fn another_program_at_the_router_is_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
+        let open = Opening { address: "abc.playit.gg:1234".into(), port: 27017, mapping: None, vpn: false };
+        store(&env, &Saved { open: Some(open), ..Saved::default() }).unwrap();
+        let theirs = fsutil::open_alone(&env.data_dir.join("router.lock")).unwrap();
+        let closing = {
+            let env = env.clone();
+            std::thread::spawn(move || close(&env, &|_| ()))
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(current(&env).is_some() && !closing.is_finished(), "it is not our turn");
+        drop(theirs);
+        closing.join().unwrap();
+        assert_eq!(current(&env), None);
     }
 
     #[test]

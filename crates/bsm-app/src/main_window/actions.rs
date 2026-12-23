@@ -187,12 +187,7 @@ impl App {
                 let _ = tx.send(Message::Info("Test of the running server".into(), text));
                 Ok(())
             }),
-            Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
-                server::stop(env, log)?;
-                server::start(env, log)?;
-                // A public server stays public, also on another port.
-                public::keep_open(env, log).map_err(Error::other)
-            }),
+            Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| public::restart(env, log)),
             Action::RestartWithout(parts, why, cause) => {
                 for part in parts {
                     let done = match &part {

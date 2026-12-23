@@ -53,6 +53,8 @@ Boiii Server Maker - command line
                              do the scripts run, can games be saved, are players known
                              by their id? Best with somebody in the game.
   bsm favorite               Add this server to the Favorites list of the game on this PC
+  bsm restart                Stop the server and start it again, for changes that need
+                             it. A public server stays public. Same options as start
   bsm stop                   Stop the server (and close the port on the router)
   bsm players                Show who is in the game (and who is banned)
   bsm kick NUMBER            Remove a player (the number is shown by: bsm players)
@@ -814,13 +816,22 @@ fn run() -> Result<i32, Error> {
             settings.save(&data)?;
             go_public(&Env::discover(settings), args.yes, !args.no_firewall)
         }
-        "start" => {
+        "start" | "restart" => {
             server::validate_settings(&settings)?;
-            settings.save(&data)?;
             let mut env = Env::discover(settings);
-            public::close(&env, &log);
-            // Another one if that was taken.
-            env.settings.port = server::start(&env, &log)?.port;
+            let again = args.command == "restart";
+            if again && server::status(&env).state == State::Stopped {
+                return Err(Error::other("The server is not running. Start it with: bsm start"));
+            }
+            env.settings.save(&data)?;
+            // Another port if that one was taken.
+            env.settings.port = if again {
+                public::restart(&env, &log)?;
+                server::status(&env).port
+            } else {
+                public::close(&env, &log);
+                server::start(&env, &log)?.port
+            };
             let alone = || {
                 if !background::is_looked_after(&data) {
                     println!(

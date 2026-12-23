@@ -506,27 +506,8 @@ pub fn log_tail(path: &Path, lines: usize) -> String {
 /// just stopped.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// Longer than a start takes. After that the other one hangs: go on without it.
-const OTHERS_TURN: Duration = Duration::from_secs(60);
-
-pub(super) struct Turn {
-    _file: Option<fs::File>,
-    _here: MutexGuard<'static, ()>,
-}
-
-pub(super) fn one_at_a_time(env: &Env) -> Turn {
-    let here = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let deadline = Instant::now() + OTHERS_TURN;
-    let file = loop {
-        match fsutil::open_alone(&env.data_dir.join("server.lock")) {
-            Ok(file) => break Some(file),
-            Err(e) if fsutil::in_use(&e) && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            Err(_) => break None,
-        }
-    };
-    Turn { _file: file, _here: here }
+pub(super) fn one_at_a_time(env: &Env) -> fsutil::Alone {
+    fsutil::one_at_a_time(&ONE_AT_A_TIME, &env.data_dir.join("server.lock"))
 }
 
 /// Starts the server and returns once the process is up. The map then takes

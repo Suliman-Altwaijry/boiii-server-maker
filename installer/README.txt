@@ -444,6 +444,7 @@ bsm.exe does the same from a terminal:
     bsm automation open=18:00-23:30 open_days=mon-fri
     bsm changes undo 1
     bsm play
+    bsm restart     (a public server stays public)
     bsm stop
     bsm join
     bsm help

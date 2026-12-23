@@ -10,7 +10,8 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{CopyFileExW, GetDiskFreeSpaceExW};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
@@ -21,6 +22,33 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 /// takes it back by itself when the program ends or crashes.
 pub fn open_alone(path: &Path) -> std::io::Result<fs::File> {
     fs::File::options().write(true).create(true).truncate(false).share_mode(0).open(path)
+}
+
+/// Longer than a piece of work takes. After that the other one hangs: go on
+/// without it.
+const OTHERS_TURN: Duration = Duration::from_secs(60);
+
+/// Work that never overlaps, neither in this program nor with another one,
+/// such as a window and `bsm`. It ends when this goes out of scope.
+pub struct Alone {
+    _file: Option<fs::File>,
+    _here: MutexGuard<'static, ()>,
+}
+
+/// Waits for the turn: `here` stands for this program, the file for all.
+pub fn one_at_a_time(here: &'static Mutex<()>, lock_file: &Path) -> Alone {
+    let here = here.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let deadline = Instant::now() + OTHERS_TURN;
+    let file = loop {
+        match open_alone(lock_file) {
+            Ok(file) => break Some(file),
+            Err(e) if in_use(&e) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Err(_) => break None,
+        }
+    };
+    Alone { _file: file, _here: here }
 }
 
 /// True if a file could not be opened because another program has it open.
