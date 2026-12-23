@@ -203,8 +203,11 @@ pub(crate) fn config_lines(s: &Settings) -> Result<Vec<String>> {
 }
 
 /// What the running server knows, and what it should. None: they are the same,
-/// or no server with a menu runs that would listen.
+/// there is no menu, or no server runs that would listen.
 pub(crate) fn news(env: &Env) -> Option<(Vec<String>, Vec<String>)> {
+    if !env.settings.menu {
+        return None;
+    }
     let told = server::load_run(env).filter(|run| !run.menu.is_empty())?.menu;
     let wanted = config_lines(&env.settings).ok()?;
     (told != wanted).then_some((told, wanted))

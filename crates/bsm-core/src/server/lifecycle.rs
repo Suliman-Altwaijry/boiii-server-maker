@@ -21,6 +21,9 @@ pub struct RunInfo {
     /// it has none, or an older version started it, whose script would not listen.
     #[serde(default)]
     pub menu: Vec<String>,
+    /// What of it takes changes over without a restart.
+    #[serde(default)]
+    pub listens: live::Listens,
     /// The round of the saved game it goes on from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<u32>,
@@ -41,7 +44,7 @@ impl RunInfo {
     }
 
     /// The same start of the server, whatever was noted since.
-    fn is(&self, other: &RunInfo) -> bool {
+    pub(super) fn is(&self, other: &RunInfo) -> bool {
         (self.pid, self.created) == (other.pid, other.created)
     }
 }
@@ -372,7 +375,7 @@ fn processes(env: &Env) -> Vec<proc::ProcInfo> {
     running.filter(|p| proc::same_file(&p.exe, &exe) || proc::same_file(&p.exe, &outdated)).collect()
 }
 
-fn started_file(env: &Env) -> PathBuf {
+pub(super) fn started_file(env: &Env) -> PathBuf {
     env.data_dir.join("started-with.json")
 }
 
@@ -833,6 +836,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 
     let info = proc::info(pid)
         .ok_or_else(|| Error::Other("The server process disappeared right after starting.".into()))?;
+    let listens = live::Listens::at_start(env);
     let run = RunInfo {
         pid,
         created: info.created,
@@ -842,11 +846,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         log: log_path,
         console_password,
         announced,
-        menu: if env.settings.menu && !menu_is_out(env) {
-            crate::trusted::config_lines(&env.settings)?
-        } else {
-            Vec::new()
-        },
+        menu: if listens.menu { crate::trusted::config_lines(&env.settings)? } else { Vec::new() },
+        listens,
         round: saved_round(env),
         mended: None,
         since: None,

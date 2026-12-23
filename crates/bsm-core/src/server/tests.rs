@@ -527,6 +527,7 @@ fn only_a_public_server_is_in_the_server_list() {
         console_password: String::new(),
         announced,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -637,6 +638,7 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -664,6 +666,7 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended,
         since: None,
@@ -735,6 +738,7 @@ fn a_map_change_that_fails_is_tried_again() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -838,6 +842,7 @@ fn after_a_crash_the_same_map_comes_back() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -1253,6 +1258,7 @@ fn says_which_script_ended_the_map() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -1320,6 +1326,7 @@ fn a_crash_is_told_from_a_map_that_loads() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -1381,6 +1388,7 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -1398,10 +1406,10 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         "Server: NO MAP, nobody can join. The game ended the map: Too many map and mod files are loaded at \
          once (EXE_ERR). Use fewer mods together."
     );
-    // Perhaps it can go on without the menu.
+    // Perhaps it can go on without the menu and what comes with it.
     let culprit = st.stopped_by.clone().unwrap();
     assert!(culprit.can_be_any() && culprit.cause() == Cause::Suspicion);
-    assert_eq!(culprit.way_out(&[], &env.settings), [Part::Menu]);
+    assert_eq!(culprit.way_out(&[], &env.settings), [Part::Menu, Part::Rules]);
     assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap());
 
     // With a damaged file, it cannot.
@@ -1474,6 +1482,7 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         console_password: String::new(),
         announced: false,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,
@@ -1550,6 +1559,7 @@ fn the_port_that_the_server_really_got_counts() {
         console_password: String::new(),
         announced: true,
         menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
         since: None,

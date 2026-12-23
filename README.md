@@ -99,6 +99,7 @@ The server's remote console gets a new random password at every start, known onl
 All of this happens on the server, so nobody who joins has to install anything:
 
 - **Room for 5 to 8 players** (Host page). Players 5 to 8 look like one of the map's four characters, and their points are shown in a line of their own, because the game's own display has four places. Parts of the original maps are made for exactly four, so they are adapted while there is room for more: the teleporter of Kino der Toten, the way to Pack-a-Punch on Shangri-La (four players on the stones are enough), the lander of Ascension, and the teleporters and fights of the newer maps. On The Giant, a teleporter takes four players at a time. Workshop maps can have limits of their own.
+- **Change the rules while you play.** The window names what is not in the running game yet. **Use now** (or `bsm apply`, or the button on the phone's page) takes over the name, the password, the start options, the mod menu and the game rules, and nobody is dropped. A new weapon set is in everybody's hands at once; starting points and perks are for who joins from then on. Another map, a mod or more room for players still need a restart. The first game rule needs one too if neither the mod menu nor another rule was on when the server started.
 - **When a friend's game crashes,** they come back with 500 points and a pistol. Switch on **Give back what they had** on the Game rules page (or `bsm rules give_back=on`), and who joins the same game again has their points, weapons and perks. Who had died gets the points only, as always.
 - **Game rules.** Weapon sets use the weapons of the map that is played. New weapon models are files that every player needs, so they only come with a Workshop mod.
 - **Script mods** (Mods page). Drop `.gsc` files, folders or `.zip` archives on the window. Mods with their own folders (`custom_scripts\zm\...`, `scripts\...`) keep them. All that are switched on run together; when two of them change the same function, or a script needs a file that is not there, the page says so. If a mistake in a script ends the map, the window names the mod and offers **Switch it off and restart**. A public server does not wait for you: it leaves out the broken part, starts again, and offers **Use it again**. A script can do everything the server can, so only add scripts from people you trust.
@@ -137,6 +138,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe rules map_vote=on                          # players vote for the next map: !map
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
+.\bsm.exe apply                                      # use changed settings in the running game, no restart
 .\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays
 .\bsm.exe automation open=18:00-23:30 open_days=mon-fri  # opening hours
 .\bsm.exe start --continue 1                        # go on from saved game 1

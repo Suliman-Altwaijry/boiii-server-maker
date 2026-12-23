@@ -19,6 +19,8 @@
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
 //   bsm_give_back     1 = who drops out and joins again gets back what they had
+//   bsm_change        anything new here: the host has changed some of the others
+//                     while the game runs
 //
 // The menu gives, for one player or for all: weapons, weapon sets, camos,
 // points, perks, GobbleGums and power-ups. It changes rounds, zombies, the
@@ -77,14 +79,8 @@ autoexec function main()
 
     level thread bsm_on_connect();
     level thread bsm_level_keep();
-    if (level.bsm_menu)
-    {
-        level thread bsm_list_changes();
-    }
-    if (GetDvarInt("bsm_scoreboard") != 0)
-    {
-        level thread bsm_scoreboard();
-    }
+    level thread bsm_follow();
+    level thread bsm_scoreboard();
     level.bsm_autosave = GetDvarInt("bsm_autosave") != 0;
     level thread bsm_autosave_watch();
     if (GetDvarString("bsm_autoload") != "")
@@ -98,6 +94,10 @@ autoexec function main()
 bsm_scoreboard()
 {
     level waittill("end_game");
+    if (GetDvarInt("bsm_scoreboard") == 0)
+    {
+        return;
+    }
     players = GetPlayers();
     LogPrint("BSM_GAME;" + level.bsm_game_id + ";" + level.script + ";" + level.round_number + ";" + players.size + "\n");
     foreach (player in players)
@@ -258,42 +258,123 @@ bsm_player()
     }
 }
 
-// The host has changed in the window who may open the menu. Whoever that does
-// not concern stays as they are: they may have been let in, or out, in the game.
-bsm_list_changes()
+// The host has changed something while the game runs. Only what is different
+// now counts: the rest may have been switched in the menu since.
+bsm_follow()
 {
     level endon("end_game");
-    last = GetDvarString("bsm_menu_change");
+    names = StrTok("bsm_menu,bsm_god,bsm_ammo,bsm_instakill,bsm_double_points,bsm_keep_perks,bsm_autosave,bsm_give_back", ",");
+    known = [];
+    foreach (name in names)
+    {
+        known[name] = GetDvarInt(name);
+    }
+    last = GetDvarString("bsm_change");
+    last_list = GetDvarString("bsm_menu_change");
     for (;;)
     {
         wait 1;
-        now = GetDvarString("bsm_menu_change");
-        if (now == last)
+        list = GetDvarString("bsm_menu_change");
+        if (GetDvarString("bsm_change") != last)
+        {
+            last = GetDvarString("bsm_change");
+            foreach (name in names)
+            {
+                value = GetDvarInt(name);
+                if (value != known[name])
+                {
+                    known[name] = value;
+                    bsm_switch(name, value != 0);
+                }
+            }
+        }
+        else if (list == last_list)
         {
             continue;
         }
-        last = now;
-        players = GetPlayers();
-        foreach (player in players)
+        last_list = list;
+        bsm_look_at_the_list();
+    }
+}
+
+bsm_switch(name, on)
+{
+    switch (name)
+    {
+        case "bsm_menu":
+            level.bsm_menu = on;
+            break;
+        case "bsm_god":
+            level.bsm_god_all = on;
+            break;
+        case "bsm_ammo":
+            level.bsm_ammo_all = on;
+            break;
+        case "bsm_instakill":
+            level.bsm_instakill = on;
+            break;
+        case "bsm_double_points":
+            level.bsm_double = on;
+            break;
+        case "bsm_keep_perks":
+            level.bsm_keep_perks = on;
+            if (!on)
+            {
+                bsm_stop_keeping_perks();
+            }
+            break;
+        case "bsm_autosave":
+            level.bsm_autosave = on;
+            break;
+        case "bsm_give_back":
+            level.bsm_give_back = on;
+            if (on)
+            {
+                foreach (player in GetPlayers())
+                {
+                    if (isdefined(player.bsm_started))
+                    {
+                        player thread bsm_remember();
+                    }
+                }
+            }
+            break;
+    }
+}
+
+bsm_stop_keeping_perks()
+{
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        player._retain_perks = false;
+    }
+}
+
+// Who may open the menu? Whoever a change does not concern stays as they are:
+// they may have been let in, or out, in the game.
+bsm_look_at_the_list()
+{
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        if (!isdefined(player.bsm_on_list))
         {
-            if (!isdefined(player.bsm_on_list))
-            {
-                continue;
-            }
-            on_list = player bsm_allowed();
-            if (on_list == player.bsm_on_list)
-            {
-                continue;
-            }
-            player.bsm_on_list = on_list;
-            if (on_list)
-            {
-                player bsm_let_in();
-            }
-            else
-            {
-                player bsm_shut_out();
-            }
+            continue;
+        }
+        on_list = level.bsm_menu && player bsm_allowed();
+        if (on_list == player.bsm_on_list)
+        {
+            continue;
+        }
+        player.bsm_on_list = on_list;
+        if (on_list)
+        {
+            player bsm_let_in();
+        }
+        else
+        {
+            player bsm_shut_out();
         }
     }
 }
@@ -1297,11 +1378,7 @@ bsm_run(action, arg)
             level.bsm_keep_perks = !level.bsm_keep_perks;
             if (!level.bsm_keep_perks)
             {
-                players = GetPlayers();
-                foreach (player in players)
-                {
-                    player._retain_perks = false;
-                }
+                bsm_stop_keeping_perks();
             }
             break;
         case "instakill":
@@ -2667,6 +2744,8 @@ bsm_come_back(before)
 bsm_remember()
 {
     self endon("disconnect");
+    self notify("bsm_remember");
+    self endon("bsm_remember");
     id = self bsm_id();
     if (id == "" || self bsm_other_has(id))
     {

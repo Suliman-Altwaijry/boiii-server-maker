@@ -151,6 +151,11 @@ fn steps(before: &Settings, after: &Settings) -> Vec<Step> {
     names.into_iter().map(&mut take).filter(|step| step.before != step.after).collect()
 }
 
+/// The names of the settings that differ.
+pub(crate) fn titles(before: &Settings, after: &Settings) -> Vec<String> {
+    steps(before, after).iter().map(|step| title_of(&step.name).to_string()).collect()
+}
+
 /// The last changes, the newest first.
 pub fn list(data_dir: &Path) -> Vec<Change> {
     let mut all: Vec<Change> = fsutil::load_json(&file(data_dir));

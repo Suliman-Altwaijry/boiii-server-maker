@@ -20,6 +20,7 @@ use crate::netcheck::{self, Firewall};
 use crate::public;
 use crate::rcon::{self, Player};
 use crate::rules::{Choice, Rules, BOX_CONTENTS, HELP, WEAPON_SETS, WELCOME_LENGTH};
+use crate::server::live::{in_words, Running};
 use crate::server::{self, Env, State, Status};
 use crate::settings::Settings;
 use crate::{autopilot, changes, crash, fsutil, paths};
@@ -193,6 +194,8 @@ enum Wish {
     },
     Start,
     Stop,
+    /// The changes that need no restart, in the running game.
+    Use,
     Restart,
     /// Play this map from now on.
     Play {
@@ -409,6 +412,7 @@ impl Desk {
                 server::start(env, log).map(drop)
             }),
             Wish::Stop => self.work("Stopping the server", |env, log| public::stop(env, log).map(drop)),
+            Wish::Use => self.work("Using the changes", |env, log| server::live::use_now(env, log).map(drop)),
             Wish::Restart => self.work("Restarting the server", server::restart),
             Wish::Play { map } => {
                 if !self.maps().iter().any(|(name, _)| *name == map) {
@@ -451,7 +455,10 @@ impl Desk {
             .collect();
         let open = public::current(&env);
         let running = papers.view.state != "stopped";
-        let waits = |started: Settings| started != env.settings.at_start();
+        let runs = running.then(|| server::live::running(&env)).flatten();
+        let changed = |which: fn(&Running, &Settings) -> Vec<String>| {
+            runs.as_ref().map(|runs| in_words(&which(runs, &env.settings))).unwrap_or_default()
+        };
         json!({
             "name": env.settings.server_name,
             "state": papers.view.state,
@@ -461,7 +468,8 @@ impl Desk {
             "room": env.settings.max_players,
             "rules": env.settings.rules.summary().join(", "),
             // The server runs with other settings than those of now.
-            "waits": running && server::started_with(&env).is_some_and(waits),
+            "ready": changed(Running::can_use),
+            "waits": changed(Running::waiting),
             "unknown": papers.view.unknown,
             "trouble": papers.view.trouble,
             "told": self.told.list(),

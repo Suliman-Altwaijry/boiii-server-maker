@@ -17,6 +17,7 @@ use bsm_core::newer::Newer;
 use bsm_core::phone::{self, Reach};
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
+use bsm_core::server::live::{self, Running};
 use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
@@ -56,7 +57,7 @@ pub enum Message {
     /// Memory and age of the server process.
     Vitals(Option<Vitals>),
     /// What the running server was started with.
-    StartedWith(Option<Box<Settings>>),
+    Runs(Option<Box<Running>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
     /// The address in the invite that the user copied, if the server is not
@@ -183,7 +184,7 @@ impl App {
         let mut last_players: Option<Players> = None;
         let mut game_log = scores::Follower::default();
         let mut last_vitals: Option<Vitals> = None;
-        let mut last_start: Option<Settings> = None;
+        let mut last_start: Option<Running> = None;
         let mut last_left_out = Vec::new();
         let mut last_errors = 0;
         let mut last_newer = Vec::new();
@@ -268,9 +269,9 @@ impl App {
                 let _ = tx.send(Message::Vitals(vitals));
                 last_vitals = vitals;
             }
-            let start = vitals.and_then(|_| server::started_with(&env));
+            let start = vitals.and_then(|_| live::running(&env));
             if start != last_start {
-                let _ = tx.send(Message::StartedWith(start.clone().map(Box::new)));
+                let _ = tx.send(Message::Runs(start.clone().map(Box::new)));
                 last_start = start;
             }
             let left_out = left_out::list(&env.data_dir, &env.settings);
@@ -561,7 +562,7 @@ impl App {
                     self.show_phone_code();
                 }
                 Message::Vitals(vitals) => self.vitals = vitals,
-                Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
+                Message::Runs(running) => self.runs = running.map(|r| *r),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
                 Message::Visits(visits) => self.visits = visits,

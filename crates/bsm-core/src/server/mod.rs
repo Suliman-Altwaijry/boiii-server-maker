@@ -73,6 +73,7 @@ mod checks;
 mod config;
 mod env;
 mod lifecycle;
+pub mod live;
 mod output;
 mod rotation;
 mod seen;

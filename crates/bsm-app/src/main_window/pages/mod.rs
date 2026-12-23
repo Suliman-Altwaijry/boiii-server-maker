@@ -7,6 +7,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
+use bsm_core::server::live::in_words;
 use bsm_core::server::{Culprit, How, State};
 use bsm_core::{hours, tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
@@ -28,6 +29,9 @@ pub(crate) use scores::Scores;
 
 pub use maps::Picker;
 
+const USE_NOW_HINT: &str =
+    "Nobody is dropped. Starting points and perks are for who comes in from now on, and the \
+    first round is for the next game.";
 const GO_PUBLIC_HINT: &str =
     "Starts the server and opens it to the internet, so people outside your home can \
     join. Asks before it changes anything.";
@@ -576,18 +580,38 @@ impl App {
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }
-        let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
-        if !self.running() || !self.started_with.as_ref().is_some_and(changed) {
+        self.changes_notice(ui, actions);
+    }
+
+    /// The server still plays with what was set when it was started.
+    fn changes_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(runs) = self.runs.as_ref().filter(|_| self.running()) else { return };
+        if runs.settings == self.settings.at_start() {
             return;
         }
-        let text = match self.players.len() {
-            0 => "Your changes wait for a restart of the server.".to_string(),
-            1 => "Your changes wait for a restart. It drops the player who is in the game.".into(),
-            n => format!("Your changes wait for a restart. It drops the {n} players who are in the game."),
-        };
+        let (usable, waiting) = (runs.can_use(&self.settings), runs.waiting(&self.settings));
+        let mut text = String::new();
+        if !usable.is_empty() {
+            text = format!("Not in the running game yet: {}.", in_words(&usable));
+        }
+        if !waiting.is_empty() {
+            let and = if usable.is_empty() { "Your changes wait" } else { " Other changes wait" };
+            text += &format!("{and} for a restart: {}.", in_words(&waiting));
+            text += &match self.players.len() {
+                0 => String::new(),
+                1 => " It drops the player who is in the game.".into(),
+                n => format!(" It drops the {n} players who are in the game."),
+            };
+        }
+        let up = self.status.as_ref().is_some_and(|s| s.state == State::Running);
         notice(ui, icons::RESTART, &text, WARN, |ui| {
-            if button_if(ui, self.busy.is_none(), icons::RESTART, "Restart now").clicked() {
+            let free = self.busy.is_none();
+            if !waiting.is_empty() && button_if(ui, free, icons::RESTART, "Restart now").clicked() {
                 actions.push(Action::Restart);
+            }
+            let use_now = |ui: &mut egui::Ui| button_if(ui, free && up, icons::DONE, "Use now");
+            if !usable.is_empty() && use_now(ui).on_hover_text(USE_NOW_HINT).clicked() {
+                actions.push(Action::UseNow);
             }
         });
     }

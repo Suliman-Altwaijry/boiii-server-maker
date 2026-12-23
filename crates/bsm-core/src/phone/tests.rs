@@ -313,11 +313,25 @@ fn bans_are_taken_back_and_rules_are_changed() {
 
     // The server was started with other rules.
     let seen = t.ask(json!({ "do": "look" }));
-    assert_eq!((&seen["rules"], &seen["waits"]), (&json!("zombie counter"), &json!(false)));
+    assert_eq!(
+        (&seen["rules"], &seen["waits"], &seen["ready"]),
+        (&json!("zombie counter"), &json!(""), &json!(""))
+    );
     let started = serde_json::to_string(&Settings::default().at_start()).unwrap();
     std::fs::write(data.join("started-with.json"), started).unwrap();
+    let run = |listens: Value| {
+        let run = json!({ "pid": 0, "created": 1, "exe": "", "port": 27017, "map": "zm_zod", "log": "", "listens": listens });
+        std::fs::write(data.join("server-run.json"), run.to_string()).unwrap();
+    };
     t.desk.papers().view.state = "running".into();
-    assert_eq!(t.ask(json!({ "do": "look" }))["waits"], true);
+    let changes = |t: &mut Trial| {
+        let seen = t.ask(json!({ "do": "look" }));
+        (seen["ready"].as_str().unwrap().to_string(), seen["waits"].as_str().unwrap().to_string())
+    };
+    run(json!({ "server": true, "menu": true, "rules": false }));
+    assert_eq!(changes(&mut t), ("".into(), "Zombie counter".into()), "without the script");
+    run(json!({ "server": true, "menu": true, "rules": true }));
+    assert_eq!(changes(&mut t), ("Zombie counter".into(), "".into()));
     t.ask(json!({ "do": "rule", "name": "counter", "value": "off" }));
-    assert_eq!(t.ask(json!({ "do": "look" }))["waits"], false);
+    assert_eq!(changes(&mut t), ("".into(), "".into()));
 }

@@ -129,9 +129,11 @@ Log         What the program did, and a line for commands to the server.
 
 Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
 Tab key reaches every button. Screen readers such as Narrator work too.
-When a change needs a restart of the server, the window says so and has a
-button for it. The Setup page lists the last changes with "Undo" next to
-each, which sets back only that one.
+A change made while the server runs: "Use now" puts the name, the password,
+the start options and the game rules into the running game, and nobody is
+dropped. For the rest, such as another map, there is "Restart now". The Setup
+page lists the last changes with "Undo" next to each, which sets back only
+that one.
 
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions

@@ -51,7 +51,9 @@ impl Part {
     pub fn wanted(&self, settings: &Settings) -> bool {
         match self {
             Part::Menu => settings.any_script_option(),
-            Part::Rules => settings.rules.need_the_script(),
+            // With a menu, for the first rule that is switched on in a running
+            // game (see `server::live`).
+            Part::Rules => settings.menu || settings.rules.need_the_script(),
             Part::Players => settings.max_players > 4,
             Part::ScriptMod(name) => settings.script_mods.contains(name),
         }

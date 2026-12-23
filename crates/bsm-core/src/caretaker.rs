@@ -935,6 +935,7 @@ mod tests {
             console_password: String::new(),
             announced: false,
             menu: Vec::new(),
+            listens: Default::default(),
             round: None,
             mended: None,
             since: None,

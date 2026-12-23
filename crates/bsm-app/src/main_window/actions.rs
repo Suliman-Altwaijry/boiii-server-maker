@@ -52,6 +52,8 @@ pub enum Action {
     /// Close it to the internet again; the server keeps running.
     GoPrivate,
     Stop,
+    /// Tell the running server about the settings that need no restart.
+    UseNow,
     Restart,
     /// The same without these parts, and why: what happened to the map.
     RestartWithout(Vec<Part>, String, Cause),
@@ -158,6 +160,9 @@ impl App {
                 public::stop(env, log)?;
                 let _ = tx.send(Message::Close);
                 Ok(())
+            }),
+            Action::UseNow => self.run_job(ctx, "Use the changes in the running game", |env, log, _| {
+                server::live::use_now(env, log).map(drop)
             }),
             Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
                 server::stop(env, log)?;

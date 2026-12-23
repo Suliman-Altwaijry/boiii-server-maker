@@ -54,7 +54,7 @@ summary { cursor: pointer; padding: 10px 0; }
 .rule input[type=checkbox] { width: 28px; min-height: 28px; margin: 0; flex: none; accent-color: var(--blue); }
 .rule input[type=number] { width: 92px; }
 .rule select, .rule input[type=text] { width: 100%; }
-#waits { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+#waits, #ready { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
 #told li + li { margin-top: 10px; }
 #told .bad { border-left: 3px solid var(--red); padding-left: 10px; }
 dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; max-width: 420px;
@@ -110,8 +110,12 @@ dialog button { flex: 1; white-space: nowrap; }
         <summary>Change them</summary>
         <div id="rules"></div>
       </details>
+      <div class="row" id="ready" hidden>
+        <p class="grow" id="ready-text"></p>
+        <button class="main" id="use-now">Use now</button>
+      </div>
       <div class="row" id="waits" hidden>
-        <p class="grow">Changes wait for a restart of the server.</p>
+        <p class="grow" id="waits-text"></p>
         <button class="main" id="restart-now">Restart</button>
       </div>
     </section>
@@ -274,7 +278,10 @@ function draw(all) {
     $("banned-box").hidden = all.banned.length === 0;
   }
   $("rules-now").textContent = all.rules ? "On: " + all.rules : "The normal game.";
+  $("ready").hidden = !all.ready;
+  $("ready-text").textContent = `Not in the running game yet: ${all.ready}.`;
   $("waits").hidden = !all.waits;
+  $("waits-text").textContent = `Waits for a restart of the server: ${all.waits}.`;
   if ($("trouble-text").textContent !== (all.trouble || "")) { $("trouble-text").textContent = all.trouble || ""; }
   $("trouble").hidden = !all.trouble;
   $("told-card").hidden = all.told.length === 0;
@@ -283,7 +290,7 @@ function draw(all) {
   $("start").hidden = all.state !== "stopped";
   $("again").hidden = !all.again;
   $("restart").hidden = $("stop").hidden = all.state === "stopped";
-  for (const id of ["start", "restart", "restart-now", "stop", "play"]) { $(id).disabled = busy; }
+  for (const id of ["start", "restart", "restart-now", "use-now", "stop", "play"]) { $(id).disabled = busy; }
   $("invite-card").hidden = !all.invite;
   $("invite").textContent = all.invite || "";
   $("invite-hint").textContent = all.public
@@ -390,6 +397,7 @@ $("note-read").onclick = () => note("");
 $("restart").onclick = $("restart-now").onclick = async () => {
   if (await sure("Restart the server?" + somebody(), ["Restart", "main"], ["Cancel", ""]) === 0) { wish({ do: "restart" }); }
 };
+$("use-now").onclick = () => wish({ do: "use" });
 $("stop").onclick = async () => {
   if (await sure("Stop the server?" + somebody(), ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
 };

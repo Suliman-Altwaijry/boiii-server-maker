@@ -1,0 +1,349 @@
+//! Changes that a running server takes over without a restart, so that nobody
+//! is dropped: its name and password, the start options and the game rules.
+//!
+//! The new values go into a small config file that the server is told to read:
+//! the remote console itself would lose spaces and empty values. The scripts
+//! look again when `bsm_change` has another value.
+
+use super::*;
+use crate::changes;
+
+/// Lies next to the server's config for a moment.
+const LIVE_CFG_NAME: &str = "servermaker_live.cfg";
+
+/// Which parts of the running server listen to changes. All false: an older
+/// version started it, whose scripts would not.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listens {
+    pub server: bool,
+    pub menu: bool,
+    pub rules: bool,
+}
+
+impl Listens {
+    /// Those of a server that starts now: a script that no option needs is
+    /// not there.
+    pub(super) fn at_start(env: &Env) -> Listens {
+        let left_out = left_out::list(&env.data_dir, &env.settings);
+        let scripts = config::own_scripts(&env.settings);
+        let there =
+            |part| scripts.iter().any(|s| s.part == part && s.wanted && !config::is_out(&left_out, &part));
+        Listens { server: true, menu: there(Part::Menu), rules: there(Part::Rules) }
+    }
+}
+
+/// What the running server plays with.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Running {
+    pub settings: Settings,
+    pub listens: Listens,
+}
+
+/// None: no server runs that this program has started.
+pub fn running(env: &Env) -> Option<Running> {
+    let listens = load_run(env)?.listens;
+    started_with(env).map(|settings| Running { settings, listens })
+}
+
+impl Running {
+    /// What it plays with once it was told about the settings of `now`.
+    fn told(&self, now: &Settings) -> Settings {
+        let now = now.at_start();
+        let mut s = self.settings.clone();
+        if self.listens.server {
+            s.server_name = now.server_name;
+            s.password = now.password;
+        }
+        let give_back = if self.listens.menu { now.rules.give_back } else { s.rules.give_back };
+        if self.listens.menu {
+            s.menu = now.menu;
+            s.god_all = now.god_all;
+            s.ammo_all = now.ammo_all;
+            s.start_points = now.start_points;
+            s.start_perks = now.start_perks;
+            s.instakill_all = now.instakill_all;
+            s.double_points = now.double_points;
+            s.keep_perks = now.keep_perks;
+            s.scoreboard = now.scoreboard;
+            s.autosave = now.autosave;
+        }
+        if self.listens.rules {
+            s.rules = now.rules;
+        }
+        s.rules.give_back = give_back;
+        s
+    }
+
+    /// The names of the changed settings that it can use at once.
+    pub fn can_use(&self, now: &Settings) -> Vec<String> {
+        changes::titles(&self.settings, &self.told(now))
+    }
+
+    /// The names of those that wait for a restart.
+    pub fn waiting(&self, now: &Settings) -> Vec<String> {
+        changes::titles(&self.told(now), &now.at_start())
+    }
+}
+
+/// "God mode, Weapon set and 2 more".
+pub fn in_words(titles: &[String]) -> String {
+    match titles {
+        [one, two, three, _, ..] => format!("{one}, {two}, {three} and {} more", titles.len() - 3),
+        _ => titles.join(", "),
+    }
+}
+
+fn lines(s: &Settings, found: &content::Content) -> Result<Vec<String>> {
+    let text = [config::server_lines(s)?, config::menu_lines(s), s.rules.config_lines()?];
+    let text = text.concat() + &vote::config_lines(found, s);
+    Ok(text.lines().filter(|line| line.starts_with("set ")).map(String::from).collect())
+}
+
+/// What a line of a config sets.
+fn dvar(line: &str) -> Option<String> {
+    let mut words = line.split_whitespace();
+    let is_set = words.next().is_some_and(|word| word.eq_ignore_ascii_case("set"));
+    words.next().filter(|_| is_set).map(str::to_lowercase)
+}
+
+/// The user's own config has the last word, at a start as well as here.
+fn is_in(own: &str, dvar: &str) -> bool {
+    let code = own.lines().map(|line| line.split("//").next().unwrap_or_default().to_lowercase());
+    code.into_iter()
+        .any(|line| line.split(|c: char| c != '_' && !c.is_alphanumeric()).any(|word| word == dvar))
+}
+
+/// The config with the new lines in the place of the old ones.
+fn renewed(config: &str, news: &[String]) -> String {
+    let mut left: Vec<&String> = news.iter().collect();
+    let mut text = String::new();
+    for line in config.lines() {
+        let new = dvar(line).and_then(|name| left.iter().position(|new| dvar(new).as_ref() == Some(&name)));
+        text += new.map_or(line, |at| left.remove(at).as_str());
+        text += "\n";
+    }
+    for line in left {
+        text += line;
+        text += "\n";
+    }
+    text
+}
+
+/// Tells the running server about everything it can use without a restart.
+/// Returns the names of these settings; none if there was nothing to tell.
+pub fn use_now(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<String>> {
+    validate_settings(&env.settings)?;
+    let console = console(env)?;
+    let (Some(run), Some(before)) = (load_run(env), running(env)) else {
+        return Err(Error::other("The server is not running."));
+    };
+    let after = before.told(&env.settings);
+    let titles = changes::titles(&before.settings, &after);
+    if titles.is_empty() {
+        return Ok(titles);
+    }
+    if after.menu {
+        // Before the menu is there for everybody.
+        crate::trusted::tell(env)?;
+    }
+    let found = if after.rules.map_vote { env.content() } else { Default::default() };
+    let known = lines(&before.settings, &found)?;
+    let mut news = lines(&after, &found)?;
+    let own = fs::read(env.zone_dir().join(CUSTOM_CFG_NAME)).unwrap_or_default();
+    let own = String::from_utf8_lossy(&own);
+    news.retain(|line| !known.contains(line) && !dvar(line).is_some_and(|name| is_in(&own, &name)));
+    if !news.is_empty() {
+        tell(env, &console, &news)?;
+    }
+    let _one = one_at_a_time(env);
+    if load_run(env).is_some_and(|now| now.is(&run)) {
+        // BOIII reads its config again after an update of itself.
+        let path = env.cfg_path();
+        let config = io_ctx(fs::read_to_string(&path), "read", &path)?;
+        io_ctx(fs::write(&path, renewed(&config, &news)), "write", &path)?;
+        fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&after)?)?;
+    }
+    log(&format!("The running server uses this now, without a restart: {}.", titles.join(", ")));
+    Ok(titles)
+}
+
+fn tell(env: &Env, console: &Rcon, news: &[String]) -> Result<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let mark = now.as_millis().to_string();
+    let path = env.zone_dir().join(LIVE_CFG_NAME);
+    let text = format!("{}\nset bsm_change \"{mark}\"\n", news.join("\n"));
+    io_ctx(fs::write(&path, text), "write", &path)?;
+    let answer = console.send(&format!("exec {LIVE_CFG_NAME}")).and_then(|_| {
+        // Its name alone makes the console show the value.
+        let answer = console.send("bsm_change")?;
+        if answer.contains(&mark) {
+            Ok(answer)
+        } else {
+            console.send("bsm_change")
+        }
+    });
+    // It may hold the password.
+    let _ = fs::remove_file(&path);
+    if answer?.contains(&mark) {
+        return Ok(());
+    }
+    Err(Error::other("The server has not confirmed the changes. A restart of the server uses them for sure."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::UdpSocket;
+
+    fn runs(settings: &Settings, menu: bool, rules: bool) -> Running {
+        Running { settings: settings.at_start(), listens: Listens { server: true, menu, rules } }
+    }
+
+    #[test]
+    fn what_can_be_used_at_once_and_what_waits() {
+        let before = Settings { menu: true, ..Settings::default() };
+        let mut now = before.clone();
+        now.server_name = "Night of the undead".into();
+        now.god_all = true;
+        now.rules.weapon_set = "sniper".into();
+        now.rules.give_back = true;
+        now.max_players = 3;
+        now.discord_call = !now.discord_call;
+
+        let all = runs(&before, true, true);
+        let usable = ["God mode", "Give back what players had", "Weapon set", "Name of the server"];
+        assert_eq!(all.can_use(&now), usable);
+        assert_eq!(all.waiting(&now), ["Room for players"], "Discord has nothing to do with the server");
+        assert_eq!(all.told(&now).max_players, before.max_players);
+
+        // The script of the game rules is not there: no rule was on.
+        let some = runs(&before, true, false);
+        assert_eq!(some.can_use(&now), ["God mode", "Give back what players had", "Name of the server"]);
+        assert_eq!(some.waiting(&now), ["Room for players", "Weapon set"]);
+        let rules_only = runs(&before, false, true);
+        assert_eq!(rules_only.can_use(&now), ["Weapon set", "Name of the server"]);
+
+        // An older version started it.
+        let old = Running { listens: Listens::default(), ..all.clone() };
+        assert!(old.can_use(&now).is_empty());
+        assert_eq!(old.waiting(&now).len(), 5);
+        assert!(all.can_use(&before).is_empty() && all.waiting(&before).is_empty());
+    }
+
+    #[test]
+    fn a_long_list_is_cut_short() {
+        let titles = |count: usize| (1..=count).map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(in_words(&titles(3)), "1, 2, 3");
+        assert_eq!(in_words(&titles(5)), "1, 2, 3 and 2 more");
+        assert_eq!(in_words(&[]), "");
+    }
+
+    #[test]
+    fn the_config_gets_the_new_lines() {
+        let config = "// A comment\nset g_password \"old\"\nset bsm_god \"0\"\nexec servermaker_custom.cfg\n";
+        let news = ["set g_password \"\"".to_string(), "set bsm_vote_1 \"zm_zod|Shadows of Evil\"".into()];
+        assert_eq!(
+            renewed(config, &news),
+            "// A comment\nset g_password \"\"\nset bsm_god \"0\"\nexec servermaker_custom.cfg\n\
+             set bsm_vote_1 \"zm_zod|Shadows of Evil\"\n"
+        );
+    }
+
+    #[test]
+    fn the_own_config_has_the_last_word() {
+        let own = "// set g_password \"no\"\r\nseta BSM_God \"1\" // always\r\n";
+        assert!(is_in(own, "bsm_god"));
+        assert!(!is_in(own, "g_password") && !is_in(own, "bsm") && !is_in(own, "always"));
+    }
+
+    #[test]
+    fn everything_that_can_change_has_a_line() {
+        let before = Settings::default();
+        let found = content::Content::default();
+        let mut now = before.clone();
+        now.server_name = "Other".into();
+        now.password = "secret".into();
+        now.menu = !now.menu;
+        now.god_all = true;
+        now.ammo_all = true;
+        now.start_points = 1000;
+        now.start_perks = true;
+        now.instakill_all = true;
+        now.double_points = true;
+        now.keep_perks = true;
+        now.scoreboard = !now.scoreboard;
+        now.rules.give_back = true;
+        now.rules.weapon_set = "smg".into();
+        now.rules.afk_minutes = 5;
+        now.rules.welcome = "Hello there".into();
+        now.rules.map_vote = true;
+        let told = runs(&before, true, true).told(&now);
+        assert_eq!(told, now.at_start());
+        let (old, new) = (lines(&before, &found).unwrap(), lines(&told, &found).unwrap());
+        let news: Vec<String> =
+            new.iter().filter(|line| !old.contains(line)).filter_map(|l| dvar(l)).collect();
+        for name in
+            "live_steam_server_name live_steam_server_description g_password bsm_menu bsm_god bsm_ammo \
+                     bsm_start_points bsm_start_perks bsm_instakill bsm_double_points bsm_keep_perks \
+                     bsm_scoreboard bsm_give_back bsm_set bsm_afk_minutes bsm_welcome bsm_map_vote"
+                .split_whitespace()
+        {
+            assert!(news.iter().any(|n| n == name), "{name} is missing in {news:?}");
+        }
+    }
+
+    /// A server that reads the file, or does not.
+    fn trial(name: &str, reads: bool) -> (Result<()>, String, bool) {
+        let folder = std::env::temp_dir().join(format!("bsm-live-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let mut env = Env::new(Settings::default(), folder.clone(), Vec::new());
+        env.server_dir = folder.clone();
+        let zone = env.zone_dir();
+        fs::create_dir_all(&zone).unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let console = Rcon::new(socket.local_addr().unwrap().port(), "pw");
+        let server = std::thread::spawn(move || {
+            let (mut read, mut buffer) = (String::new(), [0; 1024]);
+            for _ in 0..3 {
+                let Ok((length, from)) = socket.recv_from(&mut buffer) else { break };
+                let text = String::from_utf8_lossy(&buffer[4..length]).to_string();
+                let mark =
+                    read.lines().find_map(|line| line.strip_prefix("set bsm_change ")).unwrap_or("\"\"");
+                let mut answer = format!("\"bsm_change\" is: {mark} default: \"\"");
+                if let Some((_, file)) = text.split_once(" exec ") {
+                    if reads {
+                        read = fs::read_to_string(zone.join(file)).unwrap();
+                    }
+                    answer = String::new();
+                }
+                let done = answer.contains("17");
+                socket
+                    .send_to(&[&[0xFF; 4], b"print ".as_slice(), answer.as_bytes()].concat(), from)
+                    .unwrap();
+                if done {
+                    break;
+                }
+            }
+            read
+        });
+        let told =
+            tell(&env, &console, &["set g_password \"\"".into(), "set bsm_welcome \"Hello  there\"".into()]);
+        let read = server.join().unwrap();
+        let left = env.zone_dir().join(LIVE_CFG_NAME).exists();
+        let _ = fs::remove_dir_all(&folder);
+        (told, read, left)
+    }
+
+    #[test]
+    fn the_server_reads_a_file_and_confirms_it() {
+        let (told, read, left) = trial("reads", true);
+        told.unwrap();
+        assert!(read.starts_with("set g_password \"\"\nset bsm_welcome \"Hello  there\"\nset bsm_change \"1"));
+        assert!(!left, "it may hold the password");
+
+        let (told, _, left) = trial("deaf", false);
+        assert!(told.unwrap_err().to_string().contains("has not confirmed"));
+        assert!(!left);
+    }
+}

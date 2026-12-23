@@ -7,6 +7,7 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
 use bsm_core::hours::Clock;
 use bsm_core::joining::{self, Reach};
+use bsm_core::server::live::{self, in_words};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
@@ -44,6 +45,8 @@ Boiii Server Maker - command line
   bsm autostart [on|off]     Start the server again after a restart of Windows: once you
                              sign in, in the background, public if the server was
                              public. The same switch is in the window
+  bsm apply                  Use changed settings in the running game, without a restart:
+                             name, password, start options and game rules
   bsm play                   Start the game on this PC (on its own port) and show the
                              command that joins your server
   bsm favorite               Add this server to the Favorites list of the game on this PC
@@ -524,6 +527,23 @@ fn message_for_friends(env: &Env, port: u16) -> String {
     net::message_for_friends(s, &title, &command, &content.needed_by_players(s), public::is_announced(env))
 }
 
+/// How a server that runs gets to know what was just saved. Empty: none runs.
+fn how_it_follows(settings: Settings) -> String {
+    let env = Env::discover(settings);
+    let Some(runs) = live::running(&env).filter(|_| server::console(&env).is_ok()) else {
+        return String::new();
+    };
+    let (usable, waiting) = (runs.can_use(&env.settings), runs.waiting(&env.settings));
+    let mut text = String::new();
+    if !usable.is_empty() {
+        text += &format!(" In the running game, without a restart: bsm apply ({}).", in_words(&usable));
+    }
+    if !waiting.is_empty() {
+        text += &format!(" This waits for a restart: {}.", in_words(&waiting));
+    }
+    text
+}
+
 fn names_of(choices: &[rules::Choice]) -> String {
     choices.iter().skip(1).map(|(id, ..)| *id).collect::<Vec<_>>().join(", ")
 }
@@ -595,7 +615,7 @@ fn run() -> Result<i32, Error> {
             println!("\nweapon_set:   normal, {}", names_of(&rules::WEAPON_SETS));
             println!("box_contents: normal, {}", names_of(&rules::BOX_CONTENTS));
             if !args.positional.is_empty() {
-                println!("\nSaved. A running server follows after a restart.");
+                println!("\nSaved.{}", how_it_follows(settings));
             }
             Ok(0)
         }
@@ -666,7 +686,7 @@ fn run() -> Result<i32, Error> {
                         println!("  {line}");
                     }
                     if settings.at_start() != started {
-                        println!("A running server follows after a restart.");
+                        println!("{}", how_it_follows(settings).trim_start());
                     }
                 }
                 _ => return Err(Error::other("Write it like this: bsm changes undo 1")),
@@ -933,6 +953,17 @@ fn run() -> Result<i32, Error> {
                 } else {
                     println!("Saved.");
                 }
+            }
+            Ok(0)
+        }
+        "apply" => {
+            let env = Env::discover(settings);
+            let used = live::use_now(&env, &log)?;
+            let waiting = live::running(&env).map(|runs| runs.waiting(&env.settings)).unwrap_or_default();
+            match (used.is_empty(), waiting.is_empty()) {
+                (true, true) => println!("The running server uses these settings already."),
+                (_, false) => println!("This waits for a restart: {}.", waiting.join(", ")),
+                _ => {}
             }
             Ok(0)
         }

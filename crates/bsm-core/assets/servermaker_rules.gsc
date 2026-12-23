@@ -43,22 +43,12 @@ autoexec function main()
     level.bsm_set = GetDvarString("bsm_set");
     level.bsm_set_upgraded = GetDvarInt("bsm_set_upgraded") != 0;
     level.bsm_order = [];
-    level.bsm_maps = [];
-    if (GetDvarInt("bsm_map_vote") != 0)
-    {
-        bsm_read_maps();
-    }
+    bsm_read_maps();
 
     level thread bsm_on_connect();
     level thread bsm_prepare();
-    if (GetDvarInt("bsm_counter") != 0)
-    {
-        level thread bsm_counter();
-    }
-    if (GetDvarInt("bsm_fresh_game") != 0)
-    {
-        level thread bsm_fresh_game();
-    }
+    level thread bsm_counter();
+    level thread bsm_fresh_game();
 
     // Lets the host tool confirm that this script was compiled and started.
     SetDvar("bsm_loaded_rules", "1");
@@ -80,44 +70,180 @@ bsm_prepare()
         zm::set_round_number(start_round);
     }
     wait 1;
+    foreach (weapon in GetArrayKeys(level.zombie_weapons))
+    {
+        level.zombie_weapons[weapon].bsm_was_in_box = level.zombie_weapons[weapon].is_in_box;
+    }
     bsm_fill_box(GetDvarString("bsm_box"));
+    level.bsm_perk_limit = level.perk_purchase_limit;
     if (GetDvarInt("bsm_no_perk_limit") != 0)
     {
         level.perk_purchase_limit = 99;
     }
-    if (level.bsm_set == "roulette")
-    {
-        level thread bsm_roulette();
-    }
+    level thread bsm_roulette();
+    level thread bsm_follow();
     // The boxes are set up a little later than the weapons.
-    cheap = GetDvarInt("bsm_box_cheap") != 0;
-    stays = GetDvarInt("bsm_box_stays") != 0;
     for (i = 0; i < 30; i++)
     {
-        if (stays)
+        if (GetDvarInt("bsm_box_stays") != 0)
         {
             SetDvar("magic_chest_movable", "0");
         }
-        if (cheap && isdefined(level.chests))
+        if (GetDvarInt("bsm_box_cheap") != 0)
         {
-            foreach (chest in level.chests)
-            {
-                chest.zombie_cost = 10;
-                chest.old_cost = 10;
-            }
+            bsm_cheap_boxes();
         }
         wait 2;
     }
 }
 
+bsm_cheap_boxes()
+{
+    if (!isdefined(level.chests))
+    {
+        return;
+    }
+    foreach (chest in level.chests)
+    {
+        // While a fire sale is on, the usual price is in old_cost.
+        if (!isdefined(chest.bsm_cost) && isdefined(chest.old_cost))
+        {
+            chest.bsm_cost = chest.old_cost;
+        }
+        chest.zombie_cost = 10;
+        chest.old_cost = 10;
+    }
+}
+
+bsm_usual_boxes()
+{
+    if (!isdefined(level.chests))
+    {
+        return;
+    }
+    foreach (chest in level.chests)
+    {
+        if (!isdefined(chest.bsm_cost))
+        {
+            continue;
+        }
+        chest.old_cost = chest.bsm_cost;
+        // The end of a fire sale sets the price itself.
+        if (!isdefined(level.zombie_vars["zombie_powerup_fire_sale_on"]) || !level.zombie_vars["zombie_powerup_fire_sale_on"])
+        {
+            chest.zombie_cost = chest.bsm_cost;
+        }
+    }
+}
+
+// The host has changed rules while the game runs. What is asked for at the
+// moment it is needed (chat commands, welcome text and so on) follows by
+// itself.
+bsm_follow()
+{
+    names = StrTok("bsm_set,bsm_set_upgraded,bsm_box,bsm_box_cheap,bsm_box_stays,bsm_no_perk_limit,bsm_map_vote", ",");
+    known = [];
+    foreach (name in names)
+    {
+        known[name] = GetDvarString(name);
+    }
+    last = GetDvarString("bsm_change");
+    for (;;)
+    {
+        wait 1;
+        if (GetDvarString("bsm_change") == last)
+        {
+            continue;
+        }
+        last = GetDvarString("bsm_change");
+        new = [];
+        foreach (name in names)
+        {
+            value = GetDvarString(name);
+            new[name] = value != known[name];
+            known[name] = value;
+        }
+        if (new["bsm_set"] || new["bsm_set_upgraded"])
+        {
+            bsm_new_set();
+        }
+        if (new["bsm_box"] || (new["bsm_set"] && known["bsm_box"] == "set"))
+        {
+            bsm_fill_box(known["bsm_box"]);
+        }
+        if (new["bsm_box_cheap"])
+        {
+            if (known["bsm_box_cheap"] == "1")
+            {
+                bsm_cheap_boxes();
+            }
+            else
+            {
+                bsm_usual_boxes();
+            }
+        }
+        // The box of this one map never moves.
+        if (new["bsm_box_stays"] && level.script != "zm_prototype")
+        {
+            SetDvar("magic_chest_movable", bsm_word(known["bsm_box_stays"] == "1", "0", "1"));
+        }
+        if (new["bsm_no_perk_limit"])
+        {
+            level.perk_purchase_limit = level.bsm_perk_limit;
+            if (known["bsm_no_perk_limit"] == "1")
+            {
+                level.perk_purchase_limit = 99;
+            }
+        }
+        if (new["bsm_map_vote"])
+        {
+            bsm_read_maps();
+        }
+    }
+}
+
+bsm_word(yes, first, second)
+{
+    if (yes)
+    {
+        return first;
+    }
+    return second;
+}
+
+// Everybody who plays gets the weapons of the new set at once. After a set
+// was switched off, they keep what they have.
+bsm_new_set()
+{
+    level.bsm_set = GetDvarString("bsm_set");
+    level.bsm_set_upgraded = GetDvarInt("bsm_set_upgraded") != 0;
+    foreach (player in GetPlayers())
+    {
+        player.bsm_step = undefined;
+        if (level.bsm_set != "" && player bsm_is_playing())
+        {
+            player.bsm_restored = undefined;
+            player bsm_give_set();
+        }
+    }
+    if (level.bsm_set != "")
+    {
+        bsm_tell_all("The host has chosen other weapons for everybody");
+    }
+}
+
 bsm_fill_box(contents)
 {
+    wanted = [];
+    weapons = GetArrayKeys(level.zombie_weapons);
+    foreach (weapon in weapons)
+    {
+        level.zombie_weapons[weapon].is_in_box = level.zombie_weapons[weapon].bsm_was_in_box;
+    }
     if (contents == "")
     {
         return;
     }
-    wanted = [];
-    weapons = GetArrayKeys(level.zombie_weapons);
     foreach (weapon in weapons)
     {
         good = false;
@@ -317,7 +443,7 @@ bsm_roulette()
         last = level.round_number;
         foreach (player in GetPlayers())
         {
-            if (player bsm_is_playing())
+            if (level.bsm_set == "roulette" && player bsm_is_playing())
             {
                 player bsm_hand_out(bsm_weapons_of("mixed"), 1, level.bsm_set_upgraded);
                 player iprintlnbold("New round, new weapon");
@@ -378,7 +504,7 @@ bsm_gun_watch()
     for (;;)
     {
         wait 0.5;
-        if (!self bsm_is_playing() || !isdefined(self.bsm_step))
+        if (level.bsm_set != "gungame" || !self bsm_is_playing() || !isdefined(self.bsm_step))
         {
             continue;
         }
@@ -397,6 +523,10 @@ bsm_box_watch()
     for (;;)
     {
         self waittill("user_grabbed_weapon");
+        if (GetDvarInt("bsm_box_upgraded") == 0)
+        {
+            continue;
+        }
         wait 0.2;
         weapon = self GetCurrentWeapon();
         if (!isdefined(weapon) || weapon == level.weaponNone || !zm_weapons::can_upgrade_weapon(weapon))
@@ -427,27 +557,12 @@ bsm_on_connect()
 bsm_player()
 {
     self endon("disconnect");
-    if (GetDvarInt("bsm_chat") != 0 || level.bsm_maps.size > 1)
-    {
-        self thread bsm_chat(GetDvarInt("bsm_chat") != 0);
-    }
-    if (GetDvarInt("bsm_box_upgraded") != 0)
-    {
-        self thread bsm_box_watch();
-    }
-    if (GetDvarInt("bsm_afk_minutes") > 0)
-    {
-        self thread bsm_afk(GetDvarInt("bsm_afk_minutes"));
-    }
-    if (level.bsm_set == "gungame")
-    {
-        self thread bsm_gun_watch();
-    }
     self.bsm_played = false;
-    if (GetDvarInt("bsm_join_at_once") != 0)
-    {
-        self thread bsm_join_at_once();
-    }
+    self thread bsm_chat();
+    self thread bsm_box_watch();
+    self thread bsm_afk();
+    self thread bsm_gun_watch();
+    self thread bsm_join_at_once();
     for (;;)
     {
         self waittill("spawned_player");
@@ -503,7 +618,7 @@ bsm_join_at_once()
     while (!self.bsm_played)
     {
         wait 1;
-        if (self.sessionstate != "spectator" || !isdefined(self.spectator_respawn) || level.intermission)
+        if (GetDvarInt("bsm_join_at_once") == 0 || self.sessionstate != "spectator" || !isdefined(self.spectator_respawn) || level.intermission)
         {
             continue;
         }
@@ -535,7 +650,7 @@ bsm_number(value)
 }
 
 // Removes players who do not touch anything, so that others can join.
-bsm_afk(minutes)
+bsm_afk()
 {
     self endon("disconnect");
     idle = 0;
@@ -544,9 +659,10 @@ bsm_afk(minutes)
     for (;;)
     {
         wait 5;
+        minutes = GetDvarInt("bsm_afk_minutes");
         now = self GetPlayerAngles();
         // Waiting for the next round is not doing nothing.
-        busy = self.sessionstate != "playing" || self AttackButtonPressed() || self UseButtonPressed();
+        busy = minutes <= 0 || self.sessionstate != "playing" || self AttackButtonPressed() || self UseButtonPressed();
         if (busy || DistanceSquared(self.origin, origin) > 100 || DistanceSquared(now, angles) > 1)
         {
             idle = 0;
@@ -571,7 +687,7 @@ bsm_afk(minutes)
 
 // --------------------------------------------------------------------- chat
 
-bsm_chat(commands)
+bsm_chat()
 {
     self endon("disconnect");
     for (;;)
@@ -591,7 +707,7 @@ bsm_chat(commands)
             self bsm_vote(words);
             continue;
         }
-        if (!commands)
+        if (GetDvarInt("bsm_chat") == 0)
         {
             continue;
         }
@@ -632,7 +748,12 @@ bsm_chat(commands)
 
 bsm_read_maps()
 {
+    level.bsm_maps = [];
     count = GetDvarInt("bsm_vote_maps");
+    if (GetDvarInt("bsm_map_vote") == 0)
+    {
+        return;
+    }
     for (i = 1; i <= count; i++)
     {
         parts = StrTok(GetDvarString("bsm_vote_" + i), "|");
@@ -846,6 +967,10 @@ bsm_zombies_left()
 
 bsm_counter()
 {
+    while (GetDvarInt("bsm_counter") == 0)
+    {
+        wait 1;
+    }
     text = NewHudElem();
     text.horzAlign = "right";
     text.vertAlign = "top";
@@ -862,7 +987,7 @@ bsm_counter()
     {
         wait 0.5;
         left = 0;
-        if (level flag::exists("start_zombie_round_logic") && level flag::get("start_zombie_round_logic"))
+        if (GetDvarInt("bsm_counter") != 0 && level flag::exists("start_zombie_round_logic") && level flag::get("start_zombie_round_logic"))
         {
             left = bsm_zombies_left();
         }
@@ -892,6 +1017,11 @@ bsm_fresh_game()
         if (GetPlayers().size > 0)
         {
             played = true;
+            empty = 0;
+            continue;
+        }
+        if (GetDvarInt("bsm_fresh_game") == 0)
+        {
             empty = 0;
             continue;
         }

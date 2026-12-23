@@ -41,6 +41,7 @@ use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::script_mods::ScriptMod;
+use bsm_core::server::live::Running;
 use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
@@ -243,7 +244,7 @@ struct App {
     /// The server that this window saw last, until it is stopped on purpose.
     seen: Option<Seen>,
     /// What the running server read when it was started.
-    started_with: Option<Settings>,
+    runs: Option<Running>,
     /// Mistakes in game scripts, with the script mod they belong to.
     script_errors: Vec<(ScriptError, Option<String>)>,
     /// Parts that the server goes without, because they ended the map.
@@ -387,7 +388,7 @@ impl App {
             banned: rcon::banned(&data),
             vitals: None,
             seen: None,
-            started_with: None,
+            runs: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
             visits: Vec::new(),
