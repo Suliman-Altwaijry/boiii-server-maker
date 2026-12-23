@@ -7,6 +7,7 @@ use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
+use bsm_core::public;
 use bsm_core::server::live::in_words;
 use bsm_core::server::{Culprit, How, State};
 use bsm_core::{hours, tray, update, VERSION};
@@ -464,6 +465,20 @@ impl App {
     }
 
     /// Friends would only see "No response", and nothing here would say why.
+    fn strangers_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        notice(ui, icons::WARNING, public::STRANGERS_CAN_CHEAT, WARN, |ui| {
+            let free = self.busy.is_none();
+            if button_if(ui, free, icons::CLOSE, "Leave it so").clicked() {
+                actions.push(Action::LetStrangersCheat);
+            }
+            let hint = "Sets a password that is easy to type, in the running game, too. Nobody is dropped; \
+                        your friends need the new invite.";
+            if button_if(ui, free, icons::KEY, "Set a password").on_hover_text(hint).clicked() {
+                actions.push(Action::LockStrangersOut);
+            }
+        });
+    }
+
     fn kept_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.";
         notice(ui, icons::SHIELD, text, WARN, |ui| {
@@ -588,6 +603,9 @@ impl App {
             self.mended_notice(ui, actions);
             if self.kept_out {
                 self.kept_out_notice(ui, actions);
+            }
+            if self.strangers {
+                self.strangers_notice(ui, actions);
             }
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);

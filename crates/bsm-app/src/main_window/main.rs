@@ -265,6 +265,8 @@ struct App {
     old_invite: Option<String>,
     /// The invite that friends have holds a password that was changed since.
     old_password: bool,
+    /// Strangers can join and open the mod menu.
+    strangers: bool,
     /// The Windows Firewall keeps everybody else out, as far as that was looked at.
     kept_out: bool,
     /// A look at the firewall is going on.
@@ -399,6 +401,7 @@ impl App {
             mended: None,
             old_invite: None,
             old_password: false,
+            strangers: false,
             kept_out: false,
             firewall_looked_at: Arc::default(),
             update: update::known(&data),

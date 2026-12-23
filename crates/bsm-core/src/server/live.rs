@@ -74,6 +74,18 @@ impl Running {
         s
     }
 
+    /// What it plays with, with the password of `now`. Who may open the mod
+    /// menu is not among that: the server hears of it at once.
+    fn with_password_of(&self, now: &Settings) -> Settings {
+        Settings {
+            password: now.password.clone(),
+            menu_only: now.menu_only,
+            menu_players: now.menu_players.clone(),
+            trusted: now.trusted.clone(),
+            ..self.settings.clone()
+        }
+    }
+
     /// The names of the changed settings that it can use at once.
     pub fn can_use(&self, now: &Settings) -> Vec<String> {
         changes::titles(&self.settings, &self.told(now))
@@ -196,6 +208,17 @@ pub fn use_now(env: &Env, log: &dyn Fn(&str)) -> Result<Vec<String>> {
     Ok(titles)
 }
 
+/// Gives the running server the password of the settings, and nothing else
+/// that may still wait.
+pub fn use_password(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+    let runs = running(env).ok_or_else(|| Error::other("The server is not running."))?;
+    let env = Env { settings: runs.with_password_of(&env.settings), ..env.clone() };
+    if use_now(&env, log)?.is_empty() {
+        return Err(Error::other("Only a restart of the server uses the new password."));
+    }
+    Ok(())
+}
+
 pub(super) fn tell(env: &Env, console: &Rcon, news: &[String]) -> Result<()> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let mark = now.as_millis().to_string();
@@ -257,6 +280,22 @@ mod tests {
         assert!(old.can_use(&now).is_empty());
         assert_eq!(old.waiting(&now).len(), 5);
         assert!(all.can_use(&before).is_empty() && all.waiting(&before).is_empty());
+    }
+
+    #[test]
+    fn a_password_alone_can_be_used() {
+        let before = Settings { menu: true, ..Settings::default() };
+        let mut now = Settings { password: "brains".into(), god_all: true, ..before.clone() };
+        now.server_name = "Not yet".into();
+        now.menu_only = true;
+        let runs = runs(&before, true, true);
+        assert!(runs.can_use(&now).len() > 1);
+        let only = runs.with_password_of(&now);
+        assert_eq!(runs.can_use(&only).len(), 1, "{:?}", runs.can_use(&only));
+        let told = runs.told(&only);
+        assert_eq!((told.password.as_str(), told.god_all), ("brains", false));
+        assert_eq!(told.server_name, before.server_name);
+        assert!(!only.menu_is_for_everybody());
     }
 
     #[test]

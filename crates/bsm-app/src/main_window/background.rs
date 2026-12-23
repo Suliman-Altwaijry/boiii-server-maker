@@ -64,6 +64,7 @@ pub enum Message {
     /// there any more.
     OldInvite(Option<String>),
     OldPassword(bool),
+    Strangers(bool),
     /// Whether the Windows Firewall keeps everybody else out.
     KeptOut(bool),
     /// Whether the page for the phone can be reached.
@@ -184,7 +185,7 @@ impl App {
         let tx = self.tx.clone();
         let mut last_saves: Option<Vec<saves::Save>> = None;
         let mut last_open: Option<Opening> = None;
-        let (mut last_old_invite, mut last_old_password) = (None, false);
+        let (mut last_old_invite, mut last_old_password, mut last_strangers) = (None, false, false);
         let mut last_addresses = self.addresses.clone();
         let mut care = Caretaker::default();
         let mut take_over = TakeOver::default();
@@ -235,6 +236,11 @@ impl App {
             if old_password != last_old_password {
                 let _ = tx.send(Message::OldPassword(old_password));
                 last_old_password = old_password;
+            }
+            let strangers = running && public::strangers_can_cheat(&env);
+            if strangers != last_strangers {
+                let _ = tx.send(Message::Strangers(strangers));
+                last_strangers = strangers;
             }
             let errors = RefCell::new(Vec::new());
             let log = |line: &str| {
@@ -569,6 +575,7 @@ impl App {
                 Message::Public(open) => self.public = open,
                 Message::OldInvite(address) => self.old_invite = address,
                 Message::OldPassword(old) => self.old_password = old,
+                Message::Strangers(strangers) => self.strangers = strangers,
                 Message::KeptOut(kept_out) => self.kept_out = kept_out,
                 Message::PhonePage(reach) => self.phone_page = reach,
                 Message::PhoneMayCome => {

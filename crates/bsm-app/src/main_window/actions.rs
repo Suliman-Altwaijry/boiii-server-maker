@@ -95,6 +95,9 @@ pub enum Action {
     LetFriendsIn,
     /// The user does not want that now.
     LeaveFirewall,
+    /// Give the running server a password at once.
+    LockStrangersOut,
+    LetStrangersCheat,
     /// Write the settings again over a file that cannot be read.
     MendSettings,
     NetCheck,
@@ -165,6 +168,19 @@ impl App {
             Action::UseNow => self.run_job(ctx, "Use the changes in the running game", |env, log, _| {
                 server::live::use_now(env, log).map(drop)
             }),
+            Action::LockStrangersOut => {
+                if self.settings.password.is_empty() {
+                    match rcon::easy_password() {
+                        Ok(password) => self.settings.password = password,
+                        Err(e) => return self.toast(e.to_string()),
+                    }
+                }
+                self.run_job(ctx, "Set a password", |env, log, _| server::live::use_password(env, log));
+            }
+            Action::LetStrangersCheat => {
+                self.strangers = false;
+                self.run_job(ctx, "Leave the mod menu open", |env, _, _| public::let_strangers_cheat(env));
+            }
             Action::TestServer => self.run_job(ctx, "Test the running server", |env, log, tx| {
                 let text = netcheck::format_findings(&server::probe::test_now(env, log)?);
                 log(&text);

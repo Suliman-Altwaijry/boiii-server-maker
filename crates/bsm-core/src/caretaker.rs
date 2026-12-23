@@ -84,6 +84,8 @@ pub struct Caretaker {
     list_tried: Option<Instant>,
     /// The same for who may open the mod menu.
     menu_tried: Option<Instant>,
+    /// Strangers could cheat at the last look.
+    strangers: bool,
     players: PlayerWatch,
     pilot: Autopilot,
     opener: Opener,
@@ -187,6 +189,7 @@ impl Caretaker {
         self.keep_port_open(env, status, open, log);
         self.keep_the_list_right(env, status, log);
         self.keep_the_menu_right(env, status, log);
+        self.look_for_strangers(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
         self.see_who_left(env, log);
@@ -412,6 +415,21 @@ impl Caretaker {
         if trusted::tell(env).is_ok_and(|told| told) {
             log(&format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings)));
         }
+    }
+
+    /// A setting that was changed since can open the mod menu to strangers.
+    fn look_for_strangers(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        if !status.managed || status.state != State::Running {
+            return; // said once, not after every map
+        }
+        let now = public::strangers_can_cheat(env);
+        if now && !self.strangers {
+            log(&format!(
+                "ERROR: {} Set a password, or choose who may open it.",
+                public::STRANGERS_CAN_CHEAT
+            ));
+        }
+        self.strangers = now;
     }
 
     /// Maps and mods of the running server that have a newer version.

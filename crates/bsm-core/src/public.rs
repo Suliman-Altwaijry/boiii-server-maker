@@ -18,6 +18,7 @@ use crate::netcheck::{self, Firewall, Level};
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
 use crate::sent_invite;
 use crate::server::{self, Env, SetupOptions, State, Status};
+use crate::settings::Settings;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -90,6 +91,8 @@ impl Opening {
 struct Saved {
     /// The user has agreed to going public before.
     agreed: bool,
+    /// And to strangers who can open the mod menu.
+    menu_for_strangers: bool,
     open: Option<Opening>,
 }
 
@@ -120,6 +123,27 @@ fn now() -> u64 {
 /// How players on the internet reach the server, if it is public.
 pub fn current(env: &Env) -> Option<Opening> {
     load(env).open.filter(Opening::can_be_reached)
+}
+
+/// What to say while it is so.
+pub const STRANGERS_CAN_CHEAT: &str =
+    "Strangers can join this server and use every cheat, kick players and end the \
+    game: it is open to the internet, has no password, and its mod menu opens for everybody.";
+
+/// Whether that is so with the running server, and the host has not agreed to
+/// it. Any change of the settings can bring it about, long after going public.
+pub fn strangers_can_cheat(env: &Env) -> bool {
+    let saved = load(env);
+    let open = saved.open.is_some_and(|open| open.can_be_reached());
+    let met = || server::live::met(env);
+    let free = |s: Settings| s.menu && s.password.is_empty() && s.menu_is_for_everybody();
+    open && !saved.menu_for_strangers && free(met())
+}
+
+/// The host wants it that way.
+pub fn let_strangers_cheat(env: &Env) -> Result<()> {
+    let _one_at_a_time = router_work();
+    store(env, &Saved { menu_for_strangers: true, ..load(env) })
 }
 
 /// Whether BOIII's server list, which everybody sees in the game, is told about
@@ -471,6 +495,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     let mut env = env.clone();
     let mut saved = load(&env);
     saved.agreed = true;
+    saved.menu_for_strangers = plan.strangers_get_the_menu();
     store(&env, &saved)?;
 
     let before = server::status(&env);
@@ -869,7 +894,6 @@ mod tests {
     use super::*;
     use crate::router::fake::{Behaviour, FakeRouter};
     use crate::router::LEASE_SECONDS;
-    use crate::settings::Settings;
 
     const PUBLIC: Ipv4Addr = Ipv4Addr::new(51, 235, 8, 110);
 
@@ -1040,7 +1064,7 @@ mod tests {
 
         // Forwarded by hand, so closing has nothing to ask the router.
         let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None, vpn: false };
-        store(&env, &Saved { agreed: true, open: Some(open.clone()) }).unwrap();
+        store(&env, &Saved { agreed: true, open: Some(open.clone()), ..Saved::default() }).unwrap();
         assert_eq!(current(&env), Some(open));
         close(&env, &|_| {});
         assert_eq!((current(&env), load(&env).agreed), (None, true));
@@ -1095,6 +1119,28 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_that_strangers_can_open_does_not_stay_unnoticed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let with = |change: &dyn Fn(&mut Settings)| {
+            let mut settings = Settings { menu: true, ..Settings::default() };
+            settings.open_menu_for_everybody();
+            change(&mut settings);
+            Env::new(settings, tmp.path().to_path_buf(), Vec::new())
+        };
+        let env = with(&|_| ());
+        assert!(!strangers_can_cheat(&env), "it is not public");
+        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None, vpn: false };
+        store(&env, &Saved { agreed: true, open: Some(open), ..Saved::default() }).unwrap();
+        assert!(strangers_can_cheat(&env));
+        assert!(!strangers_can_cheat(&with(&|s| s.password = "brains".into())));
+        assert!(!strangers_can_cheat(&with(&|s| s.menu = false)));
+        assert!(!strangers_can_cheat(&with(&|s| s.menu_only = true)));
+        let_strangers_cheat(&env).unwrap();
+        assert!(!strangers_can_cheat(&env), "that is what the host wants");
+        assert!(current(&env).is_some() && load(&env).agreed);
+    }
+
+    #[test]
     fn an_address_nobody_can_reach_is_never_shown() {
         let tmp = tempfile::tempdir().unwrap();
         let env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
@@ -1107,7 +1153,7 @@ mod tests {
         ] {
             let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0, way: Way::Upnp });
             let open = Some(Opening { address: address.into(), port: 27017, mapping, vpn: false });
-            store(&env, &Saved { agreed: true, open: open.clone() }).unwrap();
+            store(&env, &Saved { agreed: true, open: open.clone(), ..Saved::default() }).unwrap();
             assert_eq!(current(&env).is_some(), shown, "{address}");
             assert_eq!(load(&env).open, open, "still known, so that Stop closes the port");
         }

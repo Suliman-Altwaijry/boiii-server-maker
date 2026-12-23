@@ -277,6 +277,13 @@ fn on_off(name: &str, v: &str) -> Result<bool, String> {
     rules::on_or_off(v).ok_or_else(|| format!("{name} needs on or off"))
 }
 
+fn strangers_can_cheat() -> String {
+    format!(
+        "{}\n  Set a password: bsm apply --password WORD\n  or choose who may open it: bsm trust NAME",
+        public::STRANGERS_CAN_CHEAT
+    )
+}
+
 /// The page for the phone: `bsm phone`, and with on, off or new.
 fn phone_page(mut settings: Settings, data: &Path, what: Option<&str>) -> Result<i32, Error> {
     match what {
@@ -395,6 +402,9 @@ fn print_status(env: &Env) -> State {
     }
     if st.state != State::Stopped && sent_invite::has_old_password(env) {
         println!("Note: the last invite had another password. Send friends the new one: bsm join");
+    }
+    if st.state != State::Stopped && public::strangers_can_cheat(env) {
+        println!("Note: {}", strangers_can_cheat());
     }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
@@ -963,6 +973,10 @@ fn run() -> Result<i32, Error> {
             Ok(0)
         }
         "apply" => {
+            if settings != Settings::load(&data) {
+                server::validate_settings(&settings)?;
+                settings.save(&data)?;
+            }
             let env = Env::discover(settings);
             let used = live::use_now(&env, &log)?;
             let waiting = live::running(&env).map(|runs| runs.waiting(&env.settings)).unwrap_or_default();
@@ -970,6 +984,9 @@ fn run() -> Result<i32, Error> {
                 (true, true) => println!("The running server uses these settings already."),
                 (_, false) => println!("This waits for a restart: {}.", waiting.join(", ")),
                 _ => {}
+            }
+            if public::strangers_can_cheat(&env) {
+                println!("Note: {}", strangers_can_cheat());
             }
             Ok(0)
         }
