@@ -169,6 +169,21 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     let notes = std::mem::take(&mut t.desk.papers().notes);
     assert_eq!(notes[0], "--- From the phone: Stopping the server ---");
 
+    // The one who looks after the server hears of a start once.
+    let mut phone = Phone { open: Some((t.page, t.desk.clone())), reach: Reach::Open };
+    assert_eq!(phone.start(), None, "it was a stop");
+    t.desk.papers().job = Some(STARTING);
+    assert_eq!(phone.start(), Some(Start::Underway));
+    (t.desk.papers().job, t.desk.papers().started) = (None, true);
+    assert_eq!((phone.start(), phone.start()), (Some(Start::Done), None));
+    t.page = phone.open.take().unwrap().0;
+    assert_eq!(phone.start(), None);
+
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!(seen["again"], false, "it runs");
+    (t.desk.papers().view.state, t.desk.papers().view.was_public) = ("stopped".into(), true);
+    assert_eq!(t.ask(json!({ "do": "look" }))["again"], true);
+
     // Only one thing at a time.
     t.desk.papers().job = Some("Changing the map");
     assert_eq!(t.ask(json!({ "do": "restart" }))["error"], "The PC is not ready yet: Changing the map...");

@@ -6,7 +6,7 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::icon::{needs_the_host, ServerIcon};
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, background, crash, hours, public, scores, Error};
+use bsm_core::{autostart, background, crash, public, scores, Error};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,8 +20,8 @@ fn load(data: &Path) -> Env {
 }
 
 /// Until the server is stopped or a window opens again; with opening hours it
-/// also waits while the server is closed. `resume`: Windows was
-/// started, and the server has to be started again first.
+/// or the page for the phone it also waits while the server is stopped.
+/// `resume`: Windows was started, and the server has to be started again first.
 pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Error> {
     let Some(duty) = background::on_duty(data) else { return Ok(1) };
     let errors = RefCell::new(Vec::new());
@@ -79,9 +79,9 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         if env.settings.scoreboard && care.in_charge(data) {
             let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        let waits = hours::are_kept(&env.settings);
+        let waits = background::waits(&env.settings);
         if icon.was_quit() && gone > 0 {
-            note("--- Quit near the clock: the server does not open by itself until this program is opened ---");
+            note("--- Quit near the clock: until this program is opened, the server does not open by itself, and your phone cannot start it ---");
             return false;
         }
         if (gone > 0 && !waits) || !care.in_charge(data) {

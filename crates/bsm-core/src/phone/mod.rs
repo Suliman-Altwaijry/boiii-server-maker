@@ -173,12 +173,24 @@ enum Wish {
     },
 }
 
+const STARTING: &str = "Starting the server";
+
+/// A start of the server from the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    Underway,
+    /// It has just worked. This is said once.
+    Done,
+}
+
 /// What the one who looks after the server sees.
 #[derive(Default)]
 struct View {
     state: String,
     map: String,
     port: u16,
+    /// It was public the last time.
+    was_public: bool,
     players: Vec<Player>,
     /// Why nobody can tell who is there.
     unknown: Option<String>,
@@ -192,6 +204,8 @@ struct Papers {
     asked: Option<Instant>,
     /// What is being done just now.
     job: Option<&'static str>,
+    /// The server was started, and nobody has asked yet.
+    started: bool,
     /// How the last one went, with a number to tell it from the one before.
     news: (u64, String, bool),
     /// For the log of the one who looks after the server.
@@ -278,7 +292,7 @@ impl Desk {
             Wish::Say { text } => done(server::console(&self.env()).and_then(|console| console.say(&text))),
             Wish::Kick { slot, id } => done(self.kick(slot, &id, false)),
             Wish::Ban { slot, id } => done(self.kick(slot, &id, true)),
-            Wish::Start => self.work("Starting the server", |env, log| {
+            Wish::Start => self.work(STARTING, |env, log| {
                 server::validate_settings(&env.settings)?;
                 server::start(env, log).map(drop)
             }),
@@ -288,7 +302,9 @@ impl Desk {
                 if !self.maps().iter().any(|(name, _)| *name == map) {
                     return Err("This map is not on the PC.".into());
                 }
-                self.work("Changing the map", move |env, log| {
+                let stopped = self.papers().view.state == "stopped";
+                let title = if stopped { STARTING } else { "Changing the map" };
+                self.work(title, move |env, log| {
                     let mut settings = env.settings.clone();
                     settings.choose_map(&map);
                     // That would be a game on another map.
@@ -325,6 +341,7 @@ impl Desk {
             "players": players,
             "room": env.settings.max_players,
             "unknown": papers.view.unknown,
+            "again": !running && papers.view.was_public,
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
             "invite": running.then(|| invite(&env.settings, open.as_ref(), papers.view.port)),
             "job": papers.job,
@@ -378,7 +395,10 @@ impl Desk {
             let done = crash::contained(|| work(&Env::discover(Settings::load(&desk.data_dir)), &log));
             let mut papers = desk.papers();
             let (text, bad) = match done.and_then(|done| done) {
-                Ok(()) => (format!("{title}: done"), false),
+                Ok(()) => {
+                    papers.started |= title == STARTING;
+                    (format!("{title}: done"), false)
+                }
                 Err(e) => {
                     papers.notes.push(format!("ERROR: {e}"));
                     (e.to_string(), true)
@@ -430,8 +450,17 @@ pub(crate) struct Phone {
 }
 
 impl Phone {
+    /// Whether the server is being started from the phone, or just was.
+    pub fn start(&self) -> Option<Start> {
+        let mut papers = self.open.as_ref()?.1.papers();
+        if papers.job == Some(STARTING) {
+            return Some(Start::Underway);
+        }
+        std::mem::take(&mut papers.started).then_some(Start::Done)
+    }
+
     /// Opens or closes the page. Returns true if a phone is looking at it.
-    pub fn look(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
+    pub fn look(&mut self, env: &Env, status: &Status, was_public: bool, log: &dyn Fn(&str)) -> bool {
         let before = std::mem::take(&mut self.reach);
         self.reach = match env.settings.phone {
             false => Reach::Off,
@@ -463,6 +492,7 @@ impl Phone {
         .into();
         papers.view.map = status.info.get("mapname").unwrap_or(&env.settings.map).clone();
         papers.view.port = status.port;
+        papers.view.was_public = was_public;
         if status.state != State::Running {
             (papers.view.players, papers.view.unknown) = (Vec::new(), None);
         }

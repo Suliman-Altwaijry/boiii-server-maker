@@ -111,7 +111,8 @@ While you play, the PC shows the game. Switch on **A page for your phone** on th
 - It is off until you switch it on, and works in your home network only: no port is opened on the router. Windows asks once, because its firewall has to let devices from your own network reach the page (TCP port 27080). The rule is called "Boiii Server Maker: page for the phone" and stays when you switch the page off; nothing answers there then.
 - Whoever has the link and is in your home network can do what you can do on the page. **New link** (or `bsm phone new`) makes the old one worthless.
 - The connection is plain HTTP, as with most devices at home: somebody who listens in the same network could read along. Orders are signed with the key in the link, which is never sent, so listening is not enough to give any. Use it in a network you trust, not in a shared one.
-- The page is there while the window is open or the server is looked after in the background. If the window is closed and you stop the server from the phone, only the PC can start it again.
+- The page stays when you close the window, also while the server is stopped: then an icon near the clock shows that this PC waits for your phone ("Quit" there ends it). A PC that sleeps or is switched off cannot be reached.
+- A server that was open to the internet is open again when you start it from the phone.
 
 ### Discord
 

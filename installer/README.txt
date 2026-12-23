@@ -229,7 +229,8 @@ Your phone          A page for your phone, while the PC shows the game: who is
                     works in your home network only and opens nothing on the
                     router; Windows asks once about its firewall. Whoever has
                     the link and is in your network can do the same. "New
-                    link" makes the old one worthless.
+                    link" makes the old one worthless. When you close the
+                    window, an icon near the clock waits for your phone.
 Discord             One message in a channel that always shows whether the
                     server is online, the map and the players. In Discord:
                     Edit Channel > Integrations > Webhooks > New Webhook >

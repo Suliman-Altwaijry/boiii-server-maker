@@ -279,6 +279,9 @@ fn phone_page(mut settings: Settings, data: &Path, what: Option<&str>) -> Result
             }
             settings.phone = true;
             settings.save(data)?;
+            if let Err(e) = background::make_sure(&paths::exe_dir(), data) {
+                println!("Note: {e}");
+            }
         }
         Some("off") => {
             settings.phone = false;
@@ -447,7 +450,7 @@ const NOTHING_TO_WATCH: &str = "The server is not running. Start it first: bsm s
 fn watch(data: &Path) -> Result<i32, Error> {
     let load = || Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     let mut care = Caretaker::that_stays_up();
-    if server::load_run(&load()).is_none() && !hours::are_kept(&load().settings) {
+    if server::load_run(&load()).is_none() && !background::waits(&load().settings) {
         return Err(Error::other(NOTHING_TO_WATCH));
     }
     if !care.in_charge(data) && background::relieve(data) {
@@ -478,7 +481,7 @@ fn watch(data: &Path) -> Result<i32, Error> {
         if env.settings.scoreboard {
             let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        gone < 10 || hours::are_kept(&env.settings)
+        gone < 10 || background::waits(&env.settings)
     });
     println!("The server was stopped.");
     Ok(0)
@@ -813,11 +816,16 @@ fn run() -> Result<i32, Error> {
         }
         "watch" if args.unseen => unseen::watch(&data, window_app(), args.resume),
         "watch" if args.background => {
-            let outlook = hours::outlook(&settings, false, Clock::now());
-            if server::load_run(&Env::new(settings, data.clone(), Vec::new())).is_none() {
-                let outlook = outlook.ok_or_else(|| Error::other(NOTHING_TO_WATCH))?;
+            if server::load_run(&Env::new(settings.clone(), data.clone(), Vec::new())).is_none() {
+                if !background::waits(&settings) {
+                    return Err(Error::other(NOTHING_TO_WATCH));
+                }
                 background::start(&paths::exe_dir(), &data)?;
-                println!("{outlook} Until then it waits near the clock. The window app takes over when you open it.");
+                match hours::outlook(&settings, false, Clock::now()) {
+                    Some(outlook) => print!("{outlook} Until then it waits near the clock."),
+                    None => print!("The server is stopped. Your phone can start it."),
+                }
+                println!(" The window app takes over when you open it.");
                 return Ok(0);
             }
             background::start(&paths::exe_dir(), &data)?;

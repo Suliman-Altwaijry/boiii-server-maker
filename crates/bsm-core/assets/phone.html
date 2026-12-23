@@ -34,7 +34,7 @@ button:disabled { opacity: .45; }
 :focus-visible { outline: 3px solid #8ab4ff; outline-offset: 2px; }
 .row { display: flex; gap: 10px; align-items: center; }
 .row > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.row + .row, .gap { margin-top: 10px; }
+.row + .row, .gap, .gap + .row { margin-top: 10px; }
 ul { list-style: none; margin: 0; padding: 0; }
 li { background: var(--well); border-radius: 10px; padding: 8px 8px 8px 14px; margin-top: 8px; }
 code { display: block; background: var(--well); border-radius: 10px; padding: 12px; overflow-wrap: anywhere; user-select: all;
@@ -76,6 +76,7 @@ dialog button { flex: 1; white-space: nowrap; }
         <button class="grow" id="restart">Restart</button>
         <button class="grow" id="stop">Stop</button>
       </div>
+      <p class="muted gap" id="again" hidden>It was open to the internet the last time, and will be again.</p>
       <div class="row">
         <select class="grow" id="maps" aria-label="Map"></select>
         <button id="play">Play it</button>
@@ -222,6 +223,7 @@ function draw(all) {
   }
   $("say-card").hidden = !running;
   $("start").hidden = all.state !== "stopped";
+  $("again").hidden = !all.again;
   $("restart").hidden = $("stop").hidden = all.state === "stopped";
   for (const id of ["start", "restart", "stop", "play"]) { $(id).disabled = busy; }
   $("invite-card").hidden = !all.invite;
@@ -260,8 +262,7 @@ $("restart").onclick = async () => {
   if (await sure("Restart the server?" + somebody(), ["Restart", "main"], ["Cancel", ""]) === 0) { wish({ do: "restart" }); }
 };
 $("stop").onclick = async () => {
-  const text = "Stop the server?" + somebody() + " If the program is not open on the PC, only the PC can start it again.";
-  if (await sure(text, ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
+  if (await sure("Stop the server?" + somebody(), ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
 };
 $("play").onclick = async () => {
   const map = $("maps").selectedOptions[0];

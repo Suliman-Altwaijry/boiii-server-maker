@@ -10,7 +10,7 @@ use crate::discord::{Discord, Notice};
 use crate::hours::{self, Clock, Look, Opener, Wanted};
 use crate::left_out::Part;
 use crate::newer::{self, Newer};
-use crate::phone::{self, Phone};
+use crate::phone::{self, Phone, Start};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::renewal::Renewal;
@@ -150,7 +150,11 @@ impl Caretaker {
             return None;
         }
         self.look_at_the_settings(&env.data_dir, log);
-        let want_players = self.phone.look(env, status, log) || want_players;
+        let want_players = self.phone.look(env, status, self.opener.was_public(), log) || want_players;
+        let from_afar = self.phone.start();
+        if from_afar == Some(Start::Done) {
+            self.opener.started_from_afar(&env.data_dir);
+        }
         let run = server::load_run(env);
         let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
         if awake != self.awake {
@@ -164,7 +168,12 @@ impl Caretaker {
             }
         }
         let (cared_for, started) = (self.watchdog.cares_for(run.as_ref()), run.is_some());
-        if self.repair(env, status, open, run, log) || self.open(env, status, open, cared_for, started, log) {
+        if self.repair(env, status, open, run, log) {
+            return None;
+        }
+        // Until it is known how the start went, a server that is not public
+        // yet would count as one that nobody wants public.
+        if from_afar.is_none() && self.open(env, status, open, cared_for, started, log) {
             return None;
         }
         self.keep_port_open(env, status, open, log);

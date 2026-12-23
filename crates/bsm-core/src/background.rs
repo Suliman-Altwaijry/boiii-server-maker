@@ -4,8 +4,9 @@
 
 use crate::caretaker::Caretaker;
 use crate::error::{io_ctx, Error, Result};
+use crate::settings::Settings;
 use crate::signal::{self, Signal};
-use crate::{autopilot, fsutil, paths, proc, server};
+use crate::{autopilot, fsutil, hours, paths, proc, server};
 use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -81,6 +82,12 @@ pub fn make_sure(programs: &Path, data_dir: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+/// Whether somebody has to be there while the server is stopped: for its
+/// opening time, or for the phone, which can start it.
+pub fn waits(settings: &Settings) -> bool {
+    hours::are_kept(settings) || settings.phone
 }
 
 pub fn is_looked_after(data_dir: &Path) -> bool {

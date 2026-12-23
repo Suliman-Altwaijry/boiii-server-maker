@@ -13,7 +13,7 @@ use bsm_core::firewall::Answer;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, hours, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
     APP_TITLE,
 };
 use std::cell::{Cell, RefCell};
@@ -810,9 +810,9 @@ impl App {
     }
 }
 
-/// The window closes while the server is closed, too.
+/// The window closes while the server is stopped, too.
 fn wait_for_the_opening() {
-    if hours::are_kept(&Settings::load(&paths::data_dir())) {
+    if background::waits(&Settings::load(&paths::data_dir())) {
         let _ = background::start(&paths::exe_dir(), &paths::data_dir());
     }
 }

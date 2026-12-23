@@ -340,6 +340,20 @@ impl Opener {
         self.note(data_dir, noted);
     }
 
+    /// The server was public when it was last seen running.
+    pub fn was_public(&self) -> bool {
+        self.noted.as_ref().is_some_and(|noted| noted.public)
+    }
+
+    /// It was started from the phone, where nobody can press "Go public": it
+    /// becomes public again if it was.
+    pub fn started_from_afar(&mut self, data_dir: &Path) {
+        let mut noted = self.noted.clone().unwrap_or_default();
+        noted.publish = noted.public.then_some(TRIES);
+        self.publish_again = None;
+        self.note(data_dir, noted);
+    }
+
     /// True if nothing more is tried for this opening.
     pub fn has_given_up(&self) -> bool {
         self.again.is_none()
@@ -534,6 +548,30 @@ mod tests {
         assert_eq!(t.look(&s, Stopped, false, 66 * 60), Open);
         t.opened(true, 66 * 60);
         assert_eq!(t.look(&s, Running, false, 66 * 60 + 2), Nothing);
+    }
+
+    #[test]
+    fn started_from_the_phone_it_is_as_public_as_before() {
+        use State::*;
+        use Wanted::*;
+        let s = Settings::default(); // no opening hours
+        let mut t = Trial::new();
+        t.look(&s, Running, false, 0);
+        t.opener.started_from_afar(t.data.path());
+        assert!(!t.opener.was_public());
+        assert_eq!(t.look(&s, Running, false, 1), Nothing, "it never was");
+
+        t.look(&s, Running, true, 2);
+        assert_eq!(t.look(&s, Stopped, false, 3), Nothing);
+        assert!(t.opener.was_public());
+        t.opener.started_from_afar(t.data.path());
+        assert_eq!(t.look(&s, Starting, false, 4), Nothing);
+        assert_eq!(t.look(&s, Running, false, 5), Publish);
+        assert_eq!(t.look(&s, Running, true, 6), Nothing);
+        // Started at the PC, for home only: that counts from then on.
+        t.look(&s, Stopped, false, 7);
+        t.look(&s, Running, false, 8);
+        assert!(!t.opener.was_public());
     }
 
     #[test]
