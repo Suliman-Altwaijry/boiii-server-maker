@@ -477,7 +477,10 @@ Nothing in it depends on where it is.
 
 Updating
 --------
-Run the new BoiiiServerMakerSetup.exe. The program may stay open: setup closes
+When a newer version is out, a button below the menu says so and installs it
+(also: bsm update install). A portable copy opens the page of the release.
+
+By hand: run the new BoiiiServerMakerSetup.exe. The program may stay open: setup closes
 it and opens the new version. A server that is running keeps running, and your
 settings, server folder and scores are kept. If a file cannot be replaced, the
 old version stays complete.

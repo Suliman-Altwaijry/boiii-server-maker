@@ -2,7 +2,6 @@
 //! header), plus one module per tab.
 
 use crate::actions::Action;
-use crate::shell::open_url;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
@@ -79,7 +78,7 @@ fn memory_text(bytes: u64) -> String {
 }
 
 impl App {
-    pub(crate) fn sidebar(&mut self, ctx: &egui::Context) {
+    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let frame = egui::Frame::none().fill(SIDE).inner_margin(egui::Margin::same(14.0));
         egui::SidePanel::left("nav").exact_width(200.0).resizable(false).frame(frame).show(ctx, |ui| {
             if self.dialog.is_some() || self.picker.is_some() {
@@ -112,9 +111,14 @@ impl App {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                 ui.label(RichText::new(format!("Version {VERSION}")).color(MUTED).size(12.5));
                 if let Some(version) = &self.update {
-                    let out = button(ui, icons::DOWNLOAD, &format!("{version} is out"));
-                    if out.on_hover_text(format!("Opens its page. {}", update::HOW)).clicked() {
-                        open_url(&update::page());
+                    let out =
+                        button_if(ui, self.busy.is_none(), icons::DOWNLOAD, &format!("{version} is out"));
+                    let hint = match self.installed {
+                        true => format!("Installs it. {}", update::WHAT_HAPPENS),
+                        false => format!("Opens its page. {}", update::HOW),
+                    };
+                    if out.on_hover_text(hint).clicked() {
+                        actions.push(Action::GetUpdate);
                     }
                 }
             });

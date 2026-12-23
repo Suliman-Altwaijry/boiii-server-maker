@@ -399,6 +399,7 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || loop {
             let data = paths::data_dir();
+            update::tidy(&data);
             let found = crash::contained(|| {
                 let wanted = Settings::load(&data).look_for_updates && update::is_due(&data);
                 wanted.then(|| update::look(&data).ok()).flatten()

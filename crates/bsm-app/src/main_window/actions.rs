@@ -118,6 +118,8 @@ pub enum Action {
     OpenUrl(String),
     /// Asks now whether there is a newer version of this program.
     LookForUpdate,
+    /// Fetch the newest version and install it, or show its page.
+    GetUpdate,
     /// The page of a Workshop item, by its id.
     OpenWorkshop(String),
     GoTo(Tab),
@@ -388,6 +390,28 @@ impl App {
             }
             Action::Open(path) => open_in_explorer(&path),
             Action::OpenUrl(url) => open_url(&url),
+            Action::GetUpdate if !self.installed => open_url(&update::page()),
+            Action::GetUpdate => {
+                let Some(version) = self.update.clone() else { return };
+                let wake = ctx.clone();
+                self.run_job(ctx, "Install the new version", move |env, log, tx| {
+                    let question = format!(
+                        "{}\n\nThe setup program comes from the page of this project on GitHub, and is run only \
+                         if its checksum is the one that GitHub names.",
+                        update::WHAT_HAPPENS
+                    );
+                    if !ask(tx, &wake, &format!("Install version {version}?"), question, "Install") {
+                        return Ok(());
+                    }
+                    let (version, setup) = update::fetch(&env.data_dir, log)?;
+                    log(&format!("Installing version {version}. This window closes and opens again."));
+                    update::install(&setup, &paths::exe_dir())?;
+                    // Usually this window is closed by now.
+                    let text = format!("Version {version} is installed. Close this window and open it again.");
+                    let _ = tx.send(Message::Info("The new version is there".into(), text));
+                    Ok(())
+                });
+            }
             Action::LookForUpdate => self.run_job(ctx, "Looking for a newer version", |env, log, tx| {
                 let found = update::look(&env.data_dir)?;
                 if found.is_none() {

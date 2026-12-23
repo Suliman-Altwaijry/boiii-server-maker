@@ -90,7 +90,7 @@ Boiii Server Maker - command line
                              --follow also the next ones, until Ctrl+C.
                              --background: instead, what the part in the background
                              did: crashes, restarts, a new address
-  bsm update                 Look for a newer version of this program
+  bsm update [install]       Look for a newer version of this program, or install it
   bsm report                 Show what a bug report needs, without passwords, account
                              names and internet addresses
   bsm fetch-server --steam-user NAME
@@ -1029,9 +1029,32 @@ fn run() -> Result<i32, Error> {
             Ok(0)
         }
         "update" => {
-            match update::look(&data)? {
-                Some(version) => println!("Version {version} is out. {}\n{}", update::HOW, update::page()),
-                None => println!("Version {} is the newest.", bsm_core::VERSION),
+            let installed = update::can_install(&paths::exe_dir());
+            match args.positional.first().map(String::as_str) {
+                None => match update::look(&data)? {
+                    Some(version) if installed => println!(
+                        "Version {version} is out: {}\nInstall it: bsm update install\n{}",
+                        update::page(),
+                        update::WHAT_HAPPENS
+                    ),
+                    Some(version) => {
+                        println!("Version {version} is out. {}\n{}", update::HOW, update::page())
+                    }
+                    None => println!("Version {} is the newest.", bsm_core::VERSION),
+                },
+                Some("install") if installed => {
+                    let (version, setup) = update::fetch(&data, &log)?;
+                    update::install(&setup, &paths::exe_dir())?;
+                    println!("Version {version} is installed.");
+                }
+                Some("install") => {
+                    return Err(Error::other(format!(
+                        "The setup program did not install this copy. {}\n{}",
+                        update::HOW,
+                        update::page()
+                    )))
+                }
+                Some(other) => return Err(Error::other(format!("unknown: bsm update {other}"))),
             }
             Ok(0)
         }

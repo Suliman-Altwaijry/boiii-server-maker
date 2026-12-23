@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 /// The entry in Settings > Apps, in the user's part of the registry.
@@ -69,7 +70,24 @@ pub struct Copy {
     pub installed: Installed,
 }
 
+/// What the setup program did without a window, and why not.
+pub fn silent_log() -> PathBuf {
+    std::env::temp_dir().join("BoiiiServerMakerSetup.log")
+}
+
+/// Why the setup program has failed. `said`: how long its log was before.
+pub fn problem_since(said: u64) -> Option<String> {
+    let text = fs::read(silent_log()).ok()?;
+    let news = String::from_utf8_lossy(text.get(usize::try_from(said).ok()?..)?).into_owned();
+    let (_, why) = news.split_once("error: ")?;
+    Some(why.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 impl Copy {
+    pub fn of_this_user() -> Option<Copy> {
+        Copy::find(&RegKey::predef(HKEY_CURRENT_USER))
+    }
+
     /// `user` is the user's part of the registry. None if there is no copy, or
     /// if its folder is gone.
     pub fn find(user: &RegKey) -> Option<Copy> {

@@ -107,17 +107,23 @@ impl App {
 
     fn update_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         if let Some(version) = &self.update {
-            muted_beside(ui, &format!("Version {version} is out. {}", update::HOW));
+            let how = if self.installed { update::WHAT_HAPPENS } else { update::HOW };
+            muted_beside(ui, &format!("Version {version} is out. {how}"));
         }
         let hint = "Asks GitHub for the newest version number. GitHub sees this PC's internet address, as \
                     every website does, and the name of this app. Nothing is installed.";
         switch_row(ui, &mut self.settings.look_for_updates, "Look once a day", hint);
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            if self.update.is_some() && button(ui, icons::DOWNLOAD, "Get it").clicked() {
+            let free = self.busy.is_none();
+            let get = if self.installed { "Install it" } else { "Get it" };
+            if self.update.is_some() && button_if(ui, free, icons::DOWNLOAD, get).clicked() {
+                actions.push(Action::GetUpdate);
+            }
+            if self.update.is_some() && self.installed && button(ui, icons::OPEN, "What is new").clicked() {
                 actions.push(Action::OpenUrl(update::page()));
             }
-            if button_if(ui, self.busy.is_none(), icons::SEARCH, "Look now").clicked() {
+            if button_if(ui, free, icons::SEARCH, "Look now").clicked() {
                 actions.push(Action::LookForUpdate);
             }
         });

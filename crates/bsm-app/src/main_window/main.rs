@@ -273,6 +273,9 @@ struct App {
     firewall_looked_at: Arc<AtomicBool>,
     /// A newer version of this program.
     update: Option<String>,
+    /// The setup program has installed this copy, and can put a newer one in
+    /// its place.
+    installed: bool,
     /// What had the keyboard's focus before a dialog came up.
     focus: Option<egui::Id>,
     /// The message being typed for the players.
@@ -405,6 +408,7 @@ impl App {
             kept_out: false,
             firewall_looked_at: Arc::default(),
             update: update::known(&data),
+            installed: update::can_install(&paths::exe_dir()),
             left_out: Vec::new(),
             focus: None,
             message: String::new(),
@@ -683,7 +687,7 @@ impl eframe::App for App {
             self.focus = ctx.memory(|m| m.focused());
         }
 
-        self.sidebar(ctx);
+        self.sidebar(ctx, &mut actions);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::same(16.0)))
             .show(ctx, |ui| {

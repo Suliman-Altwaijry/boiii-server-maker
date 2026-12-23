@@ -329,11 +329,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
 }
 
 fn silent_log(text: &str) {
-    if let Ok(mut f) = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(std::env::temp_dir().join("BoiiiServerMakerSetup.log"))
-    {
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(install::silent_log()) {
         let _ = writeln!(f, "{text}");
     }
 }
