@@ -21,8 +21,8 @@ use crate::rcon::{self, Player};
 use crate::rules::{Choice, Rules, BOX_CONTENTS, HELP, WEAPON_SETS, WELCOME_LENGTH};
 use crate::server::live::{in_words, Running};
 use crate::server::{self, Env, State, Status};
-use crate::settings::Settings;
-use crate::{autopilot, changes, crash, fsutil, lag, paths};
+use crate::settings::{Preset, Settings};
+use crate::{autopilot, changes, crash, fsutil, lag, paths, presets};
 use crate::{public, tunnel};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -202,6 +202,10 @@ enum Wish {
     /// Play this map from now on.
     Play {
         map: String,
+    },
+    /// Play this preset from now on.
+    Preset {
+        name: String,
     },
 }
 
@@ -407,7 +411,8 @@ impl Desk {
                 let maps = self.maps();
                 let maps: Vec<Value> =
                     maps.iter().map(|(name, title)| json!({ "name": name, "title": title })).collect();
-                Ok(json!({ "maps": maps, "map": self.env().settings.map }))
+                let settings = self.env().settings;
+                Ok(json!({ "maps": maps, "map": settings.map, "presets": self.presets(&settings) }))
             }
             Wish::Say { text } => done(server::console(&self.env()).and_then(|console| console.say(&text))),
             Wish::Kick { slot, id } => done(self.kick(slot, &id, false)),
@@ -438,20 +443,54 @@ impl Desk {
                 if !self.maps().iter().any(|(name, _)| *name == map) {
                     return Err("This map is not on the PC.".into());
                 }
-                let stopped = self.papers().view.state == "stopped";
-                let title = if stopped { STARTING } else { "Changing the map" };
-                self.work(title, move |env, log| {
-                    let mut settings = env.settings.clone();
+                self.play("Changing the map", move |settings, _| {
                     settings.choose_map(&map);
-                    // That would be a game on another map.
-                    settings.continue_save.clear();
-                    settings.sanitize();
-                    server::validate_settings(&settings)?;
-                    settings.save(&env.data_dir)?;
-                    server::restart(&Env::discover(settings), log)
+                })
+            }
+            Wish::Preset { name } => {
+                let Some(preset) = self.env().settings.presets.remove(&name) else {
+                    return Err("This preset is not on the PC any more.".into());
+                };
+                self.play("Changing to a preset", move |settings, log| {
+                    log(&format!("Preset: {name}"));
+                    settings.apply_preset(&preset);
                 })
             }
         }
+    }
+
+    /// Plays something else from now on, also when the server is stopped.
+    fn play(
+        self: &Arc<Self>,
+        title: &'static str,
+        choose: impl FnOnce(&mut Settings, &dyn Fn(&str)) + Send + 'static,
+    ) -> Done {
+        let stopped = self.papers().view.state == "stopped";
+        self.work(if stopped { STARTING } else { title }, move |env, log| {
+            let mut settings = env.settings.clone();
+            choose(&mut settings, log);
+            // That would be a game on another map.
+            settings.continue_save.clear();
+            settings.sanitize();
+            server::validate_settings(&settings)?;
+            let env = Env::discover(settings);
+            // Before anything stops: is all of it on this PC?
+            content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id)?;
+            env.settings.save(&env.data_dir)?;
+            server::restart(&env, log)
+        })
+    }
+
+    /// Every preset, with what is in it.
+    fn presets(&self, settings: &Settings) -> Vec<Value> {
+        let maps = self.maps();
+        let one = |(name, preset): (&String, &Preset)| {
+            let there = maps.iter().find(|(map, _)| *map == preset.map).map(|(_, title)| title.as_str());
+            let map = there.or(content::official_title(&preset.map)).unwrap_or(&preset.map);
+            let with = presets::in_words(preset, settings).join(", ");
+            json!({ "name": name, "map": map, "with": with, "there": there.is_some() })
+        };
+        settings.presets.iter().map(one).collect()
     }
 
     fn look(&self) -> Value {

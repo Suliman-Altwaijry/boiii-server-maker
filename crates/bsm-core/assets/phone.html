@@ -104,7 +104,7 @@ dialog button { flex: 1; white-space: nowrap; }
       </div>
       <p class="muted gap" id="again" hidden>It was open to the internet the last time, and will be again.</p>
       <div class="row">
-        <select class="grow" id="maps" aria-label="Map"></select>
+        <select class="grow" id="maps" aria-label="Map or preset"></select>
         <button id="play">Play it</button>
       </div>
     </section>
@@ -424,9 +424,10 @@ $("stop").onclick = async () => {
   if (await sure("Stop the server?" + somebody(), ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
 };
 $("play").onclick = async () => {
-  const map = $("maps").selectedOptions[0];
-  if (map && await sure(`Play ${map.textContent}?` + somebody(), ["Play it", "main"], ["Cancel", ""]) === 0) {
-    wish({ do: "play", map: map.value });
+  const one = $("maps").selectedOptions[0];
+  const what = one && (one.preset ? `the preset ${one.preset.name}? ${one.preset.map}, ${one.preset.with || "the normal game"}.` : one.textContent + "?");
+  if (one && await sure("Play " + what + somebody(), ["Play it", "main"], ["Cancel", ""]) === 0) {
+    wish(one.preset ? { do: "preset", name: one.preset.name } : { do: "play", map: one.value });
   }
 };
 $("copy").onclick = () => {
@@ -447,7 +448,20 @@ async function look() {
 }
 async function maps() {
   const all = await ask({ do: "maps" });
-  $("maps").replaceChildren(...all.maps.map(m => new Option(m.title, m.name, false, m.name === all.map)));
+  const maps = all.maps.map(m => new Option(m.title, m.name, false, m.name === all.map));
+  const presets = all.presets.map(p => {
+    const one = new Option(p.there ? p.name : p.name + " (its map is not on the PC)");
+    one.preset = p;
+    one.disabled = !p.there;
+    return one;
+  });
+  $("maps").replaceChildren(...(presets.length ? [group("Presets", presets), group("Maps", maps)] : maps));
+}
+function group(title, options) {
+  const all = document.createElement("optgroup");
+  all.label = title;
+  all.append(...options);
+  return all;
 }
 async function keep() {
   if (key && !document.hidden) {
@@ -455,7 +469,8 @@ async function keep() {
   }
   if (key) { setTimeout(keep, now.job ? 1000 : 3000); } else { $("all").hidden = true; }
 }
-document.onvisibilitychange = () => { if (!document.hidden && key) { look().catch(() => {}); } };
+// Somebody may have made a preset at the PC meanwhile.
+document.onvisibilitychange = () => { if (!document.hidden && key) { look().then(maps).catch(() => {}); } };
 window.onhashchange = () => location.reload();
 if (/^[0-9a-f]{32}$/.test(key)) {
   keep().then(maps).catch(() => {});

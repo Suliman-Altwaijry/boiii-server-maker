@@ -139,6 +139,24 @@ fn the_page_holds_no_secret_and_runs_only_its_own_script() {
     }
 }
 
+/// A preset whose mod is not on the PC changes nothing, and stops nothing.
+#[test]
+fn a_preset_is_used_only_if_all_of_it_is_there() {
+    let mut t = Trial::new();
+    let mut settings = Settings { phone: true, ..Settings::default() };
+    let preset = Preset { map: "zm_nowhere".into(), double_points: true, ..Preset::default() };
+    settings.presets.insert("Fun".into(), preset);
+    settings.save(t.data.path()).unwrap();
+    t.desk.papers().maps = Some((Instant::now(), vec![("zm_zod".into(), "Shadows of Evil".into())]));
+    let shown = t.ask(json!({ "do": "maps" }))["presets"].clone();
+    let expected = json!([{ "name": "Fun", "map": "zm_nowhere", "with": "double points", "there": false }]);
+    assert_eq!(shown, expected);
+    let before = Settings::load(t.data.path());
+    assert_eq!(t.ask(json!({ "do": "preset", "name": "Fun" })), json!({}));
+    assert_eq!(t.wait_for_the_job()["bad"], true);
+    assert_eq!(Settings::load(t.data.path()), before);
+}
+
 #[test]
 fn shows_who_plays_and_what_became_of_a_wish() {
     let mut t = Trial::new();
@@ -162,6 +180,11 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     let gone = t.ask(json!({ "do": "say", "text": "Hello" }));
     assert!(gone["error"].is_string(), "no server runs here");
     assert_eq!(t.ask(json!({ "do": "play", "map": "zm_nowhere" }))["error"], "This map is not on the PC.");
+
+    assert_eq!(
+        t.ask(json!({ "do": "preset", "name": "Gone" }))["error"],
+        "This preset is not on the PC any more."
+    );
 
     assert_eq!(t.ask(json!({ "do": "stop" })), json!({}));
     let news = t.wait_for_the_job();
