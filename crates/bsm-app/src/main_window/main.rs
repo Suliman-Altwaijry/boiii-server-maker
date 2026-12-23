@@ -768,6 +768,9 @@ impl eframe::App for App {
         }
         self.run_queued_action(ctx);
         focus_what_is_there(ctx);
+        if bsm_core::router::is_trial() {
+            ctx.output_mut(|out| out.copied_text.clear());
+        }
         self.autosave();
         if self.look_again && self.busy.is_none() && self.settings_error.is_none() {
             self.refresh(ctx);

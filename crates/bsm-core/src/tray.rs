@@ -382,6 +382,9 @@ pub fn ask(question: &str) -> bool {
 
 /// Puts a text on the clipboard. Another program may hold that for a moment.
 pub fn copy(text: &str) -> bool {
+    if crate::router::is_trial() {
+        return true;
+    }
     (0..10).any(|again| {
         if again > 0 {
             std::thread::sleep(Duration::from_millis(50));

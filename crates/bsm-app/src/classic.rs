@@ -534,7 +534,7 @@ impl App {
                     net::connect_command(&ip, port, &password)
                 }
             };
-            nwg::Clipboard::set_data_text(&self.window, &cmd);
+            self.copy(&cmd);
             let at_home = self.internet_address().is_none();
             let limit = net::preferred(&addrs).filter(|_| at_home).and_then(|a| net::limit_of_invite(a.kind));
             self.append_log(&format!(
@@ -592,6 +592,12 @@ impl App {
     }
 
     /// The password of the server that runs, or what is typed here for the next.
+    fn copy(&self, text: &str) {
+        if !bsm_core::router::is_trial() {
+            nwg::Clipboard::set_data_text(&self.window, text);
+        }
+    }
+
     fn password_now(&self) -> String {
         let data = paths::data_dir();
         let password = self.password.text().trim().to_string();
@@ -792,7 +798,7 @@ impl App {
                     };
                     let _ = reply.send(nwg::modal_message(&self.window, &params) == nwg::MessageChoice::Yes);
                 }
-                Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
+                Msg::Clipboard(text) => self.copy(&text),
                 Msg::SettingsFile => {
                     if self.follow_file() {
                         self.refresh();

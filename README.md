@@ -12,11 +12,13 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 
 [Quick start](#quick-start) · [Going public](#going-public) · [Troubleshooting](#limitations-and-troubleshooting) · [User guide](installer/README.txt) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
-![The Host page: a running server with five of eight players, and the buttons Stop server, Go public, Play and Copy invite](docs/images/host.png)
+![The Host page: a public server with five of eight players and their pings, and the buttons Stop server, Play and Copy invite](docs/images/host.png)
 
-| Game rules | Script mods | Scoreboard |
-| --- | --- | --- |
-| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games, and buttons for the players and for who was here](docs/images/scores.png)](docs/images/scores.png) |
+| Game rules | Script mods |
+| --- | --- |
+| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) |
+| **Event hours** | **Scoreboard** |
+| [![Automation page with the event hours: double points and a cheap mystery box from Friday to Sunday](docs/images/events.png)](docs/images/events.png) | [![Scores page with the best finished games, and buttons for the players and for who was here](docs/images/scores.png)](docs/images/scores.png) |
 
 <sub>Pictures of the real window with a test server and made-up players.</sub>
 

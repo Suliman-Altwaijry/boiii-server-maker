@@ -78,7 +78,8 @@ fn stand_in(way: Way) -> Option<Option<SocketAddr>> {
     (upnp.is_some() || natpmp.is_some()).then_some(if way == Way::Upnp { upnp } else { natpmp })
 }
 
-/// True during a trial with a stand-in router: nothing real may change then.
+/// True during a trial with a stand-in router: nothing real may change then,
+/// such as the firewall, or what the user has on the clipboard.
 pub fn is_trial() -> bool {
     stand_in(Way::Upnp).is_some()
 }
