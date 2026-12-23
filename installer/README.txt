@@ -211,6 +211,8 @@ Discord             One message in a channel that always shows whether the
                     Copy Webhook URL, and paste it on the page. How to join
                     is only shown if you switch it on: everybody in the
                     channel then sees the address and the password.
+                    "Call the others" adds a short message when the first
+                    player comes to an empty server.
 
 Saving a game
 -------------

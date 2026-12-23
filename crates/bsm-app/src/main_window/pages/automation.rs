@@ -24,6 +24,9 @@ const DISCORD_HINT: &str = "Shows in a channel whether the server is online, the
     It is one message that is kept up to date, so nobody gets pinged. In Discord: Edit Channel, \
     Integrations, Webhooks, New Webhook, Copy Webhook URL.";
 
+const CALL_HINT: &str = "A short message of its own when the server was empty, such as \"Nova is playing \
+    Shadows of Evil. There is room for 3 more.\" At most once an hour; the one before is deleted.";
+
 const INVITE_HINT: &str = "Everybody in that channel then sees your address and the server password.";
 
 impl App {
@@ -130,6 +133,8 @@ impl App {
         ui.add_space(4.0);
         ui.add_enabled_ui(valid, |ui| {
             switch_row(ui, &mut self.settings.discord_invite, "Also show how to join", INVITE_HINT);
+            let call = &mut self.settings.discord_call;
+            switch_row(ui, call, "Call the others when somebody starts playing", CALL_HINT);
         });
     }
 }

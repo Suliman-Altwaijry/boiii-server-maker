@@ -177,7 +177,13 @@ impl Caretaker {
         let changed = count_players(status) != self.players.count || self.ask_again;
         let players = self.players.look(env, status, want_players || shown || changed, Some(log));
         let known = players.as_ref().and_then(|players| players.as_deref().ok());
-        for name in self.visits.look(&env.data_dir, known, autopilot::now()) {
+        let new = self.visits.look(&env.data_dir, known, autopilot::now());
+        let here = known.map_or(0, |players| players.iter().filter(|p| !p.is_bot()).count());
+        // Nobody was there before.
+        if shown && env.settings.discord_call && !new.is_empty() && new.len() == here {
+            self.discord.call(&new);
+        }
+        for name in new {
             log(&format!("{name} joined the game."));
             self.arrived.push(name);
         }

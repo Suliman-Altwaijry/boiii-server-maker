@@ -75,6 +75,8 @@ pub struct Settings {
     pub discord_webhook: String,
     /// Also show how to join there: the address and the server password.
     pub discord_invite: bool,
+    /// Calls the others there when somebody starts playing.
+    pub discord_call: bool,
     /// Ask GitHub once a day whether there is a newer version of this program.
     pub look_for_updates: bool,
     /// Show a notification when somebody joins while no window is open.
@@ -161,6 +163,7 @@ impl Settings {
             continue_save: d.continue_save,
             discord_webhook: d.discord_webhook,
             discord_invite: d.discord_invite,
+            discord_call: d.discord_call,
             look_for_updates: d.look_for_updates,
             tell_joins: d.tell_joins,
             daily_restart: d.daily_restart,
@@ -260,6 +263,7 @@ impl Default for Settings {
             continue_save: String::new(),
             discord_webhook: String::new(),
             discord_invite: false,
+            discord_call: false,
             look_for_updates: true,
             tell_joins: true,
             daily_restart: false,
