@@ -17,6 +17,9 @@ const OVER: &str = "Server crash: ";
 const WRITING: Duration = Duration::from_secs(20);
 /// Newest reports that are looked at: the game writes some of its own.
 const REPORTS: usize = 6;
+/// Reports about the server that are kept. BOIII deletes none, and each holds
+/// a part of the game's memory.
+const KEPT: usize = 10;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GameCrash {
@@ -121,16 +124,8 @@ fn report_of(said: &Said, reports: &Path) -> Option<(PathBuf, String)> {
     if said.address.is_empty() {
         return None;
     }
-    let ours = |path: &Path| {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        name.contains("crash") && name.ends_with(".zip")
-    };
-    let files = fs::read_dir(reports).ok()?.flatten().map(|e| e.path()).filter(|p| ours(p));
-    let mut files: Vec<_> =
-        files.filter_map(|p| Some((fs::metadata(&p).and_then(|m| m.modified()).ok()?, p))).collect();
-    files.sort();
     let thread = said.thread.split(' ').next().unwrap_or("");
-    files.into_iter().rev().take(REPORTS).find_map(|(_, path)| {
+    newest_first(reports).into_iter().take(REPORTS).find_map(|path| {
         let text = info(&path)?;
         let value = |name: &str| {
             let line = text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
@@ -138,6 +133,53 @@ fn report_of(said: &Said, reports: &Path) -> Option<(PathBuf, String)> {
         };
         let same = value("Address").eq_ignore_ascii_case(&said.address) && value("Thread ID") == thread;
         same.then_some((path, text))
+    })
+}
+
+fn newest_first(reports: &Path) -> Vec<PathBuf> {
+    let is_report = |path: &Path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        name.contains("crash") && name.ends_with(".zip")
+    };
+    let files = fs::read_dir(reports).into_iter().flatten().flatten().map(|e| e.path());
+    let mut files: Vec<_> = files
+        .filter(|path| is_report(path))
+        .filter_map(|p| Some((fs::metadata(&p).and_then(|m| m.modified()).ok()?, p)))
+        .collect();
+    files.sort();
+    files.into_iter().rev().map(|(_, path)| path).collect()
+}
+
+/// Deletes all but the newest reports about crashes of the server: one that
+/// crashes now and then is started again for months. Those of the game that
+/// somebody plays on this PC are in the same folder, and stay.
+pub fn remove_old_reports(log: &dyn Fn(&str)) {
+    let (gone, bytes) = remove_old(&paths::boiii_data_dir().join("minidumps"), KEPT);
+    if gone > 0 {
+        let size = fsutil::size_text(bytes);
+        log(&format!(
+            "Old crash reports of the server deleted: {gone} ({size}). The newest {KEPT} are kept."
+        ));
+    }
+}
+
+/// How many it has deleted, and their size.
+fn remove_old(reports: &Path, keep: usize) -> (usize, u64) {
+    let all = newest_first(reports);
+    if all.len() <= keep {
+        return (0, 0);
+    }
+    let of_server = |path: &PathBuf| {
+        let program = crate::steam::SERVER_EXE.to_lowercase();
+        info(path).is_some_and(|text| text.to_lowercase().contains(&program))
+    };
+    let old = all.into_iter().filter(of_server).skip(keep);
+    old.fold((0, 0), |(gone, bytes), path| {
+        let size = fs::metadata(&path).map_or(0, |m| m.len());
+        match fs::remove_file(&path) {
+            Ok(()) => (gone + 1, bytes + size),
+            Err(_) => (gone, bytes),
+        }
     })
 }
 
@@ -216,6 +258,42 @@ mod tests {
         fs::write(&log, format!("{LINES}Server crash: EXCEPTION_ACCESS_VIOLATION (0xC0000005) at x\n"))
             .unwrap();
         assert_eq!(find_with(&log, false, &tmp.path().join("none")), Some(bare));
+    }
+
+    #[test]
+    fn only_old_reports_about_the_server_are_deleted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reports = tmp.path();
+        assert_eq!(remove_old(&reports.join("none"), 1), (0, 0));
+        // The report's text names the module, as BOIII's does.
+        let of = |name: &str, program: &str, days: u64| {
+            let path = report(reports, name, &format!("0x1\r\nModule: {program} + 0x12AB"), 7, "");
+            let at = std::time::SystemTime::now() - Duration::from_secs(days * 86_400);
+            fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        };
+        const SERVER: &str = "blackops3_unrankeddedicatedserver.exe";
+        for (name, program, days) in [
+            ("ezz-crash-a.zip", SERVER, 1),
+            ("ezz-crash-b.zip", "BlackOps3.exe", 2),
+            ("ezz-crash-c.zip", SERVER, 3),
+            ("ezz-crash-d.zip", SERVER, 4),
+            ("ezz-crash-e.zip", "BlackOps3.exe", 5),
+            ("ezz-crash-f.zip", SERVER, 6),
+        ] {
+            of(name, program, days);
+        }
+        fs::write(reports.join("ezz-crash-0.zip"), "PK").unwrap();
+        fs::write(reports.join("freeze-1.txt"), SERVER).unwrap();
+
+        let (gone, bytes) = remove_old(reports, 2);
+        assert!(gone == 2 && bytes > 0, "{gone} {bytes}");
+        let mut left: Vec<_> =
+            fs::read_dir(reports).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let stay = ["a", "b", "c", "e"].map(|name| format!("ezz-crash-{name}.zip"));
+        assert_eq!(left[1..5], stay);
+        assert_eq!((left[0].as_str(), left[5].as_str()), ("ezz-crash-0.zip", "freeze-1.txt"));
+        assert_eq!(remove_old(reports, 2).0, 0);
     }
 
     #[test]

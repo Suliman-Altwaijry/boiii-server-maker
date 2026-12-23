@@ -132,7 +132,7 @@ Run these commands from the installed application folder in PowerShell:
 
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there. BOIII's own crash reports are in `%LOCALAPPDATA%\boiii\minidumps`; at a start, all but the ten newest about the server are deleted.
 
 You can edit `settings.json` there by hand, also while the window is open. If it cannot be read afterwards, the app says in which line, and goes on with the settings from before.
 
