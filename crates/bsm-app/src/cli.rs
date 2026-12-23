@@ -131,6 +131,8 @@ Options (saved for next time):
   --start-perks on|off  Every player starts with all perks
   --server-dir DIR   Run the server from this folder (\"auto\" = default)
   --game-dir DIR     Black Ops III folder (\"auto\" = find through Steam)
+  --share-files on|off  The server uses the game's own files instead of copies, if
+                     both are on the same drive; --repair changes those there are
   --mend             (start --wait N) If a script ends the map, start again without it
   --follow           (log) Go on with what the server writes from now on
   --yes              (public) Do not ask before going public
@@ -231,6 +233,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
                 settings.continue_save = v;
             }
             "--forwarded" => settings.port_forwarded = on_off("--forwarded", &value("--forwarded")?)?,
+            "--share-files" => settings.share_files = on_off("--share-files", &value("--share-files")?)?,
             "--listed" => settings.listed = on_off("--listed", &value("--listed")?)?,
             "--scoreboard" => settings.scoreboard = on_off("--scoreboard", &value("--scoreboard")?)?,
             "--menu" => settings.menu = on_off("--menu", &value("--menu")?)?,

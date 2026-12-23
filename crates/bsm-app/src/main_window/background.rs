@@ -152,6 +152,7 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         by_hand: script_mods::placed_by_hand(&env.server_dir),
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
+        room_to_free: server::room_to_free(&env),
         ready: next.is_none(),
         next,
         steam,

@@ -31,7 +31,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **5 to 8 players** | More than the game's four, with a script on the server. Players need no mod. |
 | **Game rules** | Weapon sets, roulette, gun game, mystery box, start round, zombie counter, chat commands, a vote for the next map and more, all on the server. |
 | **Script mods** | Run several `.gsc` mods together. They work for every player without a download. One Workshop mod can run as well; BOIII offers it to players who join. |
-| **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. On a new PC, the Setup page shows the one step that comes next, with its button. Gets missing server files through Steam or SteamCMD. |
+| **Automatic setup** | Finds your Steam libraries, prepares the server files and writes the configuration. On the same drive the server uses the game's own files, so nothing is copied and the disk stays free. On a new PC, the Setup page shows the one step that comes next, with its button. Gets missing server files through Steam or SteamCMD. |
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |
@@ -56,7 +56,7 @@ Only **Go public** changes the router, only **Go public** and **Let friends in**
 **Host for friends on the internet:**
 
 1. Open **Boiii Server Maker** and choose a map on the **Host** page.
-2. Press **Go public** and answer its question. The first time also prepares the server folder, which takes a few minutes. If the free server files (about 5 GB) are missing, the app gets them through Steam first.
+2. Press **Go public** and answer its question. The first time also prepares the server folder: a matter of seconds if it is on the same drive as the game, else a few minutes. If the free server files (about 5 GB) are missing, the app gets them through Steam first.
 3. Send your friends the invite, which is in the clipboard now. At the game's main menu they open the console with `~` (the key under Esc, whatever your keyboard prints on it), paste it with **Ctrl+V** and press **Enter**.
 4. Press **Play** to join on this PC the same way.
 
@@ -188,6 +188,7 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **New versions of this app:** the window asks GitHub once a day for the number of the newest release and shows a button when yours is older. If the setup program installed your copy, the button (or `bsm update install`) installs the new version, too: the file comes from this project's release page and is run only if its checksum is the one that GitHub names. A server that is running goes on. GitHub sees your internet address, as every website does. Switch it off on the Setup page under **New versions of this app**; **Look now** there, or `bsm update`, asks at once.
 - **Antivirus programs:** some take `boiii.exe` for something bad, because it changes the game while that runs, and block or remove it. The app says so and opens Windows Security for you. Whether you trust the file is your decision; the app downloads it only from [BOIII's release page](https://github.com/Ezz-lol/boiii-free/releases/latest). It does not change your antivirus program, and that can stay on.
 - **Folder names in any language:** BOIII itself cannot read letters that are not in the PC's language for older programs. If your Windows account or the server folder has some, the server, "Play" and steamcmd are started through a link with a plain name in `C:\ProgramData\BoiiiServerMaker`. If BOIII ends at once when you open it yourself, try "Play".
+- **Files that are shared with the game:** if the server folder is on the same drive as the game, its game files are second names of the files that Steam has, and take no room (in Windows' words, hard links). Explorer still counts them in both folders. Removing the server folder or one of these files leaves the game alone, and the other way round. But do not write over one of them by hand: that changes the file for both. "Share the game's files" on the Setup page switches this off, and "Repair files" then makes copies.
 - **Repair:** the quick startup check detects some zero-filled files. Use **Repair files** for a full comparison against the source installation.
 - **Keyboard and screen readers:** the Tab key reaches everything in the window, and every control has a name for Narrator and other screen readers.
 - **Graphics compatibility:** `BoiiiServerMakerClassic.exe` provides a fallback interface for systems that cannot run the main window.

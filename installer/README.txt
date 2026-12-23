@@ -366,6 +366,14 @@ folder with the right size but damaged content. Stop the server and press
 file with the Steam install and the game and replaces the damaged ones.
 Your own settings, logs and player data are left alone.
 
+If the server folder is on the same drive as the game, nothing is copied: the
+server uses the files that Steam has, and they take no extra room. Removing
+the server folder leaves the game alone. But do not write over a game file in
+the server folder by hand, because that changes it for the game, too. If the
+server still has copies from an earlier version, the Setup page ("Folders")
+shows how much room you can free, with a button. "Share the game's files"
+there switches the sharing off; "Repair files" then makes copies again.
+
 New versions of this program
 ----------------------------
 Once a day the window asks GitHub for the number of the newest version. If

@@ -93,6 +93,8 @@ struct Discovery {
     by_hand: Vec<String>,
     server_dir: PathBuf,
     game_dir: Option<PathBuf>,
+    /// Bytes that "Repair files" would free.
+    room_to_free: u64,
     /// Server files, client and Zombies files are in place.
     ready: bool,
     /// What to do first if they are not.

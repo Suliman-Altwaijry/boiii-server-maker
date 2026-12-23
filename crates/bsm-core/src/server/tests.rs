@@ -144,7 +144,7 @@ fn power_loss_damage_is_noticed_and_repaired() {
     fs::write(f.steam_server.join(SERVER_EXE), &exe).unwrap();
     fs::write(f.game.join("zone").join("zm_zod.ff"), &big).unwrap();
     fs::write(f.steam_server.join("zone").join("core_common.ff"), &big).unwrap();
-    let env = env_of(&f, Settings::default());
+    let env = env_of(&f, Settings { share_files: false, ..Settings::default() });
     run_setup(&env, no_download(), &|_| {}).unwrap();
     let zone = env.zone_dir();
     fs::write(zone.join(CUSTOM_CFG_NAME), "set my_setting \"1\"\n").unwrap();
@@ -262,6 +262,42 @@ fn full_setup_on_a_fresh_data_folder() {
     run_setup(&env, no_download(), &|l| lines.borrow_mut().push(l.to_string())).unwrap();
     assert!(lines.borrow().iter().any(|l| l.contains("0 copied")));
     assert_eq!(fs::read_to_string(zone.join(CUSTOM_CFG_NAME)).unwrap(), "set x \"1\"\n");
+}
+
+#[test]
+fn the_server_shares_the_files_of_the_game() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let run = |env: &Env, repair: bool| {
+        let lines = RefCell::new(Vec::<String>::new());
+        let options = SetupOptions { download_client: false, repair };
+        run_setup(env, options, &|l| lines.borrow_mut().push(l.to_string())).unwrap();
+        lines.into_inner().join("\n")
+    };
+    let said = run(&env, false);
+    let zone = env.zone_dir();
+    let of_game = f.game.join("zone").join("zm_zod.ff");
+    let shared = || fsutil::is_shared(&of_game, &zone.join("zm_zod.ff"));
+    assert!(shared() && said.contains("7 shared with it") && said.contains("0 copied"), "{said}");
+    assert!(fsutil::is_shared(&f.steam_server.join(SERVER_EXE), &env.server_dir.join(SERVER_EXE)));
+    // BOIII writes its new versions into this one.
+    assert!(!fsutil::is_shared(&f.game.join(CLIENT_EXE), &env.client_exe()));
+
+    // Switched off, a setup leaves the files alone; "Repair files" makes copies.
+    let off = env_of(&f, Settings { share_files: false, ..Settings::default() });
+    run(&off, false);
+    assert!(shared());
+    let said = run(&off, true);
+    assert!(!shared() && said.contains("0 damaged files replaced, 0 missing files put back"), "{said}");
+    // And back again.
+    run(&env, false);
+    assert!(!shared());
+    assert_eq!(room_to_free(&env), 0, "these few bytes are not worth it");
+    let said = run(&env, true);
+    assert!(shared() && said.contains("freed"), "{said}");
+
+    fs::remove_dir_all(&env.server_dir).unwrap();
+    assert_eq!(fs::read(&of_game).unwrap(), b"zm_zod.ff", "the game stays whole");
 }
 
 #[test]

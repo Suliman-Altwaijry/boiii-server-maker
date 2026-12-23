@@ -88,6 +88,9 @@ pub struct Settings {
     /// The server gets the processor before other programs on this PC, such as
     /// the game that the host plays.
     pub server_first: bool,
+    /// The server uses the game's own files where it can, instead of copies.
+    /// For files that are there already, "Repair files" follows this.
+    pub share_files: bool,
     /// Restart the server once a day, at `restart_hour`, when nobody plays.
     pub daily_restart: bool,
     /// Hour of the day on this PC's clock, 0 to 23.
@@ -190,6 +193,7 @@ impl Settings {
             look_for_updates: d.look_for_updates,
             tell_joins: d.tell_joins,
             server_first: d.server_first,
+            share_files: d.share_files,
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
             stop_when_empty: d.stop_when_empty,
@@ -301,6 +305,7 @@ impl Default for Settings {
             look_for_updates: true,
             tell_joins: true,
             server_first: true,
+            share_files: true,
             daily_restart: false,
             restart_hour: 5,
             stop_when_empty: 0,

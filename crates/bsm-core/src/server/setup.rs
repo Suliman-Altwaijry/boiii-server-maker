@@ -2,6 +2,7 @@
 //! and the config, in that order. Every step is skipped when already done.
 
 use super::*;
+use crate::fsutil::{Put, Way};
 
 #[derive(Debug, Clone, Copy)]
 pub struct SetupOptions {
@@ -94,8 +95,42 @@ fn zombies_files(env: &Env) -> Vec<(PathBuf, PathBuf)> {
     names.iter().map(|n| (game_zone.join(n), env.zone_dir().join(n))).collect()
 }
 
-fn zombies_bytes_missing(env: &Env) -> u64 {
-    zombies_files(env).iter().map(|(from, to)| fsutil::bytes_missing(from, to)).sum()
+/// `sample` is one of the files that come: whether Windows can share it with
+/// the server folder is tried.
+fn way_for<'a>(env: &Env, opts: SetupOptions, sample: Option<&Path>) -> Way<'a> {
+    let can = || sample.is_some_and(|file| fsutil::can_share(file, &env.server_dir));
+    Way { repair: opts.repair, share: env.settings.share_files && can(), fixed: &is_static_game_file }
+}
+
+fn zombies_way<'a>(env: &Env, opts: SetupOptions) -> Way<'a> {
+    way_for(env, opts, zombies_files(env).first().map(|(from, _)| from.as_path()))
+}
+
+fn zombies_bytes_missing(env: &Env, way: Way) -> u64 {
+    zombies_files(env).iter().map(|(from, to)| fsutil::bytes_missing(from, to, way)).sum()
+}
+
+/// Room that "Repair files" would free: files of the game that are here twice,
+/// from before this program could share them. Nothing if it is not worth it.
+pub fn room_to_free(env: &Env) -> u64 {
+    const WORTH_IT: u64 = 500 * 1024 * 1024;
+    if !env.settings.share_files || !env.has_server_files() {
+        return 0;
+    }
+    let steam = env.steam_server_dir.as_ref().filter(|dir| norm(dir) != norm(&env.server_dir));
+    let of_server =
+        steam.map_or(0, |dir| fsutil::tree_bytes_copied(dir, &env.server_dir, &is_static_game_file));
+    let of_game: u64 = zombies_files(env).iter().map(|(from, to)| fsutil::bytes_copied(from, to)).sum();
+    // Each source can be on another drive.
+    let shares = |bytes: u64, way: Way| if bytes > 0 && way.share { bytes } else { 0 };
+    let program = steam.map(|dir| dir.join(SERVER_EXE));
+    let room = shares(of_server, way_for(env, SetupOptions::default(), program.as_deref()))
+        + shares(of_game, zombies_way(env, SetupOptions::default()));
+    if room >= WORTH_IT {
+        room
+    } else {
+        0
+    }
 }
 
 /// Says so before a copy that would fill the drive.
@@ -111,6 +146,23 @@ pub(crate) fn need_room(folder: &Path, needed: u64, free: Option<u64>) -> Result
             size_text(free)
         ))),
         _ => Ok(()),
+    }
+}
+
+fn files(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// After a repair: what is shared cannot be compared with its source.
+fn say_who_shares(freed: u64, way: Way, with: &str, log: &dyn Fn(&str)) {
+    if freed > 0 {
+        log(&format!("  {} freed: these files are shared with {with} now.", size_text(freed)));
+    }
+    if way.share {
+        log(&format!(
+            "  The server uses the files of {with} itself. Steam can check those: Properties > Installed Files > \
+             Verify."
+        ));
     }
 }
 
@@ -136,34 +188,32 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
     if repairing {
         log(&format!("Repair: comparing the server's game files with the Steam install at {} (this reads every file and can take a few minutes)...", src.display()));
     } else {
-        log(&format!("Copying server files from the Steam install: {}", src.display()));
+        log(&format!("Getting the server files from the Steam install: {}", src.display()));
         log("Linked folders (workshop content, sounds) are linked again, not duplicated.");
     }
-    let server_bytes = if repairing { 0 } else { fsutil::tree_bytes_missing(src, &env.server_dir) };
-    if !repairing {
-        let needed = server_bytes + zombies_bytes_missing(env);
-        need_room(&env.server_dir, needed, fsutil::free_space(&env.server_dir))?;
-    }
-    let mut progress = Progress::new(server_bytes, log);
-    let verify: Option<&dyn Fn(&Path) -> bool> = if opts.repair { Some(&is_static_game_file) } else { None };
-    let stats = fsutil::copy_tree(src, &env.server_dir, verify, &mut |p, bytes| progress.step(p, bytes))?;
+    let way = way_for(env, SetupOptions { repair: repairing, ..opts }, Some(&src.join(SERVER_EXE)));
+    let server_bytes = fsutil::tree_bytes_missing(src, &env.server_dir, way);
+    let needed = server_bytes + zombies_bytes_missing(env, zombies_way(env, opts));
+    need_room(&env.server_dir, needed, fsutil::free_space(&env.server_dir))?;
+    let mut progress = Progress::new(if repairing { 0 } else { server_bytes }, log);
+    let stats = fsutil::copy_tree(src, &env.server_dir, way, &mut |p, bytes| progress.step(p, bytes))?;
     for w in &stats.warnings {
         log(&format!("  note: {w}"));
     }
     if repairing {
         log(&format!(
-            "Repair: {} damaged file{} replaced, {} missing file{} copied ({}).",
-            stats.files_repaired,
-            if stats.files_repaired == 1 { "" } else { "s" },
-            stats.files_copied - stats.files_repaired,
-            if stats.files_copied - stats.files_repaired == 1 { "" } else { "s" },
-            size_text(stats.bytes_copied)
+            "Repair: {} replaced, {} put back.",
+            files(stats.files_repaired, "damaged file"),
+            files(stats.files_added, "missing file")
         ));
+        say_who_shares(stats.bytes_freed, way, "the Steam install", log);
     } else {
         log(&format!(
-            "Copied {} files ({}), {} already there, {} linked folders.",
-            stats.files_copied,
+            "Copied {} ({}), {} shared with the Steam install ({}, no copies needed), {} already there, {} linked folders.",
+            files(stats.files_copied, "file"),
             size_text(stats.bytes_copied),
+            stats.files_shared,
+            size_text(stats.bytes_shared),
             stats.files_skipped,
             stats.junctions_created
         ));
@@ -261,31 +311,48 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
                     game_zone.display()
                 ));
             }
-            let (mut copied, mut bytes) = (0u32, 0u64);
-            let missing = zombies_bytes_missing(env);
+            let way = zombies_way(env, opts);
+            let missing = zombies_bytes_missing(env, way);
             need_room(&zone, missing, fsutil::free_space(&zone))?;
+            if missing > 0 && env.settings.share_files && !way.share {
+                log("The server folder is on another drive than the game, so the files are copied.");
+            }
             let mut progress = Progress::new(missing, log);
+            let (mut copied, mut shared, mut freed) = ((0u64, 0u64), (0u64, 0u64), 0u64);
             for (from, to) in &files {
                 let name = from.file_name().unwrap_or_default().to_string_lossy();
                 let len = fs::metadata(from).map(|m| m.len()).unwrap_or(0);
-                let present = fs::metadata(to).map(|m| m.is_file() && m.len() == len).unwrap_or(false);
+                let present = to.is_file();
                 // A file that starts with zeros is damaged whatever its size says.
-                let check_content = opts.repair || (present && fsutil::looks_zeroed(to));
-                if fsutil::copy_if_different(from, to, check_content, &mut |n| progress.step(from, n))? {
-                    log(&format!(
-                        "  {} {name} ({})",
-                        if present { "replaced damaged" } else { "copied" },
-                        size_text(len)
-                    ));
-                    copied += 1;
-                    bytes += len;
+                let right = fsutil::is_copy(from, to, opts.repair || (present && fsutil::looks_zeroed(to)));
+                let put = fsutil::put_file(from, to, right, way, &mut |n| progress.step(from, n))?;
+                let done = match put {
+                    Put::Nothing => continue,
+                    Put::Shared => &mut shared,
+                    Put::Copied => &mut copied,
+                };
+                (done.0, done.1) = (done.0 + 1, done.1 + len);
+                if present && !right {
+                    log(&format!("  replaced damaged {name} ({})", size_text(len)));
+                } else if put == Put::Copied {
+                    log(&format!("  copied {name} ({})", size_text(len)));
+                } else if right {
+                    freed += len;
                 }
             }
+            let with_the_game = match shared {
+                (0, _) => String::new(),
+                (n, bytes) => format!("{n} shared with it ({}, no copies needed), ", size_text(bytes)),
+            };
             log(&format!(
-                "Zombies files: {} found in the game, {copied} copied ({}).",
+                "Zombies files: {} found in the game, {with_the_game}{} copied ({}).",
                 files.len(),
-                size_text(bytes)
+                copied.0,
+                size_text(copied.1)
             ));
+            if opts.repair {
+                say_who_shares(freed, way, "the game", log);
+            }
 
             let snd_src = game_zone.join("snd");
             let snd_dst = zone.join("snd");
@@ -407,7 +474,7 @@ pub fn write_config(env: &Env, sel: &Selection, log: &dyn Fn(&str)) -> Result<St
 pub(super) fn damaged_error(damaged: &[PathBuf]) -> Error {
     Error::Other(format!(
         "These files in the server folder are damaged (empty content, usually after a power cut or a full disk): {}. \
-         Use \"Repair files\" (command line: bsm setup --repair). For a workshop map, let Steam verify or download it again.",
+         Use \"Repair files\" (command line: bsm setup --repair). If that does not help, or for a workshop map, let Steam verify the files.",
         damaged.iter().map(|p| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()).collect::<Vec<_>>().join(", ")
     ))
 }
@@ -444,6 +511,14 @@ pub fn run_setup(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()
             log(&format!("Note: {e}"));
         }
     }
+    match room_to_free(env) {
+        0 => {}
+        room => log(&format!(
+            "{} can be freed: the server has copies of the game's files. \"Repair files\" (bsm setup --repair) \
+             lets both use the same ones.",
+            size_text(room)
+        )),
+    }
     log("Setup complete.");
     Ok(())
 }
@@ -468,7 +543,7 @@ pub fn import_boiii_data(zip_path: &Path, boiii_dir: &Path, work_dir: &Path) -> 
         let _ = fs::remove_dir_all(&tmp);
         return Err(Error::Other("This archive does not contain a BOIII \"data\" folder.".into()));
     };
-    let stats = fsutil::copy_tree(&root, boiii_dir, None, &mut |_, _| {})?;
+    let stats = fsutil::copy_tree(&root, boiii_dir, Way::COPY, &mut |_, _| {})?;
     let _ = fs::remove_dir_all(&tmp);
     Ok(stats.files_copied)
 }

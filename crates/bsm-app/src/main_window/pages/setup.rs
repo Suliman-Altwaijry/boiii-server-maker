@@ -4,6 +4,7 @@ use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::fsutil::size_text;
 use bsm_core::next_step::Step;
 use bsm_core::saves;
 use bsm_core::server::{Check, CheckState};
@@ -13,6 +14,9 @@ use eframe::egui::{self, RichText};
 
 const REPAIR_HINT: &str = "Compares every game file with its source and replaces damaged ones. \
     Use it if the server stays at \"loading the map\".";
+
+const SHARE_HINT: &str = "If both folders are on the same drive, the server uses the game's own files: no waiting \
+    for copies, and many GB less. After a change, \"Repair files\" above does the same with those already there.";
 
 const SERVER_TOOL: &str =
     "The free Steam tool \"Call of Duty: Black Ops III - Unranked Dedicated Server\". Needed once.";
@@ -278,7 +282,7 @@ impl App {
         ui.horizontal(|ui| self.steamcmd_row(ui, actions));
     }
 
-    fn folders_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+    fn folders_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let idle = self.busy.is_none();
         let server_dir = &self.discovery.server_dir;
         let mut row = |ui: &mut egui::Ui, name: &str, dir: Option<&std::path::PathBuf>, change: Action| {
@@ -303,6 +307,19 @@ impl App {
             row(ui, "Black Ops III", self.discovery.game_dir.as_ref(), Action::PickGameDir);
         });
 
+        ui.add_space(6.0);
+        switch_row(ui, &mut self.settings.share_files, "Share the game's files", SHARE_HINT);
+        if self.discovery.room_to_free > 0 && self.settings.share_files {
+            let room = size_text(self.discovery.room_to_free);
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                let free = button_if(ui, idle && !self.running(), icons::REPAIR, &format!("Free {room}"));
+                if free.on_disabled_hover_text("Stop the server first.").clicked() {
+                    actions.push(Action::Repair);
+                }
+                muted(ui, "The server still has copies of the game's files. This compares and shares them.");
+            });
+        }
         let chosen_by_hand = self.settings.server_dir.is_some() || self.settings.game_dir.is_some();
         if chosen_by_hand && button_if(ui, idle, icons::REFRESH, "Automatic folders").clicked() {
             actions.push(Action::AutoDirs);

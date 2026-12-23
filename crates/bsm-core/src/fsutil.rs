@@ -8,12 +8,15 @@ use std::fs;
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0};
-use windows_sys::Win32::Storage::FileSystem::{CopyFileExW, GetDiskFreeSpaceExW};
+use windows_sys::Win32::Storage::FileSystem::{
+    CopyFileExW, GetDiskFreeSpaceExW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+};
 use windows_sys::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -219,6 +222,13 @@ pub struct CopyStats {
     pub files_copied: u64,
     pub files_skipped: u64,
     pub bytes_copied: u64,
+    /// Files with a second name instead of a copy, see [`Way`].
+    pub files_shared: u64,
+    pub bytes_shared: u64,
+    /// Files that were not there at all.
+    pub files_added: u64,
+    /// Good copies that became shared files.
+    pub bytes_freed: u64,
     pub junctions_created: u64,
     /// Files that were present with the right size but different content
     /// (only counted when contents are verified).
@@ -331,9 +341,7 @@ fn same_end(a: &Path, b: &Path) -> bool {
 /// disk, so a copy that was cut off is never taken for a finished one.
 /// `progress` is told how many bytes were copied since the last time.
 pub fn copy_file(from: &Path, to: &Path, progress: &mut dyn FnMut(u64)) -> Result<()> {
-    let mut part = to.as_os_str().to_owned();
-    part.push(".part");
-    let part = PathBuf::from(part);
+    let part = part_of(to);
     let _ = fs::remove_file(&part);
     let copied = windows_copy(from, &part, progress).and_then(|()| {
         flush_to_disk(&part);
@@ -399,25 +407,124 @@ pub fn free_space(path: &Path) -> Option<u64> {
     (ok != 0).then_some(free)
 }
 
-/// Bytes still to copy for a file: all of it, or nothing.
-pub fn bytes_missing(from: &Path, to: &Path) -> u64 {
+/// How files get from one folder into another.
+#[derive(Clone, Copy)]
+pub struct Way<'a> {
+    /// Compare the content of the `fixed` files, too, and replace those that
+    /// are not the same.
+    pub repair: bool,
+    /// The `fixed` files are not copied: they get a second name in the other
+    /// folder. That takes no time and no room, but works on the same drive only.
+    pub share: bool,
+    /// Files whose content never changes, wherever they are.
+    pub fixed: &'a dyn Fn(&Path) -> bool,
+}
+
+impl Way<'_> {
+    /// Copies everything that is not there yet.
+    pub const COPY: Way<'static> = Way { repair: false, share: false, fixed: &|_| false };
+}
+
+/// What [`put_file`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    /// It was there already.
+    Nothing,
+    Shared,
+    Copied,
+}
+
+/// Which file it is, whatever its name: the drive, and the number there.
+fn identity(path: &Path) -> Option<(u32, u32, u32)> {
+    let file = fs::File::open(path).ok()?;
+    // SAFETY: a plain structure of numbers, for which zeros are fine.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the file is open, and `info` lives until the call returns.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    (ok != 0).then_some((info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+}
+
+/// Two names of one file, and not a file and its copy.
+pub fn is_shared(a: &Path, b: &Path) -> bool {
+    identity(a).is_some_and(|a| Some(a) == identity(b))
+}
+
+fn part_of(path: &Path) -> PathBuf {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    PathBuf::from(part)
+}
+
+/// Gives a file a second name. Whoever removes or replaces one of the two
+/// leaves the other one as it is.
+fn share_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if is_reparse_point(from) {
+        return Err(ErrorKind::Unsupported.into());
+    }
+    let part = part_of(to);
+    let _ = fs::remove_file(&part);
+    let shared = fs::hard_link(from, &part).and_then(|()| replace(&part, to));
+    if shared.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    shared
+}
+
+/// Whether files can be shared with this folder, which may not exist yet: not
+/// with another drive, and not on one with the format of a USB stick.
+pub fn can_share(from: &Path, folder: &Path) -> bool {
+    let Some(there) = folder.ancestors().find(|p| p.is_dir()) else { return false };
+    let trial = there.join("bsm-share-test");
+    let can = share_file(from, &trial).is_ok();
+    let _ = fs::remove_file(&trial);
+    can
+}
+
+/// Room that a file still needs: all of its size, or nothing.
+pub fn bytes_missing(from: &Path, to: &Path, way: Way) -> u64 {
     let len = |p: &Path| fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
-    len(from).filter(|size| len(to) != Some(*size)).unwrap_or(0)
+    let fixed = (way.fixed)(from);
+    match len(from) {
+        Some(_) if fixed && way.share => 0,
+        Some(size) if len(to) != Some(size) || fixed && way.repair && is_shared(from, to) => size,
+        _ => 0,
+    }
 }
 
 /// The same for everything [`copy_tree`] would copy.
-pub fn tree_bytes_missing(src: &Path, dst: &Path) -> u64 {
+pub fn tree_bytes_missing(src: &Path, dst: &Path, way: Way) -> u64 {
     let entries = fs::read_dir(src).into_iter().flatten().flatten();
     entries
         .map(|e| {
             let (from, to) = (e.path(), dst.join(e.file_name()));
             match e.file_type() {
-                Ok(kind) if kind.is_dir() && !is_reparse_point(&from) => tree_bytes_missing(&from, &to),
-                Ok(_) => bytes_missing(&from, &to),
+                Ok(kind) if kind.is_dir() && !is_reparse_point(&from) => tree_bytes_missing(&from, &to, way),
+                Ok(_) => bytes_missing(&from, &to, way),
                 Err(_) => 0,
             }
         })
         .sum()
+}
+
+/// Bytes of the fixed files that are there as copies, and not shared.
+pub fn tree_bytes_copied(src: &Path, dst: &Path, fixed: &dyn Fn(&Path) -> bool) -> u64 {
+    let entries = fs::read_dir(src).into_iter().flatten().flatten();
+    entries
+        .map(|e| {
+            let (from, to) = (e.path(), dst.join(e.file_name()));
+            match e.file_type() {
+                Ok(kind) if kind.is_dir() && !is_reparse_point(&from) => tree_bytes_copied(&from, &to, fixed),
+                Ok(kind) if kind.is_file() && fixed(&from) => bytes_copied(&from, &to),
+                _ => 0,
+            }
+        })
+        .sum()
+}
+
+/// Size of a file that is a copy, or nothing.
+pub fn bytes_copied(from: &Path, to: &Path) -> u64 {
+    let len = |p: &Path| fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+    len(to).filter(|size| len(from) == Some(*size) && !is_shared(from, to)).unwrap_or(0)
 }
 
 /// Copies `src` into `dst`.
@@ -428,25 +535,25 @@ pub fn tree_bytes_missing(src: &Path, dst: &Path) -> u64 {
 /// * Files already present with the same size and the same end are skipped, so
 ///   an interrupted copy can simply be run again. Programs come last in every
 ///   folder: where the program is, the rest is there too.
-/// * `verify`: for source files it returns true for, the content is compared
-///   as well and a file that differs is copied again (repair).
+/// * With `way.repair`, the content of the fixed files is compared as well, and
+///   a file that differs is replaced.
 /// * `progress` is called with each file about to be copied or compared, and
 ///   then with the bytes copied since the last call.
 pub fn copy_tree(
     src: &Path,
     dst: &Path,
-    verify: Option<&dyn Fn(&Path) -> bool>,
+    way: Way,
     progress: &mut dyn FnMut(&Path, u64),
 ) -> Result<CopyStats> {
     let mut stats = CopyStats::default();
-    copy_dir(src, dst, verify, progress, &mut stats)?;
+    copy_dir(src, dst, way, progress, &mut stats)?;
     Ok(stats)
 }
 
 fn copy_dir(
     src: &Path,
     dst: &Path,
-    verify: Option<&dyn Fn(&Path) -> bool>,
+    way: Way,
     progress: &mut dyn FnMut(&Path, u64),
     stats: &mut CopyStats,
 ) -> Result<()> {
@@ -479,58 +586,72 @@ fn copy_dir(
                 None => stats.warnings.push(format!("skipped link {} (unreadable target)", from.display())),
             }
         } else if is_dir {
-            copy_dir(&from, &to, verify, progress, stats)?;
+            copy_dir(&from, &to, way, progress, stats)?;
         } else {
             // Regular file, or a file symlink (fs::copy copies its content).
             let len = fs::metadata(&from).map(|m| m.len()).unwrap_or(meta.len());
-            let existing = fs::metadata(&to).ok().filter(|m| m.is_file()).map(|m| m.len());
-            match (existing, verify) {
-                (Some(have), None) if have == len && same_end(&from, &to) => {
-                    stats.files_skipped += 1;
-                    continue;
-                }
-                // Repair: files outside the verified group (logs, player data) belong
-                // to the server by now and are never overwritten, whatever their size.
-                (Some(_), Some(must_match)) if !must_match(&from) => {
-                    stats.files_skipped += 1;
-                    continue;
-                }
-                (Some(have), Some(_)) => {
-                    progress(&from, 0);
-                    if have == len && files_equal(&from, &to).unwrap_or(false) {
-                        stats.files_skipped += 1;
-                        continue;
-                    }
-                    stats.files_repaired += 1;
-                }
-                _ => progress(&from, 0),
+            let fixed = (way.fixed)(&from);
+            let there = to.is_file();
+            // Repair: other files (logs, player data) belong to the server by
+            // now and are never overwritten, whatever their size.
+            if there && way.repair && !fixed {
+                stats.files_skipped += 1;
+                continue;
             }
-            copy_file(&from, &to, &mut |bytes| progress(&from, bytes))?;
-            stats.files_copied += 1;
-            stats.bytes_copied += len;
+            if !there || way.repair {
+                progress(&from, 0);
+            }
+            let right = is_copy(&from, &to, way.repair);
+            let put = put_file(&from, &to, right, way, &mut |bytes| progress(&from, bytes))?;
+            match put {
+                Put::Nothing => stats.files_skipped += 1,
+                Put::Shared => {
+                    (stats.files_shared, stats.bytes_shared) =
+                        (stats.files_shared + 1, stats.bytes_shared + len)
+                }
+                Put::Copied => {
+                    (stats.files_copied, stats.bytes_copied) =
+                        (stats.files_copied + 1, stats.bytes_copied + len)
+                }
+            }
+            stats.files_repaired += u64::from(way.repair && there && !right);
+            stats.files_added += u64::from(!there);
+            stats.bytes_freed += if right && put == Put::Shared { len } else { 0 };
         }
     }
     Ok(())
 }
 
-/// Copies one file if the destination is missing or has a different size or
-/// end or, with `verify`, different content. Returns true when a copy was made.
-pub fn copy_if_different(
-    from: &Path,
-    to: &Path,
-    verify: bool,
-    progress: &mut dyn FnMut(u64),
-) -> Result<bool> {
-    let len = io_ctx(fs::metadata(from), "inspect", from)?.len();
-    let same_size = fs::metadata(to).map(|m| m.is_file() && m.len() == len).unwrap_or(false);
-    if same_size && same_end(from, to) && (!verify || files_equal(from, to).unwrap_or(false)) {
-        return Ok(false);
+/// Whether `to` has the content of `from`. `compare` reads all of it; without
+/// it, the size and the end have to do.
+pub fn is_copy(from: &Path, to: &Path, compare: bool) -> bool {
+    let len = |p: &Path| fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+    let same_size = len(from).is_some_and(|size| len(to) == Some(size));
+    same_size
+        && same_end(from, to)
+        && (!compare || is_shared(from, to) || files_equal(from, to).unwrap_or(false))
+}
+
+/// Copies or shares one file. `right`: what is there has this content already,
+/// see [`is_copy`]. Then only a repair changes something: a copy becomes a
+/// shared file or the other way round, as `way` says.
+pub fn put_file(from: &Path, to: &Path, right: bool, way: Way, progress: &mut dyn FnMut(u64)) -> Result<Put> {
+    let share = way.share && (way.fixed)(from);
+    if right && (!way.repair || is_shared(from, to) == share) {
+        return Ok(Put::Nothing);
     }
     if let Some(parent) = to.parent() {
         io_ctx(fs::create_dir_all(parent), "create", parent)?;
     }
+    if share && share_file(from, to).is_ok() {
+        return Ok(Put::Shared);
+    }
+    // A good copy stays if it cannot be shared.
+    if right && share {
+        return Ok(Put::Nothing);
+    }
     copy_file(from, to, progress)?;
-    Ok(true)
+    Ok(Put::Copied)
 }
 
 /// Extracts a zip archive into `dest`. Entries that would land outside
@@ -656,7 +777,7 @@ mod tests {
 
         let dst = tmp.path().join("dst");
         let mut seen = Vec::new();
-        let stats = copy_tree(&src, &dst, None, &mut |p, _| seen.push(p.to_path_buf())).unwrap();
+        let stats = copy_tree(&src, &dst, Way::COPY, &mut |p, _| seen.push(p.to_path_buf())).unwrap();
 
         assert_eq!(stats.files_copied, 2);
         assert_eq!(stats.bytes_copied, 7, "linked content must not be counted or copied");
@@ -669,7 +790,7 @@ mod tests {
         assert!(!seen.iter().any(|p| p.ends_with("huge.ff")));
 
         // Second run copies nothing.
-        let again = copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
+        let again = copy_tree(&src, &dst, Way::COPY, &mut |_, _| {}).unwrap();
         assert_eq!((again.files_copied, again.junctions_created), (0, 0));
         assert_eq!(again.files_skipped, 3);
     }
@@ -684,7 +805,7 @@ mod tests {
         fs::write(src.join("zone").join("map.ff"), &big).unwrap();
         fs::write(src.join("zone").join("other.ff"), b"other").unwrap();
         fs::write(src.join("notes.log"), b"source log").unwrap();
-        copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
+        copy_tree(&src, &dst, Way::COPY, &mut |_, _| {}).unwrap();
 
         // Same size, content gone; and a log the server has rewritten since.
         fs::write(dst.join("zone").join("map.ff"), vec![0u8; big.len()]).unwrap();
@@ -699,13 +820,14 @@ mod tests {
         middle[1_000_000] ^= 0xFF;
         fs::write(dst.join("zone").join("map.ff"), &middle).unwrap();
         fs::write(dst.join("notes.log"), b"source log").unwrap();
-        let plain = copy_tree(&src, &dst, None, &mut |_, _| {}).unwrap();
+        let plain = copy_tree(&src, &dst, Way::COPY, &mut |_, _| {}).unwrap();
         assert_eq!((plain.files_copied, plain.files_repaired), (0, 0));
         fs::write(dst.join("notes.log"), b"server log").unwrap();
 
         // Repair compares the game files and leaves the log alone.
         let only_ff = |p: &Path| p.extension().map(|e| e == "ff").unwrap_or(false);
-        let fixed = copy_tree(&src, &dst, Some(&only_ff), &mut |_, _| {}).unwrap();
+        let repair = Way { repair: true, share: false, fixed: &only_ff };
+        let fixed = copy_tree(&src, &dst, repair, &mut |_, _| {}).unwrap();
         assert_eq!((fixed.files_copied, fixed.files_repaired, fixed.files_skipped), (1, 1, 2));
         assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
         assert_eq!(fs::read(dst.join("notes.log")).unwrap(), b"server log");
@@ -714,16 +836,9 @@ mod tests {
         let mut tail = big.clone();
         *tail.last_mut().unwrap() ^= 0xFF;
         fs::write(dst.join("zone").join("map.ff"), &tail).unwrap();
-        let again = || {
-            copy_if_different(
-                &src.join("zone").join("map.ff"),
-                &dst.join("zone").join("map.ff"),
-                true,
-                &mut |_| {},
-            )
-        };
-        assert!(again().unwrap());
-        assert!(!again().unwrap());
+        let (from, to) = (src.join("zone").join("map.ff"), dst.join("zone").join("map.ff"));
+        let again = || put_file(&from, &to, is_copy(&from, &to, true), repair, &mut |_| {}).unwrap();
+        assert_eq!((again(), again()), (Put::Copied, Put::Nothing));
         assert!(files_equal(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff")).unwrap());
     }
 
@@ -744,7 +859,7 @@ mod tests {
         assert!(!same_end(&src.join("zone").join("map.ff"), &dst.join("zone").join("map.ff")));
 
         let (mut order, mut bytes) = (Vec::new(), 0);
-        let stats = copy_tree(&src, &dst, None, &mut |p, n| {
+        let stats = copy_tree(&src, &dst, Way::COPY, &mut |p, n| {
             if n == 0 && order.last().map(PathBuf::as_path) != Some(p) {
                 order.push(p.to_path_buf());
             }
@@ -755,6 +870,49 @@ mod tests {
         assert!(order.last().unwrap().ends_with("a server.EXE"), "the program shows that all is there");
         assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
         assert_eq!(fs::read_dir(dst.join("zone")).unwrap().count(), 1, "nothing is left behind");
+    }
+
+    #[test]
+    fn shared_files_take_no_room_and_go_their_own_ways() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (src, dst) = (tmp.path().join("game"), tmp.path().join("server"));
+        fs::create_dir_all(src.join("zone")).unwrap();
+        let (from, to) = (src.join("zone").join("map.ff"), dst.join("zone").join("map.ff"));
+        fs::write(&from, [7; 5000]).unwrap();
+        fs::write(src.join("players.log"), [1; 30]).unwrap();
+        let only_ff = |p: &Path| p.extension().is_some_and(|e| e == "ff");
+        let way = Way { repair: false, share: true, fixed: &only_ff };
+        assert!(can_share(&from, &dst.join("not there yet")));
+        assert!(!can_share(&src.join("missing.ff"), &dst));
+        assert_eq!(tree_bytes_missing(&src, &dst, way), 30, "the log is the server's own");
+        let stats = copy_tree(&src, &dst, way, &mut |_, _| {}).unwrap();
+        assert_eq!((stats.files_shared, stats.bytes_shared, stats.files_copied), (1, 5000, 1));
+        assert!(is_shared(&from, &to) && !is_shared(&src.join("players.log"), &dst.join("players.log")));
+        assert_eq!(copy_tree(&src, &dst, way, &mut |_, _| {}).unwrap().files_skipped, 2);
+
+        // Steam brings a new version: a new file with the old name.
+        fs::write(src.join("new"), [8; 6000]).unwrap();
+        fs::rename(src.join("new"), &from).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), [7; 5000], "the server keeps its own until the next setup");
+        assert_eq!(copy_tree(&src, &dst, way, &mut |_, _| {}).unwrap().files_shared, 1);
+        assert_eq!(fs::read(&to).unwrap(), [8; 6000]);
+
+        // Only a repair turns shared files into copies, and copies into shared files.
+        let copies = Way { share: false, ..way };
+        assert_eq!(copy_tree(&src, &dst, copies, &mut |_, _| {}).unwrap().files_skipped, 2);
+        let repair = Way { repair: true, ..copies };
+        assert_eq!(bytes_missing(&from, &to, repair), 6000);
+        let stats = copy_tree(&src, &dst, repair, &mut |_, _| {}).unwrap();
+        assert_eq!((stats.files_copied, stats.files_repaired), (1, 0));
+        assert!(!is_shared(&from, &to));
+        let stats = copy_tree(&src, &dst, Way { share: true, ..repair }, &mut |_, _| {}).unwrap();
+        assert_eq!((stats.files_shared, stats.files_repaired, stats.bytes_freed), (1, 0, 6000));
+        assert!(is_shared(&from, &to));
+
+        // The server folder can go: the game stays whole.
+        fs::remove_dir_all(&dst).unwrap();
+        assert_eq!(fs::read(&from).unwrap(), [8; 6000]);
+        assert_eq!(fs::read_dir(src.join("zone")).unwrap().count(), 1, "nothing is left behind");
     }
 
     #[test]
@@ -800,9 +958,9 @@ mod tests {
         make_junction(&elsewhere, &src.join("linked")).unwrap();
         fs::write(src.join("a"), [1; 100]).unwrap();
         fs::write(src.join("zone").join("b"), [1; 20]).unwrap();
-        assert_eq!(tree_bytes_missing(&src, &dst), 120, "linked folders are not copied");
+        assert_eq!(tree_bytes_missing(&src, &dst, Way::COPY), 120, "linked folders are not copied");
         fs::write(dst.join("a"), [1; 100]).unwrap();
-        assert_eq!(tree_bytes_missing(&src, &dst), 20);
+        assert_eq!(tree_bytes_missing(&src, &dst, Way::COPY), 20);
 
         let not_there_yet = dst.join("some").join("new folder");
         assert!(free_space(&not_there_yet).unwrap() > 0);
@@ -816,7 +974,7 @@ mod tests {
         let src = tmp.path().join("src");
         make_junction(&target, &src.join("link")).unwrap();
         fs::remove_dir(&target).unwrap();
-        let stats = copy_tree(&src, &tmp.path().join("dst"), None, &mut |_, _| {}).unwrap();
+        let stats = copy_tree(&src, &tmp.path().join("dst"), Way::COPY, &mut |_, _| {}).unwrap();
         assert_eq!(stats.warnings.len(), 1);
         assert!(!tmp.path().join("dst").join("link").exists());
 
