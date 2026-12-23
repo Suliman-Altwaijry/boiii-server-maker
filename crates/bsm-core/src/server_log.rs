@@ -114,7 +114,8 @@ impl Follower {
         for (started, path) in &logs[from..] {
             if self.started != Some(*started) {
                 (self.started, self.read_to) = (Some(*started), 0);
-                lines.push(Line { text: heading(*started, clock_offset()), tone: Tone::Start });
+                lines
+                    .push(Line { text: heading(*started, clock_offset(*started as i64)), tone: Tone::Start });
             }
             // One that cannot be read now is read at the next look.
             let text = self.new_text(path).unwrap_or_default();

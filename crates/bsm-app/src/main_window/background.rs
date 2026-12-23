@@ -14,17 +14,21 @@ use bsm_core::icon::needs_the_host;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::next_step::{Look, Step};
+use bsm_core::phone::{self, Reach};
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
-use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
+use bsm_core::server::live::{self, Running};
+use bsm_core::server::{self, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
+use bsm_core::servers::{self, Known};
 use bsm_core::settings::Settings;
-use bsm_core::steam::ServerTool;
 use bsm_core::tray;
+use bsm_core::tunnel::{self, Found};
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update, Error,
-    APP_TITLE,
+    antivirus, changes, crash, lag, net, paths, proc, rcon, reached, room, saves, scores, script_mods,
+    sent_invite, update, Error, APP_TITLE,
 };
 use eframe::egui;
 use std::cell::RefCell;
@@ -44,25 +48,41 @@ pub enum Message {
     ServerLog(Vec<Line>),
     /// What the server answered to a command.
     Answer(String),
+    /// The servers of this PC, if there is more than one.
+    Servers(Vec<Known>),
+    /// Another one was added: its window opens.
+    ServerAdded(String),
     /// A fresh look at the PC finished.
     Discovered(Discovery),
     /// The status poller's latest view of the server.
     Status(Status),
     /// The server was opened to the internet, or closed again.
     Public(Option<Opening>),
+    /// When somebody was last seen who came in over the internet.
+    Reached(Option<u64>),
+    /// Whether the server answers through the tunnel.
+    Tunnel(Option<Found>),
+    /// Whether "Go public" found no way in.
+    NoWayIn(bool),
     /// Who is in the game, or why that cannot be told.
     Players(Players),
     /// Memory and age of the server process.
     Vitals(Option<Vitals>),
     /// What the running server was started with.
-    StartedWith(Option<Box<Settings>>),
+    Runs(Option<Box<Running>>),
     /// What the server goes without, because it ended the map.
     LeftOut(Vec<LeftOut>),
     /// The address in the invite that the user copied, if the server is not
     /// there any more.
     OldInvite(Option<String>),
+    OldPassword(bool),
+    Strangers(bool),
     /// Whether the Windows Firewall keeps everybody else out.
     KeptOut(bool),
+    /// Whether the page for the phone can be reached.
+    PhonePage(Reach),
+    /// The page for the phone may be opened: it is let through the firewall.
+    PhoneMayCome,
     /// The newer version of this program, if there is one.
     Update(Option<String>),
     /// Maps and mods of the running server that have a newer version.
@@ -79,26 +99,36 @@ pub enum Message {
     ScriptErrors(Vec<(ScriptError, Option<String>)>),
     /// This PC joined or left a network.
     Addresses(Vec<net::Addr>),
-    /// How far Steam is with the server files.
-    Tool(ServerTool),
-    /// The server files have come.
+    /// steamcmd has fetched the server files.
     FilesCame,
+    /// How far Steam is now with what is missing, and how far it was before.
+    Steam(Look, Option<Look>),
     /// A job failed; shown as a dialog and logged.
     Error(String),
     /// A notice with a title, shown as a dialog.
     Info(String, String),
     /// A question; the worker waits for the answer on `reply`.
-    AskYesNo { title: String, text: String, yes: &'static str, no: &'static str, reply: Sender<bool> },
+    AskYesNo {
+        title: String,
+        text: String,
+        yes: &'static str,
+        no: &'static str,
+        reply: Sender<bool>,
+    },
     /// Put this text on the clipboard.
     Clipboard(String),
     /// Results of the network check.
     NetFindings(Vec<(Level, String)>),
+    /// Why it lags, asked for or noticed.
+    LagFindings(lag::Found),
     /// A map picture was made (or could not be): map name and file.
     Picture(String, Option<PathBuf>),
     /// The scoreboard changed because a game finished.
     Scores(Vec<scores::Game>),
     /// The list of saved games changed.
     Saves(Vec<saves::Save>),
+    /// A backup was taken back.
+    Restored,
     /// The settings file is not what it was: this window wrote it, or somebody else.
     SettingsFile,
     /// What is wrong with it, if it cannot be read.
@@ -118,10 +148,7 @@ pub fn scan_pc(settings: Settings) -> Discovery {
     let env = Env::discover(settings);
     let checks = server::checks(&env);
     let content = env.content();
-    let ready = checks
-        .iter()
-        .filter(|c| matches!(c.name, "Server files" | "BOIII client" | "Zombies files"))
-        .all(|c| c.state == CheckState::Ok);
+    let (steam, next) = Step::first(&env, &checks);
     Discovery {
         checks,
         maps: content.maps,
@@ -130,10 +157,18 @@ pub fn scan_pc(settings: Settings) -> Discovery {
         by_hand: script_mods::placed_by_hand(&env.server_dir),
         server_dir: env.server_dir.clone(),
         game_dir: env.game_dir.clone(),
-        ready,
-        server_files: env.has_server_files(),
-        tool: ServerTool::find(&env.libraries),
+        room_to_free: server::room_to_free(&env),
+        ready: next.is_none(),
+        next,
+        steam,
     }
+}
+
+/// What the look at Steam needs to know while files are missing.
+#[derive(Clone)]
+pub struct Wanted {
+    /// The game's folder, if there is one.
+    game_dir: Option<PathBuf>,
 }
 
 /// The Log tab keeps at most this many lines.
@@ -156,6 +191,7 @@ impl App {
         let saved = self.saved.clone();
         self.settings.take_over(&saved, &before, &now);
         self.saved.take_over(&saved, &before, &now);
+        self.changes = changes::list(&paths::data_dir());
         // Those two are changed by a start of the server.
         let started = Settings { port: now.port, continue_save: now.continue_save.clone(), ..before };
         if started != now {
@@ -170,22 +206,24 @@ impl App {
         let tx = self.tx.clone();
         let mut last_saves: Option<Vec<saves::Save>> = None;
         let mut last_open: Option<Opening> = None;
-        let mut last_old_invite = None;
+        let (mut last_old_invite, mut last_old_password, mut last_strangers) = (None, false, false);
         let mut last_addresses = self.addresses.clone();
         let mut care = Caretaker::default();
         let mut take_over = TakeOver::default();
         let mut last_players: Option<Players> = None;
         let mut game_log = scores::Follower::default();
         let mut last_vitals: Option<Vitals> = None;
-        let mut last_start: Option<Settings> = None;
+        let mut last_start: Option<Running> = None;
         let mut last_left_out = Vec::new();
         let mut last_errors = 0;
         let mut last_newer = Vec::new();
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
-        let mut last_little = None;
+        let (mut last_little, mut last_reached, mut last_tunnel) = (None, None, None);
+        let mut last_phone = Reach::Off;
         let mut last_left = (Vec::new(), false);
+        let mut last_lag = None;
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
         let (icon, window) = (self.icon.clone(), self.window as isize);
@@ -206,6 +244,16 @@ impl App {
                 let _ = tx.send(Message::Public(open.clone()));
                 last_open = open.clone();
             }
+            let reached = open.as_ref().and_then(|open| reached::last(&env.data_dir, open));
+            if reached != last_reached {
+                let _ = tx.send(Message::Reached(reached));
+                last_reached = reached;
+            }
+            let tunnel = tunnel::known(&env).filter(|_| status.state != server::State::Stopped);
+            if tunnel != last_tunnel {
+                let _ = tx.send(Message::Tunnel(tunnel.clone()));
+                last_tunnel = tunnel;
+            }
             let old_invite = match &open {
                 Some(open) => sent_invite::outdated(&env, Some(open)),
                 None if status.state == server::State::Stopped => None,
@@ -214,6 +262,17 @@ impl App {
             if old_invite != last_old_invite {
                 let _ = tx.send(Message::OldInvite(old_invite.clone()));
                 last_old_invite = old_invite;
+            }
+            let running = status.managed && status.state != server::State::Stopped;
+            let old_password = running && sent_invite::has_old_password(&env);
+            if old_password != last_old_password {
+                let _ = tx.send(Message::OldPassword(old_password));
+                last_old_password = old_password;
+            }
+            let strangers = running && public::strangers_can_cheat(&env);
+            if strangers != last_strangers {
+                let _ = tx.send(Message::Strangers(strangers));
+                last_strangers = strangers;
             }
             let errors = RefCell::new(Vec::new());
             let log = |line: &str| {
@@ -228,6 +287,11 @@ impl App {
             if let Some(players) = players.filter(|p| last_players.as_ref() != Some(p)) {
                 let _ = tx.send(Message::Players(players.clone()));
                 last_players = Some(players);
+            }
+
+            if *care.phone() != last_phone {
+                last_phone = care.phone().clone();
+                let _ = tx.send(Message::PhonePage(last_phone.clone()));
             }
 
             let file = Settings::read(&env.data_dir);
@@ -256,9 +320,9 @@ impl App {
                 let _ = tx.send(Message::Vitals(vitals));
                 last_vitals = vitals;
             }
-            let start = vitals.and_then(|_| server::started_with(&env));
+            let start = vitals.and_then(|_| live::running(&env));
             if start != last_start {
-                let _ = tx.send(Message::StartedWith(start.clone().map(Box::new)));
+                let _ = tx.send(Message::Runs(start.clone().map(Box::new)));
                 last_start = start;
             }
             let left_out = left_out::list(&env.data_dir, &env.settings);
@@ -290,6 +354,10 @@ impl App {
                 icon.hide();
             }
             drop(icon);
+            if care.lag() != last_lag.as_ref() {
+                last_lag = care.lag().cloned();
+                last_lag.iter().for_each(|found| drop(tx.send(Message::LagFindings(found.clone()))));
+            }
             let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
             if left != last_left {
                 let _ = tx.send(Message::Departures(left.0.clone(), left.1));
@@ -367,6 +435,7 @@ impl App {
         let tx = self.tx.clone();
         std::thread::spawn(move || loop {
             let data = paths::data_dir();
+            update::tidy(&data);
             let found = crash::contained(|| {
                 let wanted = Settings::load(&data).look_for_updates && update::is_due(&data);
                 wanted.then(|| update::look(&data).ok()).flatten()
@@ -382,29 +451,59 @@ impl App {
         });
     }
 
-    /// While the server files are missing: looks whether Steam has them now.
+    /// While files are missing: looks whether Steam has them now.
     pub(crate) fn start_steam_look(&self, ctx: egui::Context) {
-        let (tx, needs_files) = (self.tx.clone(), self.needs_files.clone());
+        let (tx, waiting) = (self.tx.clone(), self.waiting.clone());
         std::thread::spawn(move || {
             let mut before = None;
             loop {
                 std::thread::sleep(Duration::from_secs(3));
-                if !needs_files.load(Ordering::Relaxed) {
+                let wanted = waiting.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let Some(Wanted { game_dir }) = wanted else {
                     before = None;
                     continue;
-                }
-                let Ok(tool) = crash::contained(ServerTool::look) else { continue };
-                if before == Some(tool) {
+                };
+                let Ok(now) = crash::contained(|| Look::now(game_dir.as_deref())) else { continue };
+                if before == Some(now) {
                     continue;
                 }
-                let news = if tool.has_come(before) { Message::FilesCame } else { Message::Tool(tool) };
-                before = Some(tool);
-                if tx.send(news).is_err() {
+                if tx.send(Message::Steam(now, before.replace(now))).is_err() {
                     return; // the window is gone
                 }
                 ctx.request_repaint();
             }
         });
+    }
+
+    /// How the other servers of this PC are, while there are any.
+    pub(crate) fn start_servers_look(&self, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let first = paths::first_data_dir();
+            let mut before = Vec::new();
+            loop {
+                let only_one = servers::names(&first).is_empty();
+                let looked = || if only_one { Vec::new() } else { servers::list(&first) };
+                if let Some(now) = crash::contained(looked).ok().filter(|now| *now != before) {
+                    before.clone_from(&now);
+                    if tx.send(Message::Servers(now)).is_err() {
+                        return; // the window is gone
+                    }
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+    }
+
+    fn files_have_come(&mut self) {
+        call_for_attention(self.window);
+        // Somebody who read that the files are missing, and went to Steam, has
+        // left that notice open.
+        if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
+            self.dialog = None;
+        }
+        self.files_came = true;
     }
 
     /// Reads what the server writes, while the Log page shows it.
@@ -460,6 +559,7 @@ impl App {
         }
         self.on_disk = settings.clone();
         self.saved = settings.clone();
+        self.changes = changes::list(&data);
         self.busy = Some(title.to_string());
         self.log.push(format!("--- {title} ---"));
         let tx = self.tx.clone();
@@ -520,12 +620,23 @@ impl App {
                         self.tab = Tab::Setup;
                     }
                     self.discovered = true;
-                    self.needs_files.store(!discovery.server_files, Ordering::Relaxed);
+                    self.files_came &= !discovery.ready;
+                    *self.waiting.lock().unwrap_or_else(|e| e.into_inner()) =
+                        (!discovery.ready).then(|| Wanted { game_dir: discovery.game_dir.clone() });
                     self.discovery = discovery;
                 }
                 Message::Status(status) => {
                     self.seen = Seen::next(self.seen, &status, Instant::now());
                     let known = self.status.as_ref().and_then(|s| s.stopped_by.as_ref());
+                    // What was found is about the server and the map as they were. One
+                    // that lags may seem to load for a moment.
+                    let of = |s: &Status| (s.pid, s.info.get("mapname").cloned());
+                    if status.state == State::Stopped
+                        || status.state == State::Running && self.lag_of != Some(of(&status))
+                    {
+                        self.lag_findings = None;
+                        self.lag_of = (status.state == State::Running).then(|| of(&status));
+                    }
                     let ended = status.stopped_by.is_some() && status.stopped_by.as_ref() != known;
                     if self.last_state != Some(status.state) || ended {
                         if self.last_state.is_some() || ended {
@@ -540,10 +651,20 @@ impl App {
                     self.status = Some(status);
                 }
                 Message::Public(open) => self.public = open,
+                Message::Reached(when) => self.reached = when,
+                Message::Tunnel(found) => self.tunnel = found,
+                Message::NoWayIn(none) => self.no_way_in = none,
                 Message::OldInvite(address) => self.old_invite = address,
+                Message::OldPassword(old) => self.old_password = old,
+                Message::Strangers(strangers) => self.strangers = strangers,
                 Message::KeptOut(kept_out) => self.kept_out = kept_out,
+                Message::PhonePage(reach) => self.phone_page = reach,
+                Message::PhoneMayCome => {
+                    self.settings.phone = true;
+                    self.show_phone_code();
+                }
                 Message::Vitals(vitals) => self.vitals = vitals,
-                Message::StartedWith(settings) => self.started_with = settings.map(|s| *s),
+                Message::Runs(running) => self.runs = running.map(|r| *r),
                 Message::LeftOut(left_out) => self.left_out = left_out,
                 Message::Newer(newer) => self.newer = newer,
                 Message::Visits(visits) => self.visits = visits,
@@ -562,7 +683,17 @@ impl App {
                     }
                     self.script_errors = errors;
                 }
-                Message::Addresses(addresses) => self.addresses = addresses,
+                Message::Servers(servers) => self.servers = servers,
+                Message::ServerAdded(name) => {
+                    self.new_server.clear();
+                    self.open_server(Some(&name));
+                }
+                Message::Addresses(addresses) => {
+                    self.addresses = addresses;
+                    if self.phone_code.is_some() {
+                        self.phone_code = phone::code(&paths::data_dir()).ok();
+                    }
+                }
                 Message::Players(Ok(players)) => (self.players, self.players_error) = (players, None),
                 Message::Players(Err(why)) => (self.players, self.players_error) = (Vec::new(), Some(why)),
                 Message::Error(e) => {
@@ -579,27 +710,25 @@ impl App {
                     self.dialog =
                         Some(Dialog { title, text, yes, no: Some(no), cancel: false, reply: Some(reply) });
                 }
-                Message::Tool(tool) if tool == self.discovery.tool => {}
-                // The checklist says how far it is.
-                Message::Tool(tool) => {
-                    self.discovery.tool = tool;
-                    self.refresh(ctx);
-                }
-                Message::FilesCame => {
-                    call_for_attention(self.window);
-                    // Somebody who read that the files are missing, and went to
-                    // Steam, has left that notice open.
-                    if self.dialog.as_ref().is_some_and(|dialog| dialog.reply.is_none()) {
-                        self.dialog = None;
+                Message::FilesCame => self.files_have_come(),
+                Message::Steam(now, before) => {
+                    if now.has_come(before) {
+                        self.files_have_come();
                     }
-                    self.files_came = true;
-                    self.refresh(ctx);
+                    if now.game_has_come(before) {
+                        self.toast("Steam has finished installing Black Ops III");
+                    }
+                    // The next step and the checklist say how far it is.
+                    if now != self.discovery.steam {
+                        self.refresh(ctx);
+                    }
                 }
                 Message::Clipboard(text) => ctx.copy_text(text),
                 Message::NetFindings(findings) => {
                     self.net_findings = Some(findings);
                     self.net_check_running = false;
                 }
+                Message::LagFindings(findings) => self.lag_findings = Some(findings),
                 Message::Picture(name, path) => {
                     self.pictures.insert(name, path);
                 }
@@ -608,12 +737,18 @@ impl App {
                     self.scores = games;
                     self.toast("A finished game was added to the scoreboard");
                 }
+                Message::Restored => {
+                    let data = paths::data_dir();
+                    self.banned = rcon::banned(&data);
+                    self.scores = scores::best(scores::load(&data));
+                }
                 Message::SettingsFile => self.follow_file(),
                 Message::Damage(damage) => self.damage = damage,
                 Message::Room(little) => self.little_room = little,
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;
+                    self.leave_the_opening_hours();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
                 Message::Done => {
@@ -621,6 +756,7 @@ impl App {
                     self.follow_file();
                     self.busy = None;
                     self.net_check_running = false;
+                    self.lag_check_running = false;
                 }
             }
         }

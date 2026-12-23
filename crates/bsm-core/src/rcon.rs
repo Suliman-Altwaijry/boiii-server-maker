@@ -8,6 +8,7 @@
 use crate::content::clean_title;
 use crate::error::{Error, Result};
 use crate::fsutil;
+use crate::trusted;
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -85,12 +86,18 @@ pub struct Player {
     pub name: String,
     /// None while the player is still connecting.
     pub ping: Option<u32>,
+    /// Where they connect from. Shown nowhere and kept nowhere (see [`crate::reached`]).
+    pub from: Option<Ipv4Addr>,
 }
 
 impl Player {
     pub fn is_bot(&self) -> bool {
-        self.id.starts_with("bot")
+        is_bot(&self.id)
     }
+}
+
+fn is_bot(id: &str) -> bool {
+    id.starts_with("bot")
 }
 
 /// Reads the server's answer to `status`:
@@ -127,8 +134,9 @@ fn parse_row(line: &str) -> Option<Player> {
     let (rest, qport) = rest.rsplit_once(char::is_whitespace)?;
     qport.parse::<i64>().ok()?;
     let rest = rest.trim_end();
-    let name = rest.rsplit_once(char::is_whitespace).map(|(name, _address)| name).unwrap_or_default();
-    Some(Player { slot, id: id.to_lowercase(), name: clean_title(name), ping: ping.parse().ok() })
+    let (name, address) = rest.rsplit_once(char::is_whitespace).unwrap_or(("", rest));
+    let from = address.split(':').next().and_then(|ip| ip.parse().ok());
+    Some(Player { slot, id: id.to_lowercase(), name: clean_title(name), ping: ping.parse().ok(), from })
 }
 
 /// What is left of a message once everything is gone that means something to
@@ -233,21 +241,27 @@ fn store_banned(data_dir: &Path, list: &[Banned]) -> Result<()> {
     fsutil::write_whole(&banned_file(data_dir), &serde_json::to_string_pretty(list)?)
 }
 
-/// Puts a player on the list. The window removes them each time they join.
+/// Puts a player on the list. Whoever looks after the server removes them each
+/// time they join, and now if they are there.
 pub fn ban(data_dir: &Path, player: &Player) -> Result<()> {
-    if player.is_bot() {
+    ban_id(data_dir, &player.id, &player.name)
+}
+
+/// The same for somebody who is not there any more.
+pub fn ban_id(data_dir: &Path, id: &str, name: &str) -> Result<()> {
+    if is_bot(id) {
         return Err(Error::other("A bot cannot be banned."));
     }
     let mut list = banned(data_dir);
-    list.retain(|b| b.id != player.id);
+    list.retain(|b| !trusted::is_same(&b.id, id));
     let when = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    list.push(Banned { id: player.id.clone(), name: player.name.clone(), when });
+    list.push(Banned { id: id.into(), name: name.into(), when });
     store_banned(data_dir, &list)
 }
 
 pub fn unban(data_dir: &Path, id: &str) -> Result<()> {
     let mut list = banned(data_dir);
-    list.retain(|b| b.id != id);
+    list.retain(|b| !trusted::is_same(&b.id, id));
     store_banned(data_dir, &list)
 }
 
@@ -291,6 +305,9 @@ num score ping xuid             name             address                  qport
             ]
         );
         assert!(players[2].is_bot() && !players[0].is_bot());
+        // Not the address that somebody has in their name.
+        let from = |ip: [u8; 4]| Some(Ipv4Addr::from(ip));
+        assert_eq!((players[0].from, players[3].from), (from([203, 0, 113, 7]), from([192, 0, 2, 1])));
         assert_eq!(parse_status("Server is not running.\n"), []);
         assert_eq!(parse_status("--- ---\nrubbish\n 1 2\n 1 2 3 4\n"), []);
         // Somebody without a name can still be removed.
@@ -380,7 +397,7 @@ num score ping xuid             name             address                  qport
     #[test]
     fn bans_are_kept_and_lifted() {
         let tmp = tempfile::tempdir().unwrap();
-        let player = Player { slot: 1, id: "aa".into(), name: "Old".into(), ping: None };
+        let player = Player { slot: 1, id: "aa".into(), name: "Old".into(), ping: None, from: None };
         ban(tmp.path(), &player).unwrap();
         ban(tmp.path(), &Player { name: "New".into(), ..player.clone() }).unwrap();
         let list = banned(tmp.path());
@@ -389,6 +406,11 @@ num score ping xuid             name             address                  qport
             [("aa", "New")]
         );
         assert!(ban(tmp.path(), &Player { id: "bot0".into(), ..player }).is_err());
+        unban(tmp.path(), "aa").unwrap();
+        assert_eq!(banned(tmp.path()), []);
+        ban_id(tmp.path(), "aa", "Gone").unwrap();
+        ban_id(tmp.path(), "00aa", "Gone").unwrap();
+        assert_eq!(banned(tmp.path()).len(), 1, "one player, written in two ways");
         unban(tmp.path(), "aa").unwrap();
         assert_eq!(banned(tmp.path()), []);
     }

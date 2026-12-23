@@ -7,7 +7,9 @@
 //! the user has switched that on.
 
 use crate::error::{Error, Result};
+use crate::event::Shown;
 use crate::fsutil;
+use crate::records::Last;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -58,7 +60,7 @@ pub fn normalize(text: &str) -> Option<String> {
 }
 
 /// The number in a webhook's address. It is no secret, the part behind it is.
-fn webhook_id(webhook: &str) -> &str {
+pub(crate) fn webhook_id(webhook: &str) -> &str {
     webhook.split(API).nth(1).and_then(|t| t.split('/').next()).unwrap_or("")
 }
 
@@ -71,8 +73,17 @@ pub struct Notice {
     pub players: u32,
     pub room: u32,
     pub names: Vec<String>,
+    /// When a server that is closed opens by itself, in seconds since 1970.
+    pub opens: Option<i64>,
     /// The command to join with; None if it is not to be shown.
     pub join: Option<String>,
+    /// It runs, but nobody gets to it from the internet.
+    pub cut_off: bool,
+    /// An event of the server, now or the next one.
+    pub event: Option<Shown>,
+    /// The best game on this map.
+    pub record: Option<String>,
+    pub last_game: Option<Last>,
 }
 
 /// Names of players may hold signs that Discord takes for formatting.
@@ -95,11 +106,22 @@ fn body(notice: &Notice, now: u64) -> Value {
         fields.push(json!({"name": "Map", "value": cut(plain(&notice.map), 200), "inline": true}));
         let players = format!("{} of {}", notice.players, notice.room);
         fields.push(json!({"name": "Players", "value": players, "inline": true}));
+        if let Some(event) = &notice.event {
+            // Everybody sees the time of their own place.
+            let (name, when) = match event.on {
+                true => ("Event", format!("until <t:{0}:t>, <t:{0}:R>", event.time)),
+                false => ("Next event", format!("<t:{0}:F>, <t:{0}:R>", event.time)),
+            };
+            fields.push(json!({"name": name, "value": format!("{}, {when}", plain(&event.gifts))}));
+        }
         if !notice.names.is_empty() {
             let names: Vec<String> = notice.names.iter().map(|n| plain(n)).collect();
             fields.push(json!({"name": "Playing now", "value": cut(names.join("\n"), 900)}));
         }
-        if let Some(join) = &notice.join {
+        if let Some(record) = &notice.record {
+            fields.push(json!({"name": "Record on this map", "value": cut(plain(record), 300)}));
+        }
+        if let Some(join) = notice.join.as_ref().filter(|_| !notice.cut_off) {
             // In a code block, so nothing in it is formatting.
             let join = join.replace('`', "'");
             fields.push(
@@ -107,15 +129,28 @@ fn body(notice: &Notice, now: u64) -> Value {
             );
         }
     }
+    if let Some(last) = &notice.last_game {
+        let text = format!("{}, <t:{}:R>\n{}", plain(&last.round), last.when, cut(plain(&last.kills), 700));
+        fields.push(json!({"name": "Last game", "value": text.trim_end()}));
+    }
     json!({
         "embeds": [{
             "title": cut(plain(&notice.server), 200),
-            "description": if notice.online {
+            "description": if notice.online && notice.cut_off {
+                format!("The server runs, but **nobody can join from the internet** at the moment: its tunnel \
+                         does not work. Checked <t:{now}:R>.")
+            } else if notice.online {
                 format!("The server is **online**, checked <t:{now}:R>.")
             } else {
-                format!("The server is **offline**, checked <t:{now}:R>.")
+                // Everybody sees it in the time of their own place.
+                let opens = notice.opens.map(|at| format!("\nIt opens at <t:{at}:t>, <t:{at}:R>."));
+                format!("The server is **offline**, checked <t:{now}:R>.{}", opens.unwrap_or_default())
             },
-            "color": if notice.online { 0x4C_AF_50 } else { 0x9E_9E_9E },
+            "color": match (notice.online, notice.cut_off) {
+                (true, true) => 0xFF_B3_00,
+                (true, false) => 0x4C_AF_50,
+                (false, _) => 0x9E_9E_9E,
+            },
             "fields": fields,
             "footer": {"text": "Boiii Server Maker"},
         }],
@@ -127,7 +162,7 @@ fn body(notice: &Notice, now: u64) -> Value {
 /// `**Nova** is playing **Shadows of Evil** on Friday Night Zombies. There is
 /// room for 3 more.` None if nobody else can come.
 fn call_text(notice: &Notice, who: &[String]) -> Option<String> {
-    let free = notice.room.checked_sub(notice.players).filter(|free| *free > 0)?;
+    let free = notice.room.checked_sub(notice.players).filter(|free| *free > 0 && !notice.cut_off)?;
     let who: Vec<String> = who.iter().map(|name| format!("**{}**", plain(name))).collect();
     let are = if who.len() == 1 { "is" } else { "are" };
     let map = if notice.map.is_empty() { String::new() } else { format!(" **{}**", plain(&notice.map)) };
@@ -455,6 +490,7 @@ mod tests {
     #[test]
     fn the_message_shows_no_more_than_wanted() {
         let mut notice = Notice {
+            opens: None,
             online: true,
             server: "Ali's *server*".into(),
             map: "Shadows of Evil".into(),
@@ -462,7 +498,29 @@ mod tests {
             room: 8,
             names: vec!["@everyone".into(), "سليمان".into()],
             join: None,
+            cut_off: false,
+            event: Some(Shown { gifts: "double points".into(), on: false, time: 1_800_000_000 }),
+            record: Some("Round 31 by Nova".into()),
+            last_game: Some(Last {
+                round: "Round 9 on *Moon*".into(),
+                kills: "Nova 5 kills".into(),
+                when: 7,
+            }),
         };
+        let text = body(&notice, 5).to_string();
+        assert!(text.contains(r#""Record on this map","value":"Round 31 by Nova""#), "{text}");
+        assert!(
+            text.contains(r#""Last game","value":"Round 9 on \\*Moon\\*, <t:7:R>\nNova 5 kills""#),
+            "{text}"
+        );
+        (notice.record, notice.last_game) = (None, None);
+        assert!(body(&notice, 5)
+            .to_string()
+            .contains(r#""Next event","value":"double points, <t:1800000000:F>"#));
+        notice.event = Some(Shown { gifts: "double points".into(), on: true, time: 1_800_000_000 });
+        assert!(body(&notice, 5)
+            .to_string()
+            .contains(r#""Event","value":"double points, until <t:1800000000:t>"#));
         let text = ascii(&body(&notice, 5));
         assert!(text.is_ascii() && text.contains("2 of 8") && !text.contains("connect"));
         assert!(text.contains(r"\\@everyone") && text.contains(r"\u0633"), "{text}");
@@ -471,8 +529,18 @@ mod tests {
         assert_eq!(back["allowed_mentions"]["parse"], json!([]));
         notice.join = Some("connect 1.2.3.4:27017".into());
         assert!(body(&notice, 5).to_string().contains("connect 1.2.3.4:27017"));
+        // An invite that leads nowhere is worse than none.
+        let cut_off = Notice { cut_off: true, ..notice.clone() };
+        let text = body(&cut_off, 5).to_string();
+        assert!(text.contains("nobody can join") && text.contains("2 of 8") && !text.contains("connect"));
+        assert!(call_text(&notice, &["Nova".into()]).is_some());
+        assert!(call_text(&cut_off, &["Nova".into()]).is_none());
         notice.online = false;
         assert!(!body(&notice, 5).to_string().contains("connect"));
+        assert!(!body(&notice, 5).to_string().contains("opens"));
+        notice.opens = Some(1_800_000_000);
+        let text = body(&notice, 5).to_string();
+        assert!(text.contains("It opens at <t:1800000000:t>, <t:1800000000:R>."), "{text}");
     }
 
     /// A stand-in for Discord that gives these answers, one after another.

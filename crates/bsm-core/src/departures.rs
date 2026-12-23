@@ -23,6 +23,9 @@ const QUIET: u64 = 300;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Departure {
     pub name: String,
+    /// Empty in what an older version has written.
+    #[serde(default)]
+    pub id: String,
     /// None: they left by themselves.
     pub why: Option<String>,
     /// Seconds since 1970.
@@ -52,7 +55,8 @@ fn departure(line: &str, when: u64) -> Option<Departure> {
     let (who, why) = line.strip_prefix("Client '")?.split_once(") disconnected: ")?;
     let (name, id) = who.rsplit_once("' (")?;
     let is_id = !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit());
-    is_id.then(|| Departure { name: without_colours(name), why: reason(why.trim()), when })
+    let id = id.to_lowercase();
+    is_id.then(|| Departure { name: without_colours(name), id, why: reason(why.trim()), when })
 }
 
 fn reason(why: &str) -> Option<String> {
@@ -214,6 +218,11 @@ mod tests {
         ] {
             assert_eq!(explain(line).as_deref(), Some(words), "{line}");
         }
+        let gone = departure("Client 'Pixel' (A0) disconnected: x", 0).unwrap();
+        assert_eq!((gone.id.as_str(), gone.when), ("a0", 0));
+        // As an older version wrote it.
+        let old: Departure = serde_json::from_str(r#"{"name":"Nova","why":null,"when":7}"#).unwrap();
+        assert_eq!((old.id.as_str(), old.when), ("", 7));
         for other in
             ["Nova: Client 'x' (1) disconnected: y", "Client 'x' disconnected: y", "Client 'x' (?) ..."]
         {

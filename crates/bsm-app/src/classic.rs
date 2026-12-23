@@ -10,11 +10,12 @@ extern crate native_windows_gui as nwg;
 use bsm_core::background::{self, TakeOver};
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
+use bsm_core::next_step::Step;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
-    APP_TITLE,
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, servers, steamcmd, window_icon,
+    Error, APP_TITLE,
 };
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
@@ -285,7 +286,7 @@ impl App {
         s.game_dir = self.game_override.borrow().clone();
         s.mod_id = mod_id(&self.mod_box.selection_string().unwrap_or_default());
         s.menu = is_checked(&self.menu);
-        s.menu_players = self.menu_players.text();
+        s.name_menu_players(&self.menu_players.text());
         s.god_all = is_checked(&self.god);
         s.ammo_all = is_checked(&self.ammo);
         s.start_perks = is_checked(&self.perks);
@@ -311,7 +312,14 @@ impl App {
         if self.busy.get() {
             return nwg::modal_message(&self.window, &question) == nwg::MessageChoice::Yes;
         }
-        !self.server_runs.get() || install::is_closing_windows() || self.leaves_the_server()
+        if install::is_closing_windows() {
+            return true;
+        }
+        if self.server_runs.get() {
+            return self.leaves_the_server();
+        }
+        wait_for_the_opening();
+        true
     }
 
     /// The window is closed while the server runs: it goes on, or it is stopped
@@ -428,11 +436,11 @@ impl App {
         if handle == &self.btn_setup.handle {
             self.run_job("Setup", |env, log, tx| {
                 match server::run_setup(env, SetupOptions::default(), log) {
-                    Err(Error::NeedServerFiles(m)) => {
+                    Err(e @ Error::NeedFiles(Step::ServerFiles | Step::Steamcmd)) => {
                         let _ = tx.send(Msg::Info(
                             "Server files needed".into(),
                             format!(
-                                "{m}\r\n\r\nUse one of the two buttons below the checklist:\r\n\r\n\
+                                "{e}\r\n\r\nUse one of the two buttons below the checklist:\r\n\r\n\
                              - \"Install server through Steam\": easiest when Steam is installed on this PC. \
                              When Steam has finished, press \"Run setup\" again.\r\n\
                              - \"Download with steamcmd\": works without the Steam client."
@@ -513,20 +521,20 @@ impl App {
             let addrs = net::addresses();
             let ip = net::preferred(&addrs).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
             let port = self.last_port.get();
-            let password = self.password.text();
+            let password = self.password_now();
             let cmd = match self.internet_address() {
                 Some(address) => {
-                    sent_invite::note(&paths::data_dir(), &address);
-                    net::connect_to(&address, password.trim())
+                    sent_invite::note(&paths::data_dir(), &address, &password);
+                    net::connect_to(&address, &password)
                 }
                 None => {
                     if let Some(here) = net::preferred(&addrs) {
-                        sent_invite::note_at_home(&paths::data_dir(), here, port);
+                        sent_invite::note_at_home(&paths::data_dir(), here, port, &password);
                     }
-                    net::connect_command(&ip, port, password.trim())
+                    net::connect_command(&ip, port, &password)
                 }
             };
-            nwg::Clipboard::set_data_text(&self.window, &cmd);
+            self.copy(&cmd);
             let at_home = self.internet_address().is_none();
             let limit = net::preferred(&addrs).filter(|_| at_home).and_then(|a| net::limit_of_invite(a.kind));
             self.append_log(&format!(
@@ -537,7 +545,7 @@ impl App {
             }
             self.look_at_firewall();
         } else if handle == &self.btn_join.handle {
-            let help = net::join_help(self.last_port.get(), self.password.text().trim(), &net::addresses());
+            let help = net::join_help(self.last_port.get(), &self.password_now(), &net::addresses());
             self.append_log(&help);
             nwg::modal_info_message(&self.window, "How friends join", &help);
             self.look_at_firewall();
@@ -581,6 +589,20 @@ impl App {
             *self.game_override.borrow_mut() = None;
             self.refresh();
         }
+    }
+
+    /// The password of the server that runs, or what is typed here for the next.
+    fn copy(&self, text: &str) {
+        if !bsm_core::router::is_trial() {
+            nwg::Clipboard::set_data_text(&self.window, text);
+        }
+    }
+
+    fn password_now(&self) -> String {
+        let data = paths::data_dir();
+        let password = self.password.text().trim().to_string();
+        let env = Env::new(Settings { password, ..Settings::load(&data) }, data, Vec::new());
+        server::live::met(&env).password
     }
 
     /// The address for players on the internet, while there is one.
@@ -645,7 +667,7 @@ impl App {
             let report = public::go(env, &plan, log)?;
             let mut text = netcheck::format_findings(&report.findings);
             if let Some(address) = &report.address {
-                let invite = net::connect_to(address, &env.settings.password);
+                let invite = net::connect_to(address, &server::live::met(env).password);
                 let _ = tx.send(Msg::Clipboard(invite.clone()));
                 text = format!("Invite (copied already):\r\n{invite}\r\n\r\n{text}");
             }
@@ -776,7 +798,7 @@ impl App {
                     };
                     let _ = reply.send(nwg::modal_message(&self.window, &params) == nwg::MessageChoice::Yes);
                 }
-                Msg::Clipboard(text) => nwg::Clipboard::set_data_text(&self.window, &text),
+                Msg::Clipboard(text) => self.copy(&text),
                 Msg::SettingsFile => {
                     if self.follow_file() {
                         self.refresh();
@@ -794,9 +816,19 @@ impl App {
                     let _ = reply.send(again);
                 }
                 Msg::Done => self.set_busy(false),
-                Msg::Close => nwg::stop_thread_dispatch(),
+                Msg::Close => {
+                    wait_for_the_opening();
+                    nwg::stop_thread_dispatch();
+                }
             }
         }
+    }
+}
+
+/// The window closes while the server is stopped, too.
+fn wait_for_the_opening() {
+    if background::waits(&Settings::load(&paths::data_dir())) {
+        let _ = background::start(&paths::exe_dir(), &paths::data_dir());
     }
 }
 
@@ -831,7 +863,7 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     nwg::Window::builder()
         .size((940, 774))
         .position((200, 40))
-        .title(&format!("{APP_TITLE} {}", bsm_core::VERSION))
+        .title(&servers::window_title(servers::current().as_deref()))
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE | nwg::WindowFlags::MINIMIZE_BOX)
         .build(&mut app.window)?;
     if let Some(window) = app.window.handle.hwnd() {
@@ -926,7 +958,12 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     check(&mut app.menu, "In-game mod menu (AIM + MELEE)", settings.menu, 125, 203, 240)?;
     label("Only for players:", 385, 204, 110)?;
     input(&mut app.menu_players, &settings.menu_players, 500, 203, 180, false)?;
-    label("(names, comma separated; empty = all)", 690, 204, 240)?;
+    let who = if settings.trusted.is_empty() {
+        "(names, comma separated; empty = all)"
+    } else {
+        "(and those chosen in the window app)"
+    };
+    label(who, 690, 204, 240)?;
 
     label("For everyone", 10, 236, 110)?;
     check(&mut app.god, "God mode", settings.god_all, 125, 235, 100)?;
@@ -1042,6 +1079,9 @@ fn main() {
     server::keep_output_if_asked();
     if let Err(e) = nwg::init() {
         nwg::fatal_message(APP_TITLE, &format!("Could not start the user interface: {e}"));
+    }
+    if let Err(e) = servers::choose_from_arguments() {
+        nwg::fatal_message(APP_TITLE, &e.to_string());
     }
     crash::write_down(paths::data_dir());
     set_ui_font();

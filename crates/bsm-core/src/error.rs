@@ -1,11 +1,12 @@
+use crate::next_step::Step;
 use std::fmt;
 
 /// Errors the user can act on are separate variants so the UI can offer the
 /// matching next step.
 #[derive(Debug)]
 pub enum Error {
-    /// The dedicated server files (Steam app 545990) are not on this PC yet.
-    NeedServerFiles(String),
+    /// Something that a server needs is not on this PC yet, or not completely.
+    NeedFiles(Step),
     /// Black Ops III itself was not found (needed for the Zombies files).
     NeedGame(String),
     /// No `boiii.exe` was found and it could not be downloaded.
@@ -26,11 +27,10 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NeedServerFiles(m)
-            | Error::NeedGame(m)
-            | Error::NeedClient(m)
-            | Error::Blocked(m)
-            | Error::Other(m) => f.write_str(m),
+            Error::NeedFiles(step) => {
+                write!(f, "Something is still missing. Next step: {}. {}", step.title(), step.text())
+            }
+            Error::NeedGame(m) | Error::NeedClient(m) | Error::Blocked(m) | Error::Other(m) => f.write_str(m),
         }
     }
 }

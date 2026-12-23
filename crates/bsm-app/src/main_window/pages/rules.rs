@@ -10,6 +10,12 @@ const PAGE_HINT: &str = "All of this runs on the server. Players need no mod and
     come from the map you play; new weapon models need a Workshop mod (see Mods).";
 
 const CHAT_HINT: &str = "Players type !help, !round, !stats, !players, !give NAME POINTS or !stuck.";
+const VOTE_HINT: &str = "They type !map for the list and !map 3 to vote. When more than half agree, the game ends and \
+    that map comes next. The list has the maps of your rotation; without a rotation, every map of the game on this PC.";
+
+const KICK_HINT: &str = "They type !kick NAME, also while you are away. From three players on, more than half of the \
+    others have to agree. Who is voted out stays out for half an hour. It does not work against people whom you \
+    let into the mod menu by their ID.";
 
 /// Quick picks next to the start round.
 const START_ROUNDS: [u8; 6] = [1, 5, 10, 15, 20, 30];
@@ -83,6 +89,8 @@ impl App {
                 switch_row(right, &mut rules.join_at_once, "Join at once", hint);
                 let hint = "Points for the rounds they missed.";
                 switch_row(right, &mut rules.catch_up, "Help late players", hint);
+                let hint = "Who drops out and joins again has their points, weapons and perks.";
+                switch_row(right, &mut rules.give_back, "Give back what they had", hint);
             });
         });
 
@@ -95,6 +103,8 @@ impl App {
             named(ui.add(welcome), "Welcome text");
             ui.add_space(4.0);
             switch_row(ui, &mut rules.chat_commands, "Chat commands", CHAT_HINT);
+            switch_row(ui, &mut rules.map_vote, "Players vote for the next map", VOTE_HINT);
+            switch_row(ui, &mut rules.kick_vote, "Players can vote somebody out", KICK_HINT);
             let hint = "Starts over in round 1, so nobody joins a half-finished game.";
             switch_row(ui, &mut rules.fresh_game, "New game when everybody has left", hint);
             ui.horizontal(|ui| {
@@ -115,7 +125,9 @@ impl App {
             let text = format!("On: {}", rules.summary().join(", "));
             ui.label(RichText::new(text).color(MUTED).size(13.5));
             if button(ui, icons::RESTART, "Back to the normal game").clicked() {
-                *rules = Default::default();
+                let before = self.settings.clone();
+                self.settings.rules = Default::default();
+                self.toast_with_undo("All game rules were set back", &before);
             }
         }
     }

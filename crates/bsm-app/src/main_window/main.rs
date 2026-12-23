@@ -25,7 +25,8 @@ mod thumbs;
 mod widgets;
 
 use actions::Action;
-use background::Message;
+use background::{Message, Wanted};
+use bsm_core::changes::{self, Change};
 use bsm_core::content::{Item, Needed};
 use bsm_core::departures::Departure;
 use bsm_core::icon::ServerIcon;
@@ -33,19 +34,24 @@ use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
+use bsm_core::next_step::{Look, Step};
+use bsm_core::phone::Reach as PhoneReach;
 use bsm_core::public::Opening;
 use bsm_core::rcon::{self, Banned, Player};
 use bsm_core::saves::Save;
 use bsm_core::scores::{self, Game};
 use bsm_core::script_errors::ScriptError;
 use bsm_core::script_mods::ScriptMod;
+use bsm_core::server::live::Running;
 use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
+use bsm_core::servers::Known;
 use bsm_core::settings::Settings;
-use bsm_core::steam::ServerTool;
+use bsm_core::tunnel::Found;
 use bsm_core::visits::Visit;
 use bsm_core::{
-    autostart, content, crash, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
+    autostart, content, crash, install, lag, net, paths, reached, sent_invite, servers, tray, update,
+    APP_TITLE, VERSION,
 };
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -57,8 +63,8 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
-use widgets::icon_label;
 use widgets::keyboard;
+use widgets::{focus_what_is_there, icon_label};
 use windows_sys::Win32::Foundation::HWND;
 
 /// The icon at the top left; the window's own one is in the .exe (`build.rs`).
@@ -88,12 +94,14 @@ struct Discovery {
     by_hand: Vec<String>,
     server_dir: PathBuf,
     game_dir: Option<PathBuf>,
+    /// Bytes that "Repair files" would free.
+    room_to_free: u64,
     /// Server files, client and Zombies files are in place.
     ready: bool,
-    /// The server files alone are.
-    server_files: bool,
-    /// How far Steam is with them.
-    tool: ServerTool,
+    /// What to do first if they are not.
+    next: Option<Step>,
+    /// How far Steam is with what a server needs.
+    steam: Look,
 }
 
 impl Discovery {
@@ -105,6 +113,13 @@ impl Discovery {
             None => content::official_title(name).unwrap_or(name).to_string(),
         }
     }
+}
+
+/// A short note at the bottom of the window. It goes away by itself.
+struct Toast {
+    text: String,
+    since: Instant,
+    undo: Option<Change>,
 }
 
 /// What the running server process uses.
@@ -199,6 +214,15 @@ struct App {
     saved: Settings,
     /// What the settings file had in it when this window last wrote or read it.
     on_disk: Settings,
+    /// The last changes of them, the newest first.
+    changes: Vec<Change>,
+    phone_page: PhoneReach,
+    /// The QR code for the phone and the link in it, when they are to be seen.
+    phone_code: Option<(Vec<Vec<bool>>, String)>,
+    /// It was just asked for, so the page scrolls to it.
+    find_phone_code: bool,
+    /// Show more than the first few.
+    all_changes: bool,
     /// What is wrong with the settings file, if it cannot be read.
     damage: Option<String>,
     /// A drive that the server writes to is nearly full.
@@ -225,7 +249,7 @@ struct App {
     /// The server that this window saw last, until it is stopped on purpose.
     seen: Option<Seen>,
     /// What the running server read when it was started.
-    started_with: Option<Settings>,
+    runs: Option<Running>,
     /// Mistakes in game scripts, with the script mod they belong to.
     script_errors: Vec<(ScriptError, Option<String>)>,
     /// Parts that the server goes without, because they ended the map.
@@ -242,14 +266,29 @@ struct App {
     too_often: bool,
     /// The server crashed and was started again, until the user has read it.
     mended: Option<Mended>,
+    /// The version before the last update, until the user has read about it.
+    updated_from: Option<String>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
+    /// When somebody was last seen who came in over the internet.
+    reached: Option<u64>,
+    /// Whether the server answers through the tunnel, if somebody looked lately.
+    tunnel: Option<Found>,
+    /// "Go public" found no way in, so a tunnel is the next thing to try.
+    no_way_in: bool,
+    /// The invite that friends have holds a password that was changed since.
+    old_password: bool,
+    /// Strangers can join and open the mod menu.
+    strangers: bool,
     /// The Windows Firewall keeps everybody else out, as far as that was looked at.
     kept_out: bool,
     /// A look at the firewall is going on.
     firewall_looked_at: Arc<AtomicBool>,
     /// A newer version of this program.
     update: Option<String>,
+    /// The setup program has installed this copy, and can put a newer one in
+    /// its place.
+    installed: bool,
     /// What had the keyboard's focus before a dialog came up.
     focus: Option<egui::Id>,
     /// The message being typed for the players.
@@ -273,16 +312,24 @@ struct App {
     tx: Sender<Message>,
     rx: Receiver<Message>,
     dialog: Option<Dialog>,
-    toast: Option<(String, Instant)>,
+    toast: Option<Toast>,
 
     net_findings: Option<Vec<(Level, String)>>,
     net_check_running: bool,
+    lag_findings: Option<lag::Found>,
+    /// The server and the map that they are about.
+    lag_of: Option<(Option<u32>, Option<String>)>,
+    lag_check_running: bool,
     /// Map name -> picture file (`None` while there is none, or none yet).
     pictures: HashMap<String, Option<PathBuf>>,
     /// The map gallery, while it is open, and what is searched in it.
     picker: Option<Picker>,
     map_search: String,
     preset_name: String,
+    /// All servers of this PC, if there is more than this one.
+    servers: Vec<Known>,
+    /// Name for another one.
+    new_server: String,
     scores: Vec<Game>,
     scores_shown: pages::Scores,
     log_search: String,
@@ -299,8 +346,8 @@ struct App {
     /// Actions named on the command line (`--do start`), carried out once the window is ready.
     queued: Vec<String>,
     /// Tells the watcher that the server files are not on this PC yet.
-    needs_files: Arc<AtomicBool>,
-    /// They have come since: time to go on.
+    waiting: Arc<Mutex<Option<Wanted>>>,
+    /// Some have come since: time to go on when there is nothing more to get.
     files_came: bool,
     /// What the server files were needed for: Go public, and not Start server.
     wants_public: bool,
@@ -348,6 +395,11 @@ impl App {
             window,
             icon: Arc::new(Mutex::new(ServerIcon::new(&data, show_window, note))),
             on_disk: settings.clone(),
+            changes: changes::list(&data),
+            phone_page: PhoneReach::Off,
+            phone_code: None,
+            find_phone_code: false,
+            all_changes: false,
             damage: None,
             little_room: None,
             look_again: false,
@@ -364,17 +416,24 @@ impl App {
             banned: rcon::banned(&data),
             vitals: None,
             seen: None,
-            started_with: None,
+            runs: None,
             script_errors: Vec::new(),
             newer: Vec::new(),
             visits: Vec::new(),
             departures: Vec::new(),
             too_often: false,
             mended: None,
+            updated_from: update::has_come_from(&paths::data_dir()),
             old_invite: None,
+            reached: None,
+            tunnel: None,
+            no_way_in: false,
+            old_password: false,
+            strangers: false,
             kept_out: false,
             firewall_looked_at: Arc::default(),
             update: update::known(&data),
+            installed: update::can_install(&paths::exe_dir()),
             left_out: Vec::new(),
             focus: None,
             message: String::new(),
@@ -392,10 +451,15 @@ impl App {
             toast: None,
             net_findings: None,
             net_check_running: false,
+            lag_findings: None,
+            lag_of: None,
+            lag_check_running: false,
             pictures: HashMap::new(),
             picker: None,
             map_search: String::new(),
             preset_name: String::new(),
+            servers: Vec::new(),
+            new_server: String::new(),
             settings_error: None,
             scores: scores::best(scores::load(&data)),
             scores_shown: pages::Scores::default(),
@@ -411,7 +475,7 @@ impl App {
                 let args: Vec<String> = std::env::args().collect();
                 args.windows(2).filter(|w| w[0] == "--do").map(|w| w[1].to_lowercase()).collect()
             },
-            needs_files: Arc::default(),
+            waiting: Arc::default(),
             files_came: false,
             wants_public: false,
         };
@@ -420,6 +484,7 @@ impl App {
         app.start_server_log(cc.egui_ctx.clone());
         app.start_update_look(cc.egui_ctx.clone());
         app.start_steam_look(cc.egui_ctx.clone());
+        app.start_servers_look(cc.egui_ctx.clone());
         app.refresh(&cc.egui_ctx);
         app
     }
@@ -441,24 +506,39 @@ impl App {
         self.public.as_ref().filter(|_| self.running())
     }
 
+    /// The settings as somebody who joins now meets them.
+    fn met(&self) -> Settings {
+        match self.runs.as_ref().filter(|_| self.running()) {
+            Some(runs) => runs.met(&self.settings),
+            None => self.settings.clone(),
+        }
+    }
+
     fn needed_by_players(&self) -> Needed {
-        content::needed(&self.discovery.maps, &self.discovery.mods, &self.settings)
+        content::needed(&self.discovery.maps, &self.discovery.mods, &self.met())
     }
 
     /// The command a friend pastes into the game console.
     fn invite(&self) -> String {
         let port = self.server_port();
+        let password = self.met().password;
         let public = self.open_to_internet().map(|o| o.address.as_str());
         if let Some(address) = self.settings.tunnel_address().or(public) {
-            return net::connect_to(address, &self.settings.password);
+            return net::connect_to(address, &password);
         }
         let ip =
             net::preferred(&self.addresses).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
-        net::connect_command(&ip, port, &self.settings.password)
+        net::connect_command(&ip, port, &password)
     }
 
     fn reach(&self) -> Reach {
         Reach::of(&self.settings, self.running(), self.open_to_internet().is_some())
+    }
+
+    /// That the way to the server is open, if it is known.
+    fn proof(&self) -> Option<String> {
+        let tunnel = self.tunnel.as_ref().filter(|found| found.works());
+        tunnel.map(|found| found.describe(self.server_port())).or(self.reached.map(reached::proof))
     }
 
     /// Who cannot use that command.
@@ -476,14 +556,16 @@ impl App {
 
     /// The invite is on the clipboard, on its way to the friends.
     fn invite_was_copied(&mut self, ctx: &egui::Context) {
-        if self.settings.tunnel_address().is_none() {
-            if let Some(open) = self.open_to_internet() {
-                sent_invite::note(&paths::data_dir(), &open.address);
-            } else if let Some(here) = net::preferred(&self.addresses) {
-                sent_invite::note_at_home(&paths::data_dir(), here, self.server_port());
-            }
+        let (data, password) = (paths::data_dir(), self.met().password);
+        if self.settings.tunnel_address().is_some() {
+            sent_invite::note_password(&data, &password);
+        } else if let Some(open) = self.open_to_internet() {
+            sent_invite::note(&data, &open.address, &password);
+        } else if let Some(here) = net::preferred(&self.addresses) {
+            sent_invite::note_at_home(&data, here, self.server_port(), &password);
         }
         self.old_invite = None;
+        self.old_password = false;
         self.look_at_firewall(ctx);
     }
 
@@ -510,7 +592,7 @@ impl App {
         } else if self.has_own_server() && !install::is_closing_windows() {
             (Closing::Server, Dialog::about_the_server(self.open_to_internet().is_some()))
         } else {
-            return;
+            return self.leave_the_opening_hours();
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         if self.closing.is_none() {
@@ -542,6 +624,14 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
+    /// The window closes while the server is stopped: somebody has to be there
+    /// at the opening time, or for the phone.
+    pub(crate) fn leave_the_opening_hours(&self) {
+        if bsm_core::background::waits(&self.on_disk) && !install::is_closing_windows() {
+            let _ = bsm_core::background::start(&paths::exe_dir(), &paths::data_dir());
+        }
+    }
+
     /// After a dialog or the gallery: back to where the keyboard was.
     fn focus_again(&self, ctx: &egui::Context) {
         if let Some(widget) = self.focus {
@@ -550,7 +640,16 @@ impl App {
     }
 
     fn toast(&mut self, text: impl Into<String>) {
-        self.toast = Some((text.into(), Instant::now()));
+        self.toast = Some(Toast { text: text.into(), since: Instant::now(), undo: None });
+    }
+
+    /// For what is quickly pressed by mistake: with a button that sets it back.
+    /// The settings were `before`.
+    fn toast_with_undo(&mut self, text: impl Into<String>, before: &Settings) {
+        self.toast(text);
+        if let Some(toast) = &mut self.toast {
+            toast.undo = Change::between(before, &self.settings);
+        }
     }
 
     /// Files dropped on the window become script mods.
@@ -578,6 +677,7 @@ impl App {
                 if s.save(&paths::data_dir()).is_ok() {
                     self.on_disk = s;
                     self.saved = self.settings.clone();
+                    self.changes = changes::list(&paths::data_dir());
                 }
             }
             Err(e) => self.settings_error = Some(e.to_string()),
@@ -588,9 +688,12 @@ impl App {
     /// for shortcuts and scripts. Runs one queued action whenever the window is idle.
     fn run_queued_action(&mut self, ctx: &egui::Context) {
         let idle = self.discovered && self.busy.is_none() && self.dialog.is_none();
-        if idle && std::mem::take(&mut self.files_came) && !self.running() {
-            self.perform(ctx, Action::GoOn);
-            return;
+        if idle && self.files_came && self.discovery.next == Some(Step::Setup) {
+            self.files_came = false;
+            if !self.running() {
+                self.perform(ctx, Action::GoOn);
+                return;
+            }
         }
         if !idle || self.queued.is_empty() {
             return;
@@ -603,6 +706,7 @@ impl App {
             autostart::ACTION | autostart::IN_THE_WINDOW => Action::Resume,
             "setup" => Action::Setup,
             "netcheck" => Action::NetCheck,
+            "lag" => Action::LagCheck,
             "favorite" => Action::Favorite,
             "report" => Action::Report,
             _ => return,
@@ -624,7 +728,7 @@ impl eframe::App for App {
             self.focus = ctx.memory(|m| m.focused());
         }
 
-        self.sidebar(ctx);
+        self.sidebar(ctx, &mut actions);
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(BG).inner_margin(egui::Margin::same(16.0)))
             .show(ctx, |ui| {
@@ -645,7 +749,7 @@ impl eframe::App for App {
                             Tab::Cheats => self.cheats_page(ui, &mut actions),
                             Tab::Friends => self.friends_page(ui, &mut actions),
                             Tab::Automation => self.automation_page(ui, &mut actions),
-                            Tab::Scores => self.scores_page(ui),
+                            Tab::Scores => self.scores_page(ui, &mut actions),
                             Tab::Setup => self.setup_page(ui, &mut actions),
                             Tab::Log => self.log_page(ui, &mut actions),
                         }
@@ -657,12 +761,16 @@ impl eframe::App for App {
                 });
             });
         self.map_gallery(ctx);
-        self.draw_overlays(ctx);
+        self.draw_overlays(ctx, &mut actions);
 
         for action in actions {
             self.perform(ctx, action);
         }
         self.run_queued_action(ctx);
+        focus_what_is_there(ctx);
+        if bsm_core::router::is_trial() {
+            ctx.output_mut(|out| out.copied_text.clear());
+        }
         self.autosave();
         if self.look_again && self.busy.is_none() && self.settings_error.is_none() {
             self.refresh(ctx);
@@ -725,13 +833,18 @@ fn ways_to_draw() -> [(&'static str, eframe::Renderer, egui_wgpu::WgpuConfigurat
 
 fn main() {
     server::keep_output_if_asked();
+    if let Err(e) = servers::choose_from_arguments() {
+        let notice = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(APP_TITLE);
+        notice.set_description(e.to_string()).show();
+        return;
+    }
     if std::env::args().any(|a| a == "--classic") {
         fall_back_to_classic();
         return;
     }
     crash::write_down(paths::data_dir());
     // Windows has started: the server comes back without a window.
-    let to_resume = std::env::args().skip(1).eq(["--do", autostart::ACTION].map(String::from));
+    let to_resume = servers::arguments() == ["--do", autostart::ACTION];
     if to_resume && bsm_core::background::resume(&paths::exe_dir(), &paths::data_dir()).is_ok() {
         return;
     }
@@ -739,7 +852,7 @@ fn main() {
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
         let viewport = egui::ViewportBuilder::default()
-            .with_title(format!("{APP_TITLE} {VERSION}"))
+            .with_title(servers::window_title(servers::current().as_deref()))
             .with_inner_size([1120.0, 800.0])
             .with_min_inner_size([940.0, 620.0])
             .with_drag_and_drop(true)

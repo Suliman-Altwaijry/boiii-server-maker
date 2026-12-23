@@ -16,6 +16,7 @@ use windows_sys::Win32::UI::Shell::{
 
 /// Name of the rule in Windows' firewall list.
 pub const RULE_NAME: &str = "Boiii Server Maker";
+const PAGE_RULE_NAME: &str = "Boiii Server Maker: page for the phone";
 const SW_HIDE: i32 = 0;
 const WAIT_MILLISECONDS: u32 = 60_000;
 
@@ -75,6 +76,48 @@ fn command(exe: &Path, replace_block: bool, system32: &Path) -> Result<(PathBuf,
     Ok((system32.join("cmd.exe"), both))
 }
 
+/// Lets the page for the phone be reached, by devices in the same network only.
+/// Each of these programs may serve it. Waits for the user's answer.
+pub fn allow_page(programs: &[PathBuf]) -> Result<Answer> {
+    if crate::router::is_trial() {
+        return Err(Error::other("This is a trial with a stand-in router, so the firewall stays as it is."));
+    }
+    let system32 =
+        crate::paths::system32().ok_or_else(|| Error::other("The Windows folder was not found."))?;
+    let programs: Vec<PathBuf> = programs.iter().map(|program| rule_path(program)).collect();
+    ask_for(page_command(&programs, &system32)?)
+}
+
+/// A rule of Windows' own question allows more than this, or blocks. So all
+/// that name these programs are replaced.
+fn page_command(programs: &[PathBuf], system32: &Path) -> Result<(PathBuf, String)> {
+    let netsh = system32.join("netsh.exe").display().to_string();
+    let mut all = Vec::new();
+    for program in programs {
+        let program = program.display().to_string();
+        // This text runs as administrator, and cmd would read more into these.
+        if program.contains(['"', '\r', '\n', '%']) {
+            return Err(Error::other("The folder of this program has a name the firewall cannot use."));
+        }
+        all.push(format!(
+            "\"{netsh}\" advfirewall firewall delete rule name=all dir=in program=\"{program}\" & \
+             \"{netsh}\" advfirewall firewall add rule name=\"{PAGE_RULE_NAME}\" dir=in action=allow \
+             program=\"{program}\" protocol=TCP remoteip=localsubnet profile=any enable=yes"
+        ));
+    }
+    Ok((system32.join("cmd.exe"), format!("/d /s /c \"{}\"", all.join(" & "))))
+}
+
+fn ask_for((file, arguments): (PathBuf, String)) -> Result<Answer> {
+    match run_as_administrator(&file, &arguments)? {
+        None => Ok(Answer::Declined),
+        Some(0) => Ok(Answer::Added),
+        Some(code) => Err(Error::Other(format!(
+            "Windows Firewall did not accept the rule (netsh ended with code {code})."
+        ))),
+    }
+}
+
 /// Lets the server program receive players, on every kind of network. Waits
 /// for the user's answer to Windows' administrator question.
 pub fn allow(exe: &Path, replace_block: bool) -> Result<Answer> {
@@ -83,14 +126,7 @@ pub fn allow(exe: &Path, replace_block: bool) -> Result<Answer> {
     }
     let system32 =
         crate::paths::system32().ok_or_else(|| Error::other("The Windows folder was not found."))?;
-    let (file, arguments) = command(&rule_path(exe), replace_block, &system32)?;
-    match run_as_administrator(&file, &arguments)? {
-        None => Ok(Answer::Declined),
-        Some(0) => Ok(Answer::Added),
-        Some(code) => Err(Error::Other(format!(
-            "Windows Firewall did not accept the rule (netsh ended with code {code})."
-        ))),
-    }
+    ask_for(command(&rule_path(exe), replace_block, &system32)?)
 }
 
 /// Runs a program with administrator rights and returns its exit code, or
@@ -152,6 +188,20 @@ mod tests {
         assert!(command(Path::new("C:\\a\" & calc & \"\\boiii.exe"), false, system32).is_err());
         assert!(command(Path::new(r"C:\%TEMP%\boiii.exe"), true, system32).is_err());
         assert!(command(Path::new(r"C:\100%\boiii.exe"), false, system32).is_ok());
+    }
+
+    #[test]
+    fn the_page_is_for_the_home_network_only() {
+        let programs = [r"D:\My & Games\BoiiiServerMaker.exe", r"D:\My & Games\bsm.exe"].map(PathBuf::from);
+        let (file, all) = page_command(&programs, Path::new(r"C:\Windows\System32")).unwrap();
+        assert_eq!(file, Path::new(r"C:\Windows\System32\cmd.exe"));
+        assert_eq!(all.matches("remoteip=localsubnet").count(), 2, "{all}");
+        assert_eq!(all.matches("action=allow").count(), 2, "{all}");
+        assert_eq!(all.matches("delete rule name=all dir=in program=").count(), 2, "{all}");
+        assert!(all.contains(r#"program="D:\My & Games\bsm.exe" protocol=TCP"#), "{all}");
+        for bad in [r"C:\%TEMP%\bsm.exe", "C:\\a\" & calc & \"\\bsm.exe"] {
+            assert!(page_command(&[bad.into()], Path::new(r"C:\Windows\System32")).is_err(), "{bad}");
+        }
     }
 
     #[test]

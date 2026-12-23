@@ -97,7 +97,7 @@ fn a_setup_that_was_cut_off_is_finished_by_the_next_one() {
     fs::write(env.zone_dir().join("core_common.ff"), &cut).unwrap();
     assert!(!env.has_server_files());
 
-    server_files_at_hand(&env).expect("Steam has them");
+    files_at_hand(&env).expect("Steam has them");
     run_setup(&env, no_download(), &|_| {}).unwrap();
     assert!(env.has_server_files());
     assert_eq!(fs::read(env.zone_dir().join("zm_zod.ff")).unwrap(), big);
@@ -124,8 +124,8 @@ fn an_unfinished_steam_install_is_waited_for() {
     fs::write(&manifest, downloading).unwrap();
     let env = env_of(&f, Settings::default());
     let error = run_setup(&env, no_download(), &|_| {}).unwrap_err().to_string();
-    assert!(error.contains("Steam has not finished"), "{error}");
-    assert_eq!(server_files_at_hand(&env).unwrap_err().to_string(), error);
+    assert!(error.contains("Steam is getting the server files"), "{error}");
+    assert_eq!(files_at_hand(&env).unwrap_err().to_string(), error);
     assert!(format_checks(&checks(&env)).contains("Steam has not finished"));
     assert!(!env.has_server_files());
 
@@ -144,7 +144,7 @@ fn power_loss_damage_is_noticed_and_repaired() {
     fs::write(f.steam_server.join(SERVER_EXE), &exe).unwrap();
     fs::write(f.game.join("zone").join("zm_zod.ff"), &big).unwrap();
     fs::write(f.steam_server.join("zone").join("core_common.ff"), &big).unwrap();
-    let env = env_of(&f, Settings::default());
+    let env = env_of(&f, Settings { share_files: false, ..Settings::default() });
     run_setup(&env, no_download(), &|_| {}).unwrap();
     let zone = env.zone_dir();
     fs::write(zone.join(CUSTOM_CFG_NAME), "set my_setting \"1\"\n").unwrap();
@@ -265,6 +265,42 @@ fn full_setup_on_a_fresh_data_folder() {
 }
 
 #[test]
+fn the_server_shares_the_files_of_the_game() {
+    let f = fake(true, true, true);
+    let env = env_of(&f, Settings::default());
+    let run = |env: &Env, repair: bool| {
+        let lines = RefCell::new(Vec::<String>::new());
+        let options = SetupOptions { download_client: false, repair };
+        run_setup(env, options, &|l| lines.borrow_mut().push(l.to_string())).unwrap();
+        lines.into_inner().join("\n")
+    };
+    let said = run(&env, false);
+    let zone = env.zone_dir();
+    let of_game = f.game.join("zone").join("zm_zod.ff");
+    let shared = || fsutil::is_shared(&of_game, &zone.join("zm_zod.ff"));
+    assert!(shared() && said.contains("7 shared with it") && said.contains("0 copied"), "{said}");
+    assert!(fsutil::is_shared(&f.steam_server.join(SERVER_EXE), &env.server_dir.join(SERVER_EXE)));
+    // BOIII writes its new versions into this one.
+    assert!(!fsutil::is_shared(&f.game.join(CLIENT_EXE), &env.client_exe()));
+
+    // Switched off, a setup leaves the files alone; "Repair files" makes copies.
+    let off = env_of(&f, Settings { share_files: false, ..Settings::default() });
+    run(&off, false);
+    assert!(shared());
+    let said = run(&off, true);
+    assert!(!shared() && said.contains("0 damaged files replaced, 0 missing files put back"), "{said}");
+    // And back again.
+    run(&env, false);
+    assert!(!shared());
+    assert_eq!(room_to_free(&env), 0, "these few bytes are not worth it");
+    let said = run(&env, true);
+    assert!(shared() && said.contains("freed"), "{said}");
+
+    fs::remove_dir_all(&env.server_dir).unwrap();
+    assert_eq!(fs::read(&of_game).unwrap(), b"zm_zod.ff", "the game stays whole");
+}
+
+#[test]
 fn no_paths_from_the_build_machine_are_used() {
     // Everything the setup touched must live inside the fake PC.
     let f = fake(true, true, true);
@@ -352,7 +388,7 @@ fn workshop_map_mod_and_menu_are_set_up_and_removed_again() {
         format_checks(&all)
     );
     assert!(all.iter().any(|c| c.name == "Extras"
-        && c.detail.contains("menu for ali,bob")
+        && c.detail.contains("menu for ali, bob")
         && c.detail.contains("god mode")));
 
     // Workshop map without a mod: fs_game "usermaps", the map's own id.
@@ -526,13 +562,37 @@ fn only_a_public_server_is_in_the_server_list() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run(true)).unwrap();
     note_announced(&env, false).unwrap();
     assert!(!load_run(&env).unwrap().announced);
     assert!(fs::read_to_string(env.cfg_path()).unwrap().contains(silent));
+    // The same for who may open the mod menu.
+    let lines = |s: &Settings| crate::trusted::config_lines(s).unwrap();
+    let everybody = lines(&env.settings);
+    let mut chosen = env.settings.clone();
+    chosen.trust(crate::trusted::Trusted::new("11000010a2b3c4d", "Nova").unwrap());
+    let only_nova = lines(&chosen);
+    assert!(fs::read_to_string(env.cfg_path()).unwrap().contains(&everybody.join("\n")));
+    save_run(&env, &RunInfo { menu: everybody.clone(), ..run(false) }).unwrap();
+    note_menu(&env, &everybody, &only_nova).unwrap();
+    assert_eq!(load_run(&env).unwrap().menu, only_nova);
+    let text = fs::read_to_string(env.cfg_path()).unwrap();
+    assert!(text.contains(&only_nova.join("\n")) && !text.contains("bsm_menu_only \"0\""));
+    note_menu(&env, &everybody, &everybody).unwrap();
+    assert_eq!(load_run(&env).unwrap().menu, only_nova, "another start of the server meanwhile");
+    // The vote against a player asks for the list too, also without the menu.
+    for (menu, kick_vote) in [(true, false), (false, true), (false, false)] {
+        let mut settings = Settings { menu, ..env.settings.clone() };
+        settings.rules.kick_vote = kick_vote;
+        let same = Env::new(settings, env.data_dir.clone(), Vec::new());
+        assert_eq!(crate::trusted::news(&same).is_some(), menu || kick_vote, "{menu} {kick_vote}");
+    }
     // One that an older version started said nothing about it, and was announced.
     let old = serde_json::to_string(&run(false)).unwrap().replace(",\"announced\":false", "");
     fs::write(env.run_file(), old).unwrap();
@@ -579,30 +639,32 @@ fn a_crashed_game_goes_on_only_from_its_own_autosave() {
         let time = UNIX_EPOCH + Duration::from_secs(seconds);
         fs::File::options().write(true).open(&slot).unwrap().set_modified(time).unwrap();
     };
-    assert_eq!(autosave_of_this_game(&env), None, "nothing is known about the game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "nothing is known about the game");
 
     remember_last_game(&env).unwrap(); // the server starts, or a game ends
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     saved_at(now - 60);
-    assert_eq!(autosave_of_this_game(&env), None, "from the game before");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "from the game before");
     saved_at(now + 60);
-    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12));
+    assert_eq!(autosave_of_this_game(&env, "zm_zod").map(|s| s.round), Some(12));
+
+    assert_eq!(autosave_of_this_game(&env, "zm_tomb"), None, "voted for since, and nothing is saved there");
 
     // It goes on from there, and the PC restarts before anybody is back.
     saved_at(now - 60);
     let again = env_of(&f, Settings { continue_save: "auto".into(), ..env.settings.clone() });
     remember_last_game(&again).unwrap();
     same_game_again(&again);
-    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12), "still the same game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod").map(|s| s.round), Some(12), "still the same game");
     remember_last_game(&env).unwrap();
     same_game_again(&env);
-    assert_eq!(autosave_of_this_game(&env), None, "a new game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "a new game");
 
     saved_at(now + 60);
     let in_the_game = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
-    assert!(autosave_of_this_game(&in_the_game).is_some(), "switched on in the menu of the game");
+    assert!(autosave_of_this_game(&in_the_game, "zm_zod").is_some(), "switched on in the menu of the game");
     let off = env_of(&f, Settings { autosave: false, scoreboard: false, ..Settings::default() });
-    assert_eq!(autosave_of_this_game(&off), None, "nobody knows whether the game is over");
+    assert_eq!(autosave_of_this_game(&off, "zm_zod"), None, "nobody knows whether the game is over");
 }
 
 #[test]
@@ -618,8 +680,11 @@ fn a_server_stopped_on_purpose_is_not_restarted() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     // The note is gone: stopped on purpose.
     assert!(!restart_crashed(&env, &run, false, &|_| {}).unwrap());
@@ -643,8 +708,11 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended,
+        since: None,
     };
     fs::create_dir_all(&env.data_dir).unwrap();
     let mended = || load_run(&env).unwrap().mended;
@@ -673,6 +741,15 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
     assert!(mended().unwrap().explain().contains("crashed 2 times"));
     note_announced(&env, true).unwrap_err(); // there is no config here
     assert_eq!(mended().unwrap().times, 2, "other notes leave it alone");
+
+    // It counts from the first one: opening hours that are over end it all the same.
+    let since = || load_run(&env).unwrap().since;
+    lifecycle::goes_on_for(&env, &run(3, None));
+    assert_eq!(since(), None, "it is the same one");
+    lifecycle::goes_on_for(&env, &run(2, None));
+    assert_eq!(since(), Some(2));
+    lifecycle::goes_on_for(&env, &RunInfo { since: Some(1), ..run(2, None) });
+    assert_eq!((since(), mended().unwrap().times), (Some(1), 2));
 
     mended_is_read(&env).unwrap();
     assert_eq!((mended(), load_run(&env).unwrap().created), (None, 3));
@@ -703,8 +780,11 @@ fn a_map_change_that_fails_is_tried_again() {
         log: PathBuf::new(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run).unwrap();
     let lines = RefCell::new(Vec::<String>::new());
@@ -726,9 +806,40 @@ fn a_map_change_that_fails_is_tried_again() {
     assert_eq!((tried("Map 1 of 2"), tried("Map 2 of 2")), (2, 1));
     assert_eq!(load_run(&env).as_ref(), Some(&run));
 
+    // The rotation was turned around while the second map was on: it stays on
+    // after a crash, and the other one comes next.
+    let started = Settings { rotation: vec!["zm_zod".into(), "zm_town".into()], ..plain() };
+    fs::write(started_file(&env), serde_json::to_string(&started.at_start()).unwrap()).unwrap();
+    let run = RunInfo { map: "zm_town".into(), ..run };
+    save_run(&env, &run).unwrap();
+    let turned = Settings { rotation: vec!["zm_town".into(), "zm_zod".into(), "zm_zod".into()], ..plain() };
+    let env = env_of(&f, turned);
+    let first =
+        || lines.borrow().iter().find(|l| l.contains(" in the rotation.")).map(|l| l[..10].to_string());
+    for (again, map) in [(false, "Map 1 of 3"), (true, "Map 2 of 3")] {
+        set_rotation_index(&env, 1).unwrap();
+        lines.borrow_mut().clear();
+        assert!(restart_crashed(&env, &run, again, &log).is_err());
+        assert_eq!(first().as_deref(), Some(map));
+    }
+    set_rotation_index(&env, 1).unwrap();
+    lines.borrow_mut().clear();
+    assert!(next_map(&env, &log).is_err());
+    assert_eq!(first().as_deref(), Some("Map 2 of 3"));
+
+    // Whoever starts or restarts the server gets the first map.
+    for start_it in [|env: &Env, log: &dyn Fn(&str)| start(env, log).map(drop), restart] {
+        set_rotation_index(&env, 2).unwrap();
+        lines.borrow_mut().clear();
+        assert!(start_it(&env, &log).is_err());
+        assert_eq!(first().as_deref(), Some("Map 1 of 3"));
+    }
+
     // Stopped on purpose: nothing is tried any more.
+    set_rotation_index(&env, 2).unwrap();
     stop(&env, &log).unwrap();
     assert!(!restart_crashed(&env, &run, true, &log).unwrap());
+    assert_eq!(rotation_index(&env), 0, "Setup prepares the first map, too");
 }
 
 #[test]
@@ -757,11 +868,105 @@ fn each_finished_game_is_reported_once_for_the_rotation() {
 }
 
 #[test]
+fn after_a_crash_the_same_map_comes_back() {
+    let began =
+        Settings { rotation: ["zm_zod", "zm_castle", "zm_moon"].map(String::from).to_vec(), ..plain() };
+    let next = |map, again, now: &Settings| lifecycle::map_after_crash(map, again, now, &began);
+    assert_eq!(next("zm_castle", false, &began).as_deref(), Some("zm_castle"));
+    assert_eq!(next("zm_castle", true, &began).as_deref(), Some("zm_moon"), "it may be the map that crashes");
+    assert_eq!(next("zm_moon", true, &began).as_deref(), Some("zm_zod"));
+    assert_eq!(next("zm_tomb", false, &began).as_deref(), Some("zm_tomb"), "the players voted for it");
+    assert_eq!(next("zm_tomb", true, &began), None);
+    // Somebody has chosen something else since the start.
+    let other = Settings { map: "zm_tomb".into(), rotation: Vec::new(), ..began.clone() };
+    assert_eq!(next("zm_castle", false, &other), None);
+    let saved = Settings { continue_save: "1".into(), ..began.clone() };
+    assert_eq!(next("zm_castle", false, &saved), None);
+
+    let f = fake(true, true, true);
+    for map in ["zm_castle", "zm_moon", "zm_tomb"] {
+        fs::write(f.game.join("zone").join(format!("{map}.ff")), b"ff").unwrap();
+    }
+    let config = |settings: &Settings, map: &str| {
+        let env = Env { first_map: Some(map.into()), ..env_of(&f, settings.clone()) };
+        run_setup(&env, no_download(), &|_| {}).unwrap();
+        fs::read_to_string(env.cfg_path()).unwrap()
+    };
+    let cfg = config(&began, "zm_castle");
+    assert!(
+        cfg.contains("sv_maprotation \"gametype zclassic map zm_castle map zm_moon map zm_zod\""),
+        "{cfg}"
+    );
+    assert!(cfg.contains("sv_maprotationcurrent \"gametype zclassic map zm_moon map zm_zod\""), "{cfg}");
+    let cfg = config(&began, "zm_tomb");
+    assert!(cfg.contains("sv_maprotation \"gametype zclassic map zm_tomb map zm_zod map zm_castle"), "{cfg}");
+    let alone = Settings { rotation: Vec::new(), ..began };
+    assert!(config(&alone, "zm_tomb").contains("sv_maprotation \"gametype zclassic map zm_tomb\""));
+    assert!(config(&alone, "zm_gone").contains("sv_maprotation \"gametype zclassic map zm_zod\""));
+
+    // The note about the map.
+    let env = env_of(&f, alone);
+    let run = RunInfo {
+        pid: 0,
+        created: 1,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+        announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
+        round: None,
+        mended: None,
+        since: None,
+    };
+    lifecycle::note_map(&env, "zm_moon").unwrap();
+    assert!(load_run(&env).is_none(), "no server");
+    save_run(&env, &run).unwrap();
+    lifecycle::note_map(&env, "zm_moon").unwrap();
+    lifecycle::note_map(&env, "..\\x").unwrap();
+    assert_eq!(load_run(&env).unwrap(), RunInfo { map: "zm_moon".into(), ..run });
+}
+
+#[test]
+fn the_rotation_goes_on_where_the_players_want() {
+    let tmp = tempfile::tempdir().unwrap();
+    let settings = Settings { server_dir: Some(tmp.path().join("server")), ..plain() };
+    let env = Env::new(settings, tmp.path().join("data"), Vec::new());
+    let answer = crate::saves::dir(&env.server_dir).join("next_map.txt");
+    fs::create_dir_all(answer.parent().unwrap()).unwrap();
+    let maps = ["zm_zod", "zm_factory", "zm_town"].map(String::from);
+    let next = |vote: Option<&str>| {
+        set_rotation_index(&env, 0).unwrap();
+        if let Some(vote) = vote {
+            fs::write(&answer, vote).unwrap();
+        }
+        follow_the_vote(&env, &maps, &|_| {});
+        assert!(!answer.exists(), "a vote counts once");
+        let mut went = String::new();
+        first_that_starts(rotation_index(&env), maps.len(), &|_| {}, |index| {
+            went = maps[index].clone();
+            Ok(())
+        })
+        .unwrap();
+        went
+    };
+    assert_eq!(next(None), "zm_factory");
+    assert_eq!(next(Some("zm_town")), "zm_town");
+    assert_eq!(next(Some("zm_zod\r\n")), "zm_zod");
+    assert_eq!(next(Some("zm_moon")), "zm_factory", "not in the rotation");
+    assert_eq!(next(Some("..\\evil; quit")), "zm_factory");
+}
+
+#[test]
 fn menu_script_is_complete_and_matches_the_config() {
     // Every dvar the config writes is read by the script, and the other way round.
     for dvar in [
         "bsm_menu",
+        "bsm_menu_only",
         "bsm_menu_players",
+        "bsm_trusted",
         "bsm_god",
         "bsm_ammo",
         "bsm_start_points",
@@ -772,6 +977,7 @@ fn menu_script_is_complete_and_matches_the_config() {
         "bsm_scoreboard",
         "bsm_autosave",
         "bsm_autoload",
+        "bsm_give_back",
     ] {
         assert!(MENU_SCRIPT.contains(&format!("(\"{dvar}\")")), "script does not read {dvar}");
         let s = Settings { menu: true, ..Default::default() };
@@ -951,10 +1157,9 @@ fn missing_server_files_is_reported_as_such() {
     let f = fake(true, false, true);
     let env = env_of(&f, Settings::default());
     match run_setup(&env, no_download(), &|_| {}) {
-        Err(Error::NeedServerFiles(_)) => {}
-        other => panic!("expected NeedServerFiles, got {other:?}"),
+        Err(Error::NeedFiles(Step::ServerFiles | Step::Steamcmd)) => {}
+        other => panic!("expected the server files, got {other:?}"),
     }
-    assert!(matches!(server_files_at_hand(&env), Err(Error::NeedServerFiles(_))));
     assert!(checks(&env).iter().any(|c| c.name == "Server files" && c.state == CheckState::Missing));
 }
 
@@ -975,9 +1180,10 @@ fn missing_game_is_reported() {
     let env = env_of(&f, Settings::default());
     assert!(env.game_dir.is_none());
     match run_setup(&env, no_download(), &|_| {}) {
-        Err(Error::NeedGame(_)) => {}
-        other => panic!("expected NeedGame, got {other:?}"),
+        Err(Error::NeedFiles(Step::Game | Step::Steam)) => {}
+        other => panic!("expected the game, got {other:?}"),
     }
+    assert!(!env.has_server_files(), "nothing is copied for a server that cannot start");
 }
 
 #[test]
@@ -1084,7 +1290,7 @@ fn status_is_stopped_and_stop_is_harmless_when_nothing_runs() {
     assert_eq!(st.summary(), "Server: stopped");
     assert_eq!(stop(&env, &|_| {}).unwrap(), 0);
     // Not set up yet: start refuses with a clear message.
-    assert!(start(&env, &|_| {}).unwrap_err().to_string().contains("Run Setup"));
+    assert!(start(&env, &|_| {}).unwrap_err().to_string().contains("Run setup"));
 }
 
 #[test]
@@ -1125,8 +1331,11 @@ fn says_which_script_ended_the_map() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     lifecycle::save_run(&env, &run).unwrap();
     assert_eq!(status(&env).stopped_by, None);
@@ -1190,8 +1399,11 @@ fn a_crash_is_told_from_a_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1249,8 +1461,11 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         log: log.clone(),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     fs::create_dir_all(&f.data).unwrap();
     lifecycle::save_run(&env, &run).unwrap();
@@ -1265,10 +1480,10 @@ fn an_error_of_the_game_is_no_map_that_loads() {
         "Server: NO MAP, nobody can join. The game ended the map: Too many map and mod files are loaded at \
          once (EXE_ERR). Use fewer mods together."
     );
-    // Perhaps it can go on without the menu.
+    // Perhaps it can go on without the menu and what comes with it.
     let culprit = st.stopped_by.clone().unwrap();
     assert!(culprit.can_be_any() && culprit.cause() == Cause::Suspicion);
-    assert_eq!(culprit.way_out(&[], &env.settings), [Part::Menu]);
+    assert_eq!(culprit.way_out(&[], &env.settings), [Part::Menu, Part::Rules]);
     assert!(!restart_without_culprit(&env, &st, &|_| {}).unwrap());
 
     // With a damaged file, it cannot.
@@ -1340,8 +1555,11 @@ fn stale_run_file_is_not_mistaken_for_a_running_server() {
         log: PathBuf::from("x.log"),
         console_password: String::new(),
         announced: false,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     fs::write(env.run_file(), serde_json::to_string(&run).unwrap()).unwrap();
     assert_eq!(status(&env).state, State::Stopped);
@@ -1414,8 +1632,11 @@ fn the_port_that_the_server_really_got_counts() {
         log: log.clone(),
         console_password: String::new(),
         announced: true,
+        menu: Vec::new(),
+        listens: Default::default(),
         round: None,
         mended: None,
+        since: None,
     };
     save_run(&env, &run).unwrap();
     assert_eq!(load_run(&env).unwrap().port, 27017, "it has not said anything yet");
@@ -1475,6 +1696,23 @@ fn a_stop_waits_for_the_start_of_another_program() {
     drop(theirs);
     let waited = ours.join().unwrap();
     assert!(waited >= Duration::from_millis(400) && waited < Duration::from_secs(20), "{waited:?}");
+}
+
+#[test]
+fn servers_of_one_pc_start_one_after_the_other() {
+    let tmp = tempfile::tempdir().unwrap();
+    let first = tmp.path().to_path_buf();
+    let theirs = crate::servers::turn_to_start(&first, &|line| panic!("nobody else starts: {line}")).unwrap();
+    let ours = std::thread::spawn(move || {
+        let (began, said) = (Instant::now(), std::cell::RefCell::new(Vec::new()));
+        let turn = crate::servers::turn_to_start(&first, &|line| said.borrow_mut().push(line.to_string()));
+        (turn.is_some(), began.elapsed(), said.into_inner())
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    drop(theirs);
+    let (has_it, waited, said) = ours.join().unwrap();
+    assert!(has_it && waited >= Duration::from_millis(500), "{waited:?}");
+    assert_eq!(said.len(), 1, "once, however long it takes: {said:?}");
 }
 
 #[test]
@@ -1538,7 +1776,7 @@ fn a_client_that_an_antivirus_program_took_is_not_called_a_missing_setup() {
     fs::write(env.server_dir.join(SERVER_EXE), "MZ").unwrap();
     // Never there: that is a setup which was not run.
     assert!(!client_is_gone(&env));
-    assert!(matches!(start_now(&env, &|_| {}), Err(Error::Other(_))));
+    assert!(matches!(start_now(&env, &|_| {}), Err(Error::NeedFiles(_))));
 
     fs::write(env.client_exe(), "MZ").unwrap();
     ensure_client(&env, SetupOptions::default(), &|_| {}).unwrap();
@@ -1559,4 +1797,28 @@ fn a_client_that_an_antivirus_program_took_is_not_called_a_missing_setup() {
     // Another folder has nothing to do with it.
     env.server_dir = tmp.path().join("other");
     assert!(!client_is_gone(&env));
+}
+
+/// A new PC: the backup comes first, then the server is set up around it.
+#[test]
+fn a_restored_backup_is_no_obstacle_for_the_setup() {
+    let old = fake(true, true, true);
+    let before = env_of(&old, Settings { server_name: "Friday".into(), ..Settings::default() });
+    before.settings.save(&before.data_dir).unwrap();
+    fs::create_dir_all(before.zone_dir()).unwrap();
+    fs::write(before.zone_dir().join(CUSTOM_CFG_NAME), "set x \"1\"\n").unwrap();
+    fs::create_dir_all(crate::saves::dir(&before.server_dir)).unwrap();
+    fs::write(crate::saves::file(&before.server_dir, "1"), "BSMSAVE;1\nmap;zm_zod\nround;7\n").unwrap();
+    let file = old.data.join("backup.zip");
+    crate::backup::make(&before, &file).unwrap();
+
+    let new = fake(true, true, true);
+    let env = env_of(&new, Settings::default());
+    crate::backup::restore(&env, &crate::backup::Backup::read(&file).unwrap(), &|_| {}).unwrap();
+    let env = env_of(&new, Settings::load(&new.data));
+    assert!(!env.has_server_files(), "a folder with saves is no server yet");
+    run_setup(&env, SetupOptions::default(), &|_| {}).unwrap();
+    assert!(env.has_server_files() && env.settings.server_name == "Friday");
+    assert_eq!(crate::saves::list(&env.server_dir)[0].round, 7);
+    assert_eq!(fs::read_to_string(env.zone_dir().join(CUSTOM_CFG_NAME)).unwrap(), "set x \"1\"\n");
 }

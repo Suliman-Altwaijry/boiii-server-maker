@@ -49,6 +49,10 @@ pub const CONSOLE: char = '\u{eb8e}'; // terminal
 pub const MEMORY: char = '\u{e322}'; // memory
 pub const PERSON: char = '\u{e7fd}'; // person
 pub const RESTART: char = '\u{f053}'; // restart_alt
+pub const HISTORY: char = '\u{e889}'; // history
+pub const PHONE: char = '\u{e32c}'; // smartphone
+pub const CODE: char = '\u{ef6b}'; // qr_code
+pub const UNDO: char = '\u{e166}'; // undo
 pub const KILLS: char = '\u{e80e}'; // whatshot
 pub const REPORT: char = '\u{e868}'; // bug_report
 pub const OPEN: char = '\u{e89e}'; // open_in_new
@@ -57,6 +61,7 @@ pub const SWAP: char = '\u{e8d4}'; // swap_horiz
 pub const MAIL: char = '\u{e158}'; // mail
 pub const KEY: char = '\u{e0da}'; // vpn_key
 pub const SHIELD: char = '\u{e8e8}'; // verified_user
+pub const SPEED: char = '\u{e9e4}'; // speed
 
 #[cfg(test)]
 mod tests {

@@ -2,13 +2,15 @@
 //! header), plus one module per tab.
 
 use crate::actions::Action;
-use crate::shell::open_url;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab, ICON_PNG};
 use bsm_core::left_out::{self, Cause, LeftOut, Part};
+use bsm_core::public;
+use bsm_core::server::live::in_words;
 use bsm_core::server::{Culprit, How, State};
-use bsm_core::{tray, update, VERSION};
+use bsm_core::servers::{self, Known};
+use bsm_core::{hours, tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,6 +30,9 @@ pub(crate) use scores::Scores;
 
 pub use maps::Picker;
 
+const USE_NOW_HINT: &str =
+    "Nobody is dropped. Starting points and perks are for who comes in from now on, and the \
+    first round is for the next game.";
 const GO_PUBLIC_HINT: &str =
     "Starts the server and opens it to the internet, so people outside your home can \
     join. Asks before it changes anything.";
@@ -56,6 +61,22 @@ struct StatusLine {
     headline: &'static str,
 }
 
+const FIRST_SERVER: &str = "First server";
+
+fn server_name(server: &Known) -> &str {
+    server.name.as_deref().unwrap_or(FIRST_SERVER)
+}
+
+fn state_dot(ui: &mut egui::Ui, state: State) {
+    let color = match state {
+        State::Running => GOOD,
+        State::Starting => WARN,
+        State::Stopped => MUTED,
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.5, color);
+}
+
 /// `2 h 5 min`, for how long the server has been running.
 fn duration_text(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -74,7 +95,7 @@ fn memory_text(bytes: u64) -> String {
 }
 
 impl App {
-    pub(crate) fn sidebar(&mut self, ctx: &egui::Context) {
+    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let frame = egui::Frame::none().fill(SIDE).inner_margin(egui::Margin::same(14.0));
         egui::SidePanel::left("nav").exact_width(200.0).resizable(false).frame(frame).show(ctx, |ui| {
             if self.dialog.is_some() || self.picker.is_some() {
@@ -92,6 +113,7 @@ impl App {
                 });
             });
             ui.add_space(14.0);
+            self.server_choice(ui, actions);
 
             ui.spacing_mut().item_spacing.y = 3.0;
             for (number, (tab, icon, label, hint)) in TABS.into_iter().enumerate() {
@@ -107,13 +129,44 @@ impl App {
             ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                 ui.label(RichText::new(format!("Version {VERSION}")).color(MUTED).size(12.5));
                 if let Some(version) = &self.update {
-                    let out = button(ui, icons::DOWNLOAD, &format!("{version} is out"));
-                    if out.on_hover_text(format!("Opens its page. {}", update::HOW)).clicked() {
-                        open_url(&update::page());
+                    let out =
+                        button_if(ui, self.busy.is_none(), icons::DOWNLOAD, &format!("{version} is out"));
+                    let hint = match self.installed {
+                        true => format!("Installs it. {}", update::WHAT_HAPPENS),
+                        false => format!("Opens its page. {}", update::HOW),
+                    };
+                    if out.on_hover_text(hint).clicked() {
+                        actions.push(Action::GetUpdate);
                     }
                 }
             });
         });
+    }
+
+    /// Which server this window is for, while there are several on this PC.
+    fn server_choice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let this = servers::current();
+        if self.servers.is_empty() {
+            return;
+        }
+        let shown = this.as_deref().unwrap_or(FIRST_SERVER);
+        let width = ui.available_width();
+        let choice =
+            egui::ComboBox::from_id_salt("server").width(width).selected_text(shown).show_ui(ui, |ui| {
+                for server in &self.servers {
+                    ui.horizontal(|ui| {
+                        state_dot(ui, server.state);
+                        let entry = ui.selectable_label(server.name == this, server_name(server));
+                        let hint = format!("{}, port {}", server.state.word(), server.port);
+                        if entry.on_hover_text(hint).clicked() && server.name != this {
+                            actions.push(Action::OpenServer(server.name.clone()));
+                        }
+                    });
+                }
+            });
+        let hint = "This window is for this server. Another one opens in a window of its own.";
+        named(choice.response, &format!("Server: {shown}")).on_hover_text(hint);
+        ui.add_space(8.0);
     }
 
     fn nav_entry(&self, ui: &mut egui::Ui, tab: Tab, icon: char, label: &str) -> egui::Response {
@@ -215,6 +268,9 @@ impl App {
         }
         match self.status.as_ref().map(|s| s.state) {
             None => line(MUTED, icons::CLOCK, "Checking"),
+            Some(State::Running) if self.tunnel.as_ref().is_some_and(|found| !found.works()) => {
+                line(WARN, icons::PUBLIC_OFF, "Tunnel is down")
+            }
             Some(State::Running) if self.open_to_internet().is_some() => line(GOOD, icons::PUBLIC, "Public"),
             Some(State::Running) => line(GOOD, icons::DONE, "Running"),
             Some(State::Starting) => line(WARN, icons::CLOCK, "Starting"),
@@ -315,6 +371,10 @@ impl App {
                 chip(ui, icons::PERSON, &room, INK).on_hover_text("Room for players");
                 if !self.settings.password.is_empty() {
                     chip(ui, icons::KEY, "password", INK).on_hover_text("Players need the password");
+                }
+                if let Some(when) = hours::opens(&self.settings, hours::Clock::now()) {
+                    let text = format!("opens {when}");
+                    chip(ui, icons::CLOCK, &text, INK).on_hover_text("Opening hours: see Automation");
                 }
             }
         }
@@ -456,6 +516,30 @@ impl App {
     }
 
     /// Friends would only see "No response", and nothing here would say why.
+    fn strangers_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        notice(ui, icons::WARNING, public::STRANGERS_CAN_CHEAT, WARN, |ui| {
+            let free = self.busy.is_none();
+            if button_if(ui, free, icons::CLOSE, "Leave it so").clicked() {
+                actions.push(Action::LetStrangersCheat);
+            }
+            let hint = "Sets a password that is easy to type, in the running game, too. Nobody is dropped; \
+                        your friends need the new invite.";
+            if button_if(ui, free, icons::KEY, "Set a password").on_hover_text(hint).clicked() {
+                actions.push(Action::LockStrangersOut);
+            }
+        });
+    }
+
+    /// The program of the tunnel is somebody else's, and can be closed.
+    fn tunnel_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(found) = self.tunnel.as_ref().filter(|found| !found.works()) else { return };
+        notice(ui, icons::TUNNEL, &found.describe(self.server_port()), WARN, |ui| {
+            if button_if(ui, self.busy.is_none(), icons::SEARCH, "Try again").clicked() {
+                actions.push(Action::NetCheck);
+            }
+        });
+    }
+
     fn kept_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.";
         notice(ui, icons::SHIELD, text, WARN, |ui| {
@@ -476,7 +560,19 @@ impl App {
 
     /// The provider has given out another address, or the router at home.
     fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(old) = &self.old_invite else { return };
+        let Some(old) = &self.old_invite else {
+            if self.old_password {
+                let text =
+                    "The server has another password now, and the invite you sent lets nobody in. Send \
+                    the new one to those who may join.";
+                notice(ui, icons::MAIL, text, WARN, |ui| {
+                    if button(ui, icons::COPY, "Copy new invite").clicked() {
+                        actions.push(Action::CopyInvite);
+                    }
+                });
+            }
+            return;
+        };
         let (text, now) = match (self.open_to_internet(), bsm_core::net::preferred(&self.addresses)) {
             (Some(open), _) => (
                 "Your internet address has changed, and the invite you sent leads nowhere now. Send your \
@@ -494,6 +590,23 @@ impl App {
             let hint = format!("Before: {old}. Now: {now}.");
             if button(ui, icons::COPY, "Copy new invite").on_hover_text(hint).clicked() {
                 actions.push(Action::CopyInvite);
+            }
+        });
+    }
+
+    fn updated_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(before) = &self.updated_from else { return };
+        let mut text = format!("This is version {} now, before it was {before}.", bsm_core::VERSION);
+        // The files of the game mode are written when it starts.
+        if self.running() {
+            text.push_str(" The server that is running gets the news with its next restart.");
+        }
+        notice(ui, icons::DONE, &text, GOOD, |ui| {
+            if button(ui, icons::OPEN, "What is new").clicked() {
+                actions.push(Action::UpdateRead(true));
+            }
+            if button(ui, icons::DONE, "OK").clicked() {
+                actions.push(Action::UpdateRead(false));
             }
         });
     }
@@ -561,6 +674,7 @@ impl App {
             return self.culprit_notice(ui, culprit, actions);
         }
         self.trouble_notice(ui, actions);
+        self.updated_notice(ui, actions);
         if !self.left_out.is_empty() {
             self.left_out_notice(ui, actions);
         }
@@ -569,21 +683,45 @@ impl App {
             if self.kept_out {
                 self.kept_out_notice(ui, actions);
             }
+            self.tunnel_notice(ui, actions);
+            if self.strangers {
+                self.strangers_notice(ui, actions);
+            }
             self.old_invite_notice(ui, actions);
             self.newer_notice(ui, actions);
         }
-        let changed = |started: &bsm_core::settings::Settings| *started != self.settings.at_start();
-        if !self.running() || !self.started_with.as_ref().is_some_and(changed) {
+        self.changes_notice(ui, actions);
+    }
+
+    /// The server still plays with what was set when it was started.
+    fn changes_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(runs) = self.runs.as_ref().filter(|_| self.running()) else { return };
+        if runs.settings == self.settings.at_start() {
             return;
         }
-        let text = match self.players.len() {
-            0 => "Your changes wait for a restart of the server.".to_string(),
-            1 => "Your changes wait for a restart. It drops the player who is in the game.".into(),
-            n => format!("Your changes wait for a restart. It drops the {n} players who are in the game."),
-        };
+        let (usable, waiting) = (runs.can_use(&self.settings), runs.waiting(&self.settings));
+        let mut text = String::new();
+        if !usable.is_empty() {
+            text = format!("Not in the running game yet: {}.", in_words(&usable));
+        }
+        if !waiting.is_empty() {
+            let and = if usable.is_empty() { "Your changes wait" } else { " Other changes wait" };
+            text += &format!("{and} for a restart: {}.", in_words(&waiting));
+            text += &match self.players.len() {
+                0 => String::new(),
+                1 => " It drops the player who is in the game.".into(),
+                n => format!(" It drops the {n} players who are in the game."),
+            };
+        }
+        let up = self.status.as_ref().is_some_and(|s| s.state == State::Running);
         notice(ui, icons::RESTART, &text, WARN, |ui| {
-            if button_if(ui, self.busy.is_none(), icons::RESTART, "Restart now").clicked() {
+            let free = self.busy.is_none();
+            if !waiting.is_empty() && button_if(ui, free, icons::RESTART, "Restart now").clicked() {
                 actions.push(Action::Restart);
+            }
+            let use_now = |ui: &mut egui::Ui| button_if(ui, free && up, icons::DONE, "Use now");
+            if !usable.is_empty() && use_now(ui).on_hover_text(USE_NOW_HINT).clicked() {
+                actions.push(Action::UseNow);
             }
         });
     }

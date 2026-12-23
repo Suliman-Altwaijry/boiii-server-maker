@@ -1,5 +1,6 @@
 use crate::error::{io_ctx, Result};
-use crate::fsutil;
+use crate::hours::Clock;
+use crate::{event, fsutil};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,8 +34,12 @@ pub struct Settings {
     pub mod_id: String,
     /// In-game mod menu (hold AIM and press MELEE).
     pub menu: bool,
-    /// Player names allowed to open the menu, separated by commas. Empty = everyone.
+    /// Only those in the next two lists may open it (see [`crate::trusted`]).
+    /// Always so if one of them has somebody in it.
+    pub menu_only: bool,
+    /// Player names, separated by commas.
     pub menu_players: String,
+    pub trusted: Vec<crate::trusted::Trusted>,
     /// God mode for every player.
     pub god_all: bool,
     /// Infinite ammo for every player.
@@ -81,12 +86,40 @@ pub struct Settings {
     pub look_for_updates: bool,
     /// Show a notification when somebody joins while no window is open.
     pub tell_joins: bool,
+    /// The server gets the processor before other programs on this PC, such as
+    /// the game that the host plays.
+    pub server_first: bool,
+    /// The server uses the game's own files where it can, instead of copies.
+    /// For files that are there already, "Repair files" follows this.
+    pub share_files: bool,
     /// Restart the server once a day, at `restart_hour`, when nobody plays.
     pub daily_restart: bool,
     /// Hour of the day on this PC's clock, 0 to 23.
     pub restart_hour: u8,
+    /// A preset for each day, see [`crate::week`].
+    pub week: crate::week::Week,
     /// Stop the server after this many minutes without players. 0 = never.
     pub stop_when_empty: u16,
+    /// The server opens and closes by itself, see [`crate::hours`].
+    pub opening_hours: bool,
+    /// In minutes since midnight on this PC's clock. Closing is on the next
+    /// day if it is not later than opening.
+    pub opens_at: u16,
+    pub closes_at: u16,
+    /// One bit for each day of the week, Monday first.
+    pub open_days: u8,
+    /// Wake this PC from sleep for it.
+    pub wake_pc: bool,
+    /// At certain hours everybody gets something extra, see [`crate::event`].
+    /// Of a running server: it is on now.
+    pub event: bool,
+    /// Like the opening hours.
+    pub event_from: u16,
+    pub event_until: u16,
+    pub event_days: u8,
+    pub event_points: bool,
+    pub event_box: bool,
+    pub event_perks: bool,
     /// Messages shown to the players in turn, one per line.
     pub announcements: String,
     /// Minutes between two of them. 0 = none.
@@ -96,6 +129,10 @@ pub struct Settings {
     /// Script mods that are switched on, by the name of their folder (see
     /// [`crate::script_mods`]). All of them run together.
     pub script_mods: Vec<String>,
+    /// A page for the host's phone in the home network, see [`crate::phone`].
+    pub phone: bool,
+    /// Where that page is. Each server on this PC has its own.
+    pub phone_port: u16,
     /// The first steps on the Host page are not needed any more.
     pub guide_done: bool,
 }
@@ -108,6 +145,7 @@ pub struct Preset {
     pub map: String,
     pub mod_id: String,
     pub menu: bool,
+    pub menu_only: bool,
     pub menu_players: String,
     pub god_all: bool,
     pub ammo_all: bool,
@@ -147,7 +185,8 @@ impl Settings {
     /// Only what a server reads when it starts. If this is not the same any
     /// more, a running server needs a restart to follow.
     pub fn at_start(&self) -> Settings {
-        let mut s = self.clone();
+        let clock = Clock::now();
+        let mut s = event::as_played(self, clock);
         s.sanitize();
         let d = Settings::default();
         Settings {
@@ -159,6 +198,9 @@ impl Settings {
             port_forwarded: d.port_forwarded,
             // The running server is told at once.
             listed: d.listed,
+            menu_only: d.menu_only,
+            menu_players: d.menu_players,
+            trusted: d.trusted,
             presets: d.presets,
             continue_save: d.continue_save,
             discord_webhook: d.discord_webhook,
@@ -166,11 +208,28 @@ impl Settings {
             discord_call: d.discord_call,
             look_for_updates: d.look_for_updates,
             tell_joins: d.tell_joins,
+            server_first: d.server_first,
+            share_files: d.share_files,
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
+            week: d.week,
             stop_when_empty: d.stop_when_empty,
+            opening_hours: d.opening_hours,
+            opens_at: d.opens_at,
+            closes_at: d.closes_at,
+            open_days: d.open_days,
+            wake_pc: d.wake_pc,
+            event: event::is_on(self, clock),
+            event_from: d.event_from,
+            event_until: d.event_until,
+            event_days: d.event_days,
+            event_points: d.event_points,
+            event_box: d.event_box,
+            event_perks: d.event_perks,
             announcements: d.announcements,
             announce_minutes: d.announce_minutes,
+            phone: d.phone,
+            phone_port: d.phone_port,
             guide_done: d.guide_done,
             ..s
         }
@@ -182,6 +241,7 @@ impl Settings {
             map: self.map.clone(),
             mod_id: self.mod_id.clone(),
             menu: self.menu,
+            menu_only: self.menu_only && self.trusted.is_empty(),
             menu_players: self.menu_players.clone(),
             god_all: self.god_all,
             ammo_all: self.ammo_all,
@@ -200,6 +260,7 @@ impl Settings {
         self.map = p.map.clone();
         self.mod_id = p.mod_id.clone();
         self.menu = p.menu;
+        self.menu_only = p.menu_only;
         self.menu_players = p.menu_players.clone();
         self.god_all = p.god_all;
         self.ammo_all = p.ammo_all;
@@ -244,7 +305,9 @@ impl Default for Settings {
             steam_user: String::new(),
             mod_id: String::new(),
             menu: false,
+            menu_only: false,
             menu_players: String::new(),
+            trusted: Vec::new(),
             god_all: false,
             ammo_all: false,
             start_points: 0,
@@ -266,13 +329,30 @@ impl Default for Settings {
             discord_call: false,
             look_for_updates: true,
             tell_joins: true,
+            server_first: true,
+            share_files: true,
             daily_restart: false,
             restart_hour: 5,
+            week: Default::default(),
             stop_when_empty: 0,
+            opening_hours: false,
+            opens_at: 18 * 60,
+            closes_at: 23 * 60,
+            open_days: crate::hours::EVERY_DAY,
+            wake_pc: true,
+            event: false,
+            event_from: 18 * 60,
+            event_until: 0,
+            event_days: 0b111_0000,
+            event_points: true,
+            event_box: false,
+            event_perks: false,
             announcements: String::new(),
             announce_minutes: 0,
             rules: crate::rules::Rules::default(),
             script_mods: Vec::new(),
+            phone: false,
+            phone_port: crate::phone::PORT,
             guide_done: false,
         }
     }
@@ -383,14 +463,22 @@ impl Settings {
 
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         io_ctx(fs::create_dir_all(data_dir), "create", data_dir)?;
-        let path = Self::file(data_dir);
+        let before = Self::read(data_dir);
         let text = serde_json::to_string_pretty(self)?;
-        fsutil::write_whole(&path, &text)
+        fsutil::write_whole(&Self::file(data_dir), &text)?;
+        // Only for "Undo": the settings are safe without it.
+        if let Some(before) = before {
+            let _ = crate::changes::note(data_dir, &before, self, crate::autopilot::now());
+        }
+        Ok(())
     }
 
     pub fn sanitize(&mut self) {
         if self.port < 1024 {
             self.port = 27017;
+        }
+        if self.phone_port < 1024 {
+            self.phone_port = crate::phone::PORT;
         }
         if self.max_players == 0 || self.max_players > 8 {
             self.max_players = 4;
@@ -402,7 +490,18 @@ impl Settings {
             self.server_name = "BOIII Zombies Server".into();
         }
         self.restart_hour = self.restart_hour.min(23);
+        for name in &mut self.week {
+            if !self.presets.contains_key(name) {
+                name.clear();
+            }
+        }
         self.stop_when_empty = self.stop_when_empty.min(24 * 60);
+        self.opens_at %= crate::hours::MINUTES_OF_A_DAY;
+        self.closes_at %= crate::hours::MINUTES_OF_A_DAY;
+        self.open_days &= crate::hours::EVERY_DAY;
+        self.event_from %= crate::hours::MINUTES_OF_A_DAY;
+        self.event_until %= crate::hours::MINUTES_OF_A_DAY;
+        self.event_days &= crate::hours::EVERY_DAY;
         self.announce_minutes = self.announce_minutes.min(24 * 60);
         // Anything else is dropped, so that nothing is ever sent elsewhere.
         self.discord_webhook = crate::discord::normalize(&self.discord_webhook).unwrap_or_default();
@@ -413,6 +512,8 @@ impl Settings {
         self.map = self.map.trim().to_lowercase();
         self.mod_id = self.mod_id.trim().to_string();
         self.menu_players = normalize_players(&self.menu_players);
+        crate::trusted::clean(&mut self.trusted);
+        self.menu_only = !self.menu_is_for_everybody();
         self.start_points = self.start_points.min(10_000_000);
         if !crate::saves::valid_slot(self.continue_save.trim()) {
             self.continue_save.clear();
@@ -447,6 +548,7 @@ impl Settings {
             || self.keep_perks
             || self.reports_finished_games()
             || self.autosave
+            || self.rules.give_back
             || !self.continue_save.is_empty()
     }
 

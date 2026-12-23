@@ -7,30 +7,41 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::backup::{self, Backup};
+use bsm_core::changes::Change;
+use bsm_core::content::Content;
 use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
+use bsm_core::next_step::files_at_hand;
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
-    autostart, discord, game, joining, net, netcheck, paths, public, report, saves, script_mods, steam,
-    steamcmd, update, Error,
+    autopilot, autostart, discord, game, joining, lag, net, netcheck, paths, phone, presets, public, report,
+    saves, script_mods, servers, steam, steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, Sender};
 
 const REPORT_COPIED: &str = "The report is on the clipboard. Paste it into your bug report or message.\n\n\
-    Passwords, account names, your Windows user name, internet addresses and player ids were taken out. \
-    Player names can still be in the server's output, so read it before you post it.";
+    Passwords, account names, your Windows user name, internet addresses and player ids were taken out, and \
+    the names of all players that this PC remembers. Read it all the same before you post it.";
 
 const FILES_HERE: &str = "Everything that was missing is on this PC now. Go on?\n\n\
     The first start puts the files in place, which can take a few minutes.";
+
+const THE_WAY: &str =
+    "The Setup page shows how, one step after the other. Leave this window open: it notices \
+    when a step is done, and asks you to go on when everything is here.";
 
 const NO_STEAM: &str = "\"Install through Steam\" needs the Steam program, and it was not found on this PC. \
     Install it from store.steampowered.com, or use \"Download with steamcmd\" below: that works without it.";
 
 const FRIENDS_CAN_GET_IN: &str = "The Windows Firewall lets players reach the server now.";
+
+const PHONE_KEPT_OUT: &str =
+    "Windows did not get your permission, so its firewall keeps your phone out, and the page stays closed.";
 
 const NOT_LET_IN: &str = "Windows did not get your permission, so its firewall still keeps your friends out.";
 
@@ -48,6 +59,9 @@ pub enum Action {
     /// Close it to the internet again; the server keeps running.
     GoPrivate,
     Stop,
+    /// Tell the running server about the settings that need no restart.
+    UseNow,
+    TestServer,
     Restart,
     /// The same without these parts, and why: what happened to the map.
     RestartWithout(Vec<Part>, String, Cause),
@@ -66,6 +80,8 @@ pub enum Action {
     Kick(Player),
     /// Kick, now and whenever they come back.
     Ban(Player),
+    /// Somebody who has left already, by id and name.
+    BanGuest(String, String),
     /// Take somebody (by id) off the ban list.
     Unban(String),
     /// A message to everybody in the game.
@@ -88,9 +104,14 @@ pub enum Action {
     LetFriendsIn,
     /// The user does not want that now.
     LeaveFirewall,
+    /// Give the running server a password at once.
+    LockStrangersOut,
+    LetStrangersCheat,
     /// Write the settings again over a file that cannot be read.
     MendSettings,
     NetCheck,
+    /// Look for the reason why the game lags.
+    LagCheck,
     /// Put what a helper needs to know on the clipboard.
     Report,
     /// Put text on the clipboard; the label names it in the toast ("Log copied").
@@ -102,10 +123,23 @@ pub enum Action {
     PickServerDir,
     PickGameDir,
     AutoDirs,
+    /// Everything that is the user's own, in one file.
+    SaveBackup,
+    RestoreBackup,
+    /// Show the window of another server of this PC. None: the first one.
+    OpenServer(Option<String>),
+    AddServer,
+    RemoveServer(String),
+    /// Set back one of the last changes of the settings.
+    Undo(Change),
     Open(PathBuf),
     OpenUrl(String),
     /// Asks now whether there is a newer version of this program.
     LookForUpdate,
+    /// Fetch the newest version and install it, or show its page.
+    GetUpdate,
+    /// The notice after an update has been read; with its page or without.
+    UpdateRead(bool),
     /// The page of a Workshop item, by its id.
     OpenWorkshop(String),
     GoTo(Tab),
@@ -118,16 +152,31 @@ pub enum Action {
 
     // Automation
     CheckDiscord,
+    /// Open the page for the phone; Windows may ask about its firewall.
+    OpenPhonePage,
+    ShowPhoneCode,
+    /// Shut out every phone that has the old link.
+    NewPhoneLink,
 
     // Presets and saved games
     SavePreset,
     LoadPreset(String),
+    CopyPreset(String),
     DeletePreset(String),
     ContinueSave(String),
     DeleteSave(String),
 }
 
 impl App {
+    pub(crate) fn open_server(&mut self, name: Option<&str>) {
+        let opened = std::env::current_exe()
+            .map_err(Error::from)
+            .and_then(|program| servers::open_window(&program, name));
+        if let Err(e) = opened {
+            self.dialog = Some(Dialog::notice("The window does not open", e.to_string()));
+        }
+    }
+
     fn kick(&mut self, ctx: &egui::Context, player: Player) {
         self.run_job(ctx, "Remove a player", move |env, log, _| {
             server::console(env)?.kick(&player)?;
@@ -140,7 +189,8 @@ impl App {
         match action {
             Action::Start => {
                 self.wants_public = false;
-                self.run_job(ctx, "Start server", start_job);
+                let wake = ctx.clone();
+                self.run_job(ctx, "Start server", move |env, log, tx| start_job(env, log, tx, &wake));
             }
             Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| public::stop(env, log).map(drop)),
             Action::StopAndClose => self.run_job(ctx, "Stop server", |env, log, tx| {
@@ -148,12 +198,29 @@ impl App {
                 let _ = tx.send(Message::Close);
                 Ok(())
             }),
-            Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| {
-                server::stop(env, log)?;
-                server::start(env, log)?;
-                // A public server stays public, also on another port.
-                public::keep_open(env, log).map_err(Error::other)
+            Action::UseNow => self.run_job(ctx, "Use the changes in the running game", |env, log, _| {
+                server::live::use_now(env, log).map(drop)
             }),
+            Action::LockStrangersOut => {
+                if self.settings.password.is_empty() {
+                    match rcon::easy_password() {
+                        Ok(password) => self.settings.password = password,
+                        Err(e) => return self.toast(e.to_string()),
+                    }
+                }
+                self.run_job(ctx, "Set a password", |env, log, _| server::live::use_password(env, log));
+            }
+            Action::LetStrangersCheat => {
+                self.strangers = false;
+                self.run_job(ctx, "Leave the mod menu open", |env, _, _| public::let_strangers_cheat(env));
+            }
+            Action::TestServer => self.run_job(ctx, "Test the running server", |env, log, tx| {
+                let text = netcheck::format_findings(&server::probe::test_now(env, log)?);
+                log(&text);
+                let _ = tx.send(Message::Info("Test of the running server".into(), text));
+                Ok(())
+            }),
+            Action::Restart => self.run_job(ctx, "Restart server", |env, log, _| public::restart(env, log)),
             Action::RestartWithout(parts, why, cause) => {
                 for part in parts {
                     let done = match &part {
@@ -198,14 +265,16 @@ impl App {
                 let (public, wake) = (self.wants_public, ctx.clone());
                 let title = if public { "Go public" } else { "Start server" };
                 self.run_job(ctx, title, move |env, log, tx| {
-                    if !ask(tx, &wake, "The server files are here", FILES_HERE.into(), title) {
-                        log(&format!("The server files are here. \"{title}\" goes on from there."));
+                    if !ask(tx, &wake, "Everything is here", FILES_HERE.into(), title) {
+                        log(&format!(
+                            "Everything that was missing is on this PC. \"{title}\" goes on from there."
+                        ));
                         return Ok(());
                     }
                     if public {
                         go_public_job(env, log, tx, &wake)
                     } else {
-                        start_job(env, log, tx)
+                        start_job(env, log, tx, &wake)
                     }
                 });
             }
@@ -226,6 +295,13 @@ impl App {
                 Ok(()) => {
                     self.banned = rcon::banned(&paths::data_dir());
                     self.kick(ctx, player);
+                }
+                Err(e) => self.dialog = Some(Dialog::notice("Ban", e.to_string())),
+            },
+            Action::BanGuest(id, name) => match rcon::ban_id(&paths::data_dir(), &id, &name) {
+                Ok(()) => {
+                    self.banned = rcon::banned(&paths::data_dir());
+                    self.toast(format!("{name} is banned, and removed each time they join"));
                 }
                 Err(e) => self.dialog = Some(Dialog::notice("Ban", e.to_string())),
             },
@@ -263,7 +339,7 @@ impl App {
                 self.invite_was_copied(ctx);
             }
             Action::CopyMessage => {
-                let s = &self.settings;
+                let s = &self.met();
                 let map = self.discovery.map_title(&s.map);
                 let needed = self.needed_by_players();
                 let listed = joining::is_listed(s, self.reach());
@@ -300,6 +376,16 @@ impl App {
                     let kept_out = report.tunnel.is_none() && report.firewall.keeps_players_out();
                     let _ = tx.send(Message::KeptOut(kept_out));
                     let _ = tx.send(Message::NetFindings(netcheck::findings(&report)));
+                    Ok(())
+                });
+            }
+            Action::LagCheck => {
+                self.lag_findings = None;
+                self.lag_check_running = true;
+                self.run_job(ctx, "Lag check", |env, log, tx| {
+                    let findings = lag::look(env, log)?;
+                    log(&netcheck::format_findings(&findings));
+                    let _ = tx.send(Message::LagFindings((autopilot::now(), findings)));
                     Ok(())
                 });
             }
@@ -341,8 +427,126 @@ impl App {
                 self.settings.game_dir = None;
                 self.refresh(ctx);
             }
+            Action::SaveBackup => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Save a backup")
+                    .set_file_name(backup::file_name())
+                    .add_filter("Backup", &["zip"])
+                    .save_file();
+                let Some(file) = picked else { return };
+                self.run_job(ctx, "Save a backup", move |env, log, tx| {
+                    let made = backup::make(env, &file)?;
+                    log(&format!("Saved in {}: {}.", file.display(), made.describe()));
+                    let mut text =
+                        format!("In it: {}.\n\n{}\n\n{}", made.describe(), file.display(), backup::KEEP_IT);
+                    if let Some(not) = backup::left_behind(env) {
+                        text = format!("{text}\n\n{not}");
+                    }
+                    let _ = tx.send(Message::Info("The backup is saved".into(), text));
+                    Ok(())
+                });
+            }
+            Action::RestoreBackup => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Restore a backup")
+                    .add_filter("Backup", &["zip"])
+                    .pick_file();
+                let Some(file) = picked else { return };
+                let wake = ctx.clone();
+                self.run_job(ctx, "Restore a backup", move |env, log, tx| {
+                    let found = Backup::read(&file)?;
+                    let question = format!(
+                        "It was made {} and has in it: {}.\n\n{}They take the place of what is here now. That is \
+                         kept, too: in a backup of its own.",
+                        found.when(),
+                        found.describe(),
+                        found.is_of_another().map(|note| format!("{note}\n\n")).unwrap_or_default()
+                    );
+                    if !ask(tx, &wake, "Restore this backup?", question, "Restore") {
+                        return Ok(());
+                    }
+                    let before = backup::restore(env, &found, log)?;
+                    let _ = tx.send(Message::Restored);
+                    let text = format!(
+                        "Back from the backup: {}.\n\nWhat was here before is in\n{}",
+                        found.describe(),
+                        before.display()
+                    );
+                    let _ = tx.send(Message::Info("Everything is back".into(), text));
+                    Ok(())
+                });
+            }
+            Action::OpenServer(name) => self.open_server(name.as_deref()),
+            Action::AddServer => {
+                let name = self.new_server.trim().to_string();
+                if name.is_empty() {
+                    self.toast("Write a name for it first");
+                    return;
+                }
+                self.run_job(ctx, "Add a server", move |env, log, tx| {
+                    servers::add(&paths::first_data_dir(), &name, env)?;
+                    log(&format!("The server \"{name}\" was added. It has a window of its own."));
+                    let _ = tx.send(Message::ServerAdded(name));
+                    Ok(())
+                });
+            }
+            Action::RemoveServer(name) => {
+                let wake = ctx.clone();
+                self.run_job(ctx, "Remove a server", move |_, log, tx| {
+                    let question = format!(
+                        "The folder of the server \"{name}\" is deleted. Its settings, scores and saved games are \
+                         kept in a backup, and the files of the game stay where they are."
+                    );
+                    let title = format!("Remove \"{name}\"?");
+                    if ask(tx, &wake, &title, question, "Remove it") {
+                        let kept = servers::remove(&paths::first_data_dir(), &name, log)?;
+                        let text = format!("What was its own is kept in\n{}", kept.display());
+                        let _ = tx.send(Message::Info(format!("\"{name}\" is removed"), text));
+                    }
+                    Ok(())
+                });
+            }
+            Action::Undo(change) => {
+                let folders = change.touches("game_dir") || change.touches("server_dir");
+                if !change.undo(&mut self.settings) {
+                    self.toast("It is like that already");
+                    return;
+                }
+                self.toast("Undone. Everything else stays as it is");
+                if folders {
+                    self.refresh(ctx);
+                }
+            }
             Action::Open(path) => open_in_explorer(&path),
             Action::OpenUrl(url) => open_url(&url),
+            Action::UpdateRead(page) => {
+                self.updated_from = None;
+                if page {
+                    open_url(&update::page_of_this());
+                }
+            }
+            Action::GetUpdate if !self.installed => open_url(&update::page()),
+            Action::GetUpdate => {
+                let Some(version) = self.update.clone() else { return };
+                let wake = ctx.clone();
+                self.run_job(ctx, "Install the new version", move |env, log, tx| {
+                    let question = format!(
+                        "{}\n\nThe setup program comes from the page of this project on GitHub, and is run only \
+                         if its checksum is the one that GitHub names.",
+                        update::WHAT_HAPPENS
+                    );
+                    if !ask(tx, &wake, &format!("Install version {version}?"), question, "Install") {
+                        return Ok(());
+                    }
+                    let (version, setup) = update::fetch(&env.data_dir, log)?;
+                    log(&format!("Installing version {version}. This window closes and opens again."));
+                    update::install(&setup, &paths::exe_dir())?;
+                    // Usually this window is closed by now.
+                    let text = format!("Version {version} is installed. Close this window and open it again.");
+                    let _ = tx.send(Message::Info("The new version is there".into(), text));
+                    Ok(())
+                });
+            }
             Action::LookForUpdate => self.run_job(ctx, "Looking for a newer version", |env, log, tx| {
                 let found = update::look(&env.data_dir)?;
                 if found.is_none() {
@@ -395,27 +599,74 @@ impl App {
                 Ok(())
             }),
 
+            Action::OpenPhonePage => self.run_job(ctx, "Letting your phone in", |_, log, tx| {
+                match phone::let_in(log)? {
+                    Answer::Added => drop(tx.send(Message::PhoneMayCome)),
+                    Answer::Declined => {
+                        log(PHONE_KEPT_OUT);
+                        let _ = tx.send(Message::Info("Nothing was changed".into(), PHONE_KEPT_OUT.into()));
+                    }
+                }
+                Ok(())
+            }),
+            Action::ShowPhoneCode => self.show_phone_code(),
+            Action::NewPhoneLink => match phone::new_key(&paths::data_dir()) {
+                Ok(_) => {
+                    self.show_phone_code();
+                    self.toast("The old link does not work any more. Scan the new code");
+                }
+                Err(e) => self.dialog = Some(Dialog::notice("That did not work", e.to_string())),
+            },
+
             Action::SavePreset => {
                 let name = self.preset_name.trim().to_string();
-                if self.settings.save_preset(&name) {
+                if presets::is_in(&name) {
+                    self.add_shared_preset(&name);
+                } else if self.settings.save_preset(&name) {
                     self.preset_name.clear();
                     self.toast(format!("Preset \"{name}\" saved"));
-                } else {
+                } else if name.is_empty() {
                     self.toast("Type a name for the preset first");
+                } else {
+                    let begin = presets::START;
+                    self.toast(format!(
+                        "That is too long for a name. If it is a code: it begins with {begin}"
+                    ));
                 }
             }
             Action::LoadPreset(name) => {
                 if let Some(preset) = self.settings.presets.get(&name).cloned() {
+                    let before = self.settings.clone();
                     self.settings.apply_preset(&preset);
-                    self.toast(format!("Preset \"{name}\" loaded"));
+                    self.toast_with_undo(format!("Preset \"{name}\" loaded"), &before);
+                }
+            }
+            Action::CopyPreset(name) => {
+                if let Some(preset) = self.settings.presets.get(&name) {
+                    ctx.copy_text(presets::code(&name, preset, &self.found()));
+                    self.toast("Code copied. It goes into the field for the name, on another server or PC");
                 }
             }
             Action::DeletePreset(name) => {
+                let before = self.settings.clone();
                 self.settings.presets.remove(&name);
-                self.toast(format!("Preset \"{name}\" deleted"));
+                self.toast_with_undo(format!("Preset \"{name}\" deleted"), &before);
             }
             Action::ContinueSave(slot) => self.continue_from_save(slot),
             Action::DeleteSave(slot) => self.delete_save(&slot),
+        }
+    }
+
+    pub(crate) fn show_phone_code(&mut self) {
+        match phone::code(&paths::data_dir()) {
+            Ok(code) => {
+                self.phone_code = Some(code);
+                self.find_phone_code = true;
+            }
+            Err(e) => {
+                self.phone_code = None;
+                self.dialog = Some(Dialog::notice("Your phone", e.to_string()));
+            }
         }
     }
 
@@ -511,7 +762,31 @@ impl App {
         self.settings.rotation.clear();
         self.settings.map = save.map.clone();
         let next_step = if self.running() { "Restart the server" } else { "Start the server" };
-        self.toast(format!("{next_step} to continue at round {} on {}", save.round, save.map));
+        let map = self.discovery.map_title(&save.map);
+        self.toast(format!("{next_step} to continue at round {} on {map}", save.round));
+    }
+
+    fn found(&self) -> Content {
+        Content { maps: self.discovery.maps.clone(), mods: self.discovery.mods.clone() }
+    }
+
+    fn add_shared_preset(&mut self, text: &str) {
+        let shared = match presets::read(text) {
+            Ok(shared) => shared,
+            Err(e) => {
+                self.dialog = Some(Dialog::notice("That preset did not arrive", e.to_string()));
+                return;
+            }
+        };
+        self.preset_name.clear();
+        let before = self.settings.clone();
+        let name = shared.add_to(&mut self.settings);
+        self.toast_with_undo(format!("Preset \"{name}\" added"), &before);
+        let missing = shared.missing(&self.found(), &self.discovery.script_mods);
+        if !missing.is_empty() {
+            let text = format!("This PC does not have everything for it yet:\n\n{}", missing.join("\n\n"));
+            self.dialog = Some(Dialog::notice(format!("\"{name}\" is one of your presets now"), text));
+        }
     }
 
     fn delete_save(&mut self, slot: &str) {
@@ -522,7 +797,7 @@ impl App {
                 if self.settings.continue_save == slot {
                     self.settings.continue_save.clear();
                 }
-                self.toast(format!("Save slot {slot} deleted"));
+                self.toast(format!("Deleted: {}", saves::slot_name(slot)));
             }
             Err(e) => self.toast(e.to_string()),
         }
@@ -577,22 +852,18 @@ fn ensure_setup(
     log: &dyn Fn(&str),
     tx: &Sender<Message>,
 ) -> Result<bool, Error> {
-    Ok(or_get_server_files(server::run_setup(env, options, log), tx)?.is_some())
+    Ok(or_next_step(server::run_setup(env, options, log), tx)?.is_some())
 }
 
-/// Turns "the server files are missing" into instructions on the Setup page (None).
-fn or_get_server_files<T>(result: Result<T, Error>, tx: &Sender<Message>) -> Result<Option<T>, Error> {
+/// Turns "something is missing" into the next step on the Setup page (None).
+fn or_next_step<T>(result: Result<T, Error>, tx: &Sender<Message>) -> Result<Option<T>, Error> {
     match result {
         Ok(done) => Ok(Some(done)),
-        Err(Error::NeedServerFiles(why)) => {
+        Err(Error::NeedFiles(step)) => {
             let _ = tx.send(Message::GoTo(Tab::Setup));
             let _ = tx.send(Message::Info(
-                "Server files needed".into(),
-                format!(
-                    "{why}\n\nOn the Setup page use \"Install through Steam\" (easiest) and leave this window \
-                     open: it tells you when Steam has finished, and goes on from there. Without the Steam \
-                     client use \"Download with steamcmd\"."
-                ),
+                "Something is still missing".into(),
+                format!("Next step: {}.\n\n{}\n\n{THE_WAY}", step.title(), step.text()),
             ));
             Ok(None)
         }
@@ -611,9 +882,18 @@ fn setup_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, repair: bool) 
     ensure_setup(env, options, log, tx).map(drop)
 }
 
-fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
+/// Asks if there may be too little memory for one more server on this PC.
+fn enough_memory(env: &Env, tx: &Sender<Message>, wake: &egui::Context) -> bool {
+    let little = bsm_core::servers::too_little_memory(env);
+    little.is_none_or(|little| ask(tx, wake, "Start one more server?", little, "Start it anyway"))
+}
+
+fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
     // Setup is quick when everything is in place, so Start always makes sure of it.
     if !ensure_setup(env, SetupOptions::default(), log, tx)? {
+        return Ok(());
+    }
+    if !enough_memory(env, tx, wake) {
         return Ok(());
     }
     // Start is for your own network: a port left open by a crash is closed.
@@ -629,7 +909,7 @@ fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
 
 fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
     // First, because without them there is nothing to agree to.
-    if or_get_server_files(server::server_files_at_hand(env), tx)?.is_none() {
+    if or_next_step(files_at_hand(env), tx)?.is_none() {
         return Ok(());
     }
     let plan = public::plan(env, true, log);
@@ -639,14 +919,18 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
             return Ok(());
         }
     }
-    let done = or_get_server_files(public::go(env, &plan, log), tx)?;
+    if !enough_memory(env, tx, wake) {
+        return Ok(());
+    }
+    let done = or_next_step(public::go(env, &plan, log), tx)?;
     let Some(report) = done else { return Ok(()) };
 
     log(report.title());
     log(&netcheck::format_findings(&report.findings));
+    let _ = tx.send(Message::NoWayIn(report.address.is_none()));
     let mut text = String::new();
     if let Some(address) = &report.address {
-        let invite = net::connect_to(address, &env.settings.password);
+        let invite = net::connect_to(address, &server::live::met(env).password);
         let _ = tx.send(Message::Clipboard(invite.clone()));
         text = format!(
             "Send this to the people you want to play with. It is copied already:\n\n{invite}\n\n\

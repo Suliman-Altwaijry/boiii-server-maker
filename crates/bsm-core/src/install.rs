@@ -9,6 +9,7 @@ use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
+use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
 /// The entry in Settings > Apps, in the user's part of the registry.
@@ -69,7 +70,24 @@ pub struct Copy {
     pub installed: Installed,
 }
 
+/// What the setup program did without a window, and why not.
+pub fn silent_log() -> PathBuf {
+    std::env::temp_dir().join("BoiiiServerMakerSetup.log")
+}
+
+/// Why the setup program has failed. `said`: how long its log was before.
+pub fn problem_since(said: u64) -> Option<String> {
+    let text = fs::read(silent_log()).ok()?;
+    let news = String::from_utf8_lossy(text.get(usize::try_from(said).ok()?..)?).into_owned();
+    let (_, why) = news.split_once("error: ")?;
+    Some(why.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 impl Copy {
+    pub fn of_this_user() -> Option<Copy> {
+        Copy::find(&RegKey::predef(HKEY_CURRENT_USER))
+    }
+
     /// `user` is the user's part of the registry. None if there is no copy, or
     /// if its folder is gone.
     pub fn find(user: &RegKey) -> Option<Copy> {
@@ -85,15 +103,16 @@ impl Copy {
 }
 
 /// Asks programs to close their windows, as a click on the X does, and waits
-/// for them. The one that looks after the server in the background ends too.
+/// for them. Those that look after a server in the background end too.
 /// Returns those that are still there: they have no window, or are in the
 /// middle of something.
-pub fn close(programs: &[ProcInfo], data_dir: &Path, patience: Duration) -> Vec<ProcInfo> {
+pub fn close(programs: &[ProcInfo], data_dirs: &[PathBuf], patience: Duration) -> Vec<ProcInfo> {
     let _sign = Signal::put_up(CLOSING);
     let is_open = |p: &ProcInfo| proc::info(p.pid).is_some_and(|now| now.created == p.created);
     let is_tool =
         |p: &ProcInfo| p.exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case(background::PROGRAM));
-    let relieved = programs.iter().any(is_tool) && background::relieve(data_dir);
+    let relieve = |dirs: &[PathBuf]| dirs.iter().filter(|dir| background::relieve(dir)).count() > 0;
+    let relieved = programs.iter().any(is_tool) && relieve(data_dirs);
     let asked: Vec<&ProcInfo> =
         programs.iter().filter(|p| proc::ask_to_close(p.pid) || relieved && is_tool(p)).collect();
     let deadline = Instant::now() + patience;
@@ -242,7 +261,10 @@ mod tests {
         assert_eq!(fs::read(dir.join("readme.txt")).unwrap(), b"new");
         assert!(old.try_wait().unwrap().is_none(), "the old one still runs");
         // It has no window that could be closed.
-        assert_eq!(close(&[proc::info(old.id()).unwrap()], dir, Duration::from_secs(5)).len(), 1);
+        assert_eq!(
+            close(&[proc::info(old.id()).unwrap()], &[dir.to_path_buf()], Duration::from_secs(5)).len(),
+            1
+        );
         let kept = ["more", "notes.old-version", "readme.txt", "tool.exe"];
         assert_eq!(names(dir), [&kept[..], &["tool.exe.old-version1"]].concat());
 

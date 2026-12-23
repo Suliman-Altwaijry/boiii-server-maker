@@ -6,8 +6,10 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetExitCodeProcess, GetPriorityClass, GetProcessTimes, GetSystemTimes, OpenProcess,
+    QueryFullProcessImageNameW, SetPriorityClass, TerminateProcess, WaitForSingleObject,
+    ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
 };
 
 const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -101,6 +103,104 @@ pub fn memory(pid: u32) -> Option<u64> {
         CloseHandle(h);
         (ok != 0).then_some(counters.WorkingSetSize as u64)
     }
+}
+
+/// Whether this process gets the processor before the programs of the user, or
+/// with them again. Leaves one alone that somebody has given another priority.
+/// False if Windows does not let us.
+pub fn go_first(pid: u32, first: bool) -> bool {
+    let (from, to) = if first {
+        (NORMAL_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS)
+    } else {
+        (ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS)
+    };
+    // SAFETY: plain calls; the handle is closed.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let done = match GetPriorityClass(h) {
+            0 => false,
+            now if now == from => SetPriorityClass(h, to) != 0,
+            _ => true,
+        };
+        CloseHandle(h);
+        done
+    }
+}
+
+/// The processor time that a process has used since its start.
+#[derive(Debug, Clone)]
+pub struct Used {
+    pub pid: u32,
+    /// Its file name.
+    pub name: String,
+    pub created: u64,
+    /// In steps of 100 nanoseconds.
+    pub time: u64,
+}
+
+/// Of every process that Windows lets us ask.
+pub fn time_used() -> Vec<Used> {
+    let ask = |p: Listed| {
+        let mut t = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+        // SAFETY: four places for the four times; the handle is closed.
+        let ok = unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid);
+            if h.is_null() {
+                return None;
+            }
+            let [c, e, k, u] = &mut t;
+            let ok = GetProcessTimes(h, c, e, k, u);
+            CloseHandle(h);
+            ok != 0
+        };
+        let [created, _, kernel, user] = t.map(number);
+        ok.then_some(Used { pid: p.pid, name: p.name, created, time: kernel + user })
+    };
+    all().into_iter().filter_map(ask).collect()
+}
+
+fn number(time: FILETIME) -> u64 {
+    (time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64
+}
+
+/// How long all cores together had nothing to do, and how long there were.
+pub fn system_times() -> Option<(u64, u64)> {
+    let mut t = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 3];
+    let [i, k, u] = &mut t;
+    // SAFETY: three places for the three times.
+    let ok = unsafe { GetSystemTimes(i, k, u) };
+    // The time of the kernel includes the idle one.
+    let [idle, kernel, user] = t.map(number);
+    (ok != 0).then_some((idle, kernel + user))
+}
+
+/// How much of the processor was in use between two of those, in percent.
+pub fn busy_between(before: Option<(u64, u64)>, after: Option<(u64, u64)>) -> Option<u32> {
+    let ((idle, all), (idle_now, all_now)) = (before?, after?);
+    let all = all_now.checked_sub(all).filter(|all| *all > 0)?;
+    Some((100 - (idle_now.saturating_sub(idle) * 100 / all).min(100)) as u32)
+}
+
+/// Free memory and all of it, in megabytes.
+pub fn free_memory() -> Option<(u64, u64)> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: only numbers, for which 0 is a value; Windows is told the size.
+    let mut memory: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    memory.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    let ok = unsafe { GlobalMemoryStatusEx(&mut memory) };
+    (ok != 0).then_some((memory.ullAvailPhys >> 20, memory.ullTotalPhys >> 20))
+}
+
+/// Whether this PC runs on its battery.
+pub fn on_battery() -> bool {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: only numbers, for which 0 is a value.
+    let mut power: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    // 1: plugged in. 255: Windows does not know.
+    unsafe { GetSystemPowerStatus(&mut power) != 0 && power.ACLineStatus == 0 }
 }
 
 /// A process' creation time as seconds since 1970.
@@ -225,6 +325,37 @@ pub fn keep_awake(on: bool) {
     }
 }
 
+/// Wakes this PC from sleep at a time, if Windows allows that: its power
+/// options have a setting for it, which is often off on battery. Dropping this
+/// calls it off.
+pub struct WakeTimer(isize);
+
+impl WakeTimer {
+    /// `time`: in seconds since 1970.
+    pub fn at(time: i64) -> Option<WakeTimer> {
+        use windows_sys::Win32::System::Threading::{CreateWaitableTimerW, SetWaitableTimer};
+        // Windows counts in steps of 100 nanoseconds since 1601.
+        let due = time.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+        // SAFETY: a timer without a name, which nobody else has.
+        unsafe {
+            let timer = CreateWaitableTimerW(std::ptr::null(), 1, std::ptr::null());
+            if timer.is_null() {
+                return None;
+            }
+            let timer = WakeTimer(timer as isize);
+            let set = SetWaitableTimer(timer.0 as _, &due, 0, None, std::ptr::null(), 1);
+            (set != 0).then_some(timer)
+        }
+    }
+}
+
+impl Drop for WakeTimer {
+    fn drop(&mut self) {
+        // SAFETY: the handle is this value's own.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0 as _) };
+    }
+}
+
 /// Asks a program to close, as a click on the X of its window does. False if
 /// it has no window.
 pub fn ask_to_close(pid: u32) -> bool {
@@ -272,6 +403,15 @@ pub fn terminate(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS;
+
+    #[test]
+    fn windows_takes_an_alarm() {
+        let in_a_year = crate::autopilot::now() as i64 + 365 * 24 * 60 * 60;
+        assert!(WakeTimer::at(in_a_year).is_some());
+        assert!(WakeTimer::at(i64::MAX).is_none());
+    }
 
     #[test]
     fn same_file_sees_through_links() {
@@ -307,6 +447,16 @@ mod tests {
             .unwrap();
         let ci = info(child.id()).expect("child visible");
         assert!(ci.created >= me.created);
+
+        let priority = || unsafe { GetPriorityClass(child.as_raw_handle()) };
+        unsafe { SetPriorityClass(child.as_raw_handle(), NORMAL_PRIORITY_CLASS) };
+        assert!(go_first(child.id(), true));
+        assert_eq!(priority(), ABOVE_NORMAL_PRIORITY_CLASS);
+        assert!(go_first(child.id(), true) && go_first(child.id(), false));
+        assert_eq!(priority(), NORMAL_PRIORITY_CLASS);
+        // Somebody has chosen it in the Task Manager.
+        unsafe { SetPriorityClass(child.as_raw_handle(), IDLE_PRIORITY_CLASS) };
+        assert!(go_first(child.id(), true) && priority() == IDLE_PRIORITY_CLASS);
         assert!(terminate(child.id()));
         let _ = child.wait();
         assert!(info(child.id()).is_none());

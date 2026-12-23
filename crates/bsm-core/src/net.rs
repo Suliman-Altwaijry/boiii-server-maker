@@ -1,5 +1,7 @@
 //! Server query, port checks and the addresses friends can use to join.
 
+pub use crate::adapters::Together;
+use crate::adapters::{self, Adapter};
 use crate::content::Needed;
 use crate::script_errors::without_colours;
 use crate::settings::Settings;
@@ -103,19 +105,20 @@ fn udp_table() -> Option<Vec<MIB_UDPROW_OWNER_PID>> {
     None
 }
 
-/// First free UDP port at or after `start`.
-pub fn next_free_port(start: u16) -> Option<u16> {
-    (start.max(1024)..=65535).find(|p| port_free(*p))
+/// First free UDP port at or after `start`, but none of `others`: those are
+/// kept for somebody who does not use them just now.
+pub fn next_free_port(start: u16, others: &[u16]) -> Option<u16> {
+    (start.max(1024)..=65535).find(|p| !others.contains(p) && port_free(*p))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddrKind {
     /// Home or office network: works for players on the same network.
     Lan,
-    /// Radmin VPN: works for friends in the same Radmin network.
-    Radmin,
-    /// 100.64.0.0/10: carrier-grade NAT or a mesh VPN such as Tailscale.
-    SharedNat,
+    /// Works for friends in the same network of this VPN.
+    Together(Together),
+    /// Any other VPN. Also 100.64.0.0/10, for providers with carrier-grade NAT.
+    Vpn,
     /// Looks like a real internet address on this PC.
     Public,
 }
@@ -133,15 +136,39 @@ pub fn classify(adapter: &str, ip: Ipv4Addr) -> Option<AddrKind> {
         return None;
     }
     if adapter.to_lowercase().contains("radmin") || o[0] == 26 {
-        return Some(AddrKind::Radmin);
+        return Some(AddrKind::Together(Together::Radmin));
     }
     if ip.is_private() {
         return Some(AddrKind::Lan);
     }
     if o[0] == 100 && (64..128).contains(&o[1]) {
-        return Some(AddrKind::SharedNat);
+        return Some(AddrKind::Vpn);
     }
     Some(AddrKind::Public)
+}
+
+fn kind_of(adapter: &Adapter, ip: Ipv4Addr) -> Option<AddrKind> {
+    let kind = classify(&adapter.name, ip)?;
+    Some(match adapter.together() {
+        Some(vpn) => AddrKind::Together(vpn),
+        None if matches!(kind, AddrKind::Lan | AddrKind::Public) && adapter.is_vpn(ip) => AddrKind::Vpn,
+        None => kind,
+    })
+}
+
+/// The VPN on this PC that its way to the internet leads through. Nobody gets
+/// in from there: the public address is the one of the VPN's provider.
+pub fn vpn_in_the_way() -> Option<String> {
+    let main = default_local_ip()?;
+    let all = adapters::list();
+    all.into_iter().find(|a| a.addresses.contains(&main) && a.is_vpn(main)).map(|a| a.name)
+}
+
+pub fn why_vpn_is_in_the_way(name: &str) -> String {
+    format!(
+        "This PC goes to the internet through a VPN (\"{name}\"), so friends out there cannot reach it. Switch the \
+         VPN off, or let it leave out boiii.exe if it can do that"
+    )
 }
 
 /// This PC's address on the way to the internet. Nothing is sent: choosing
@@ -187,14 +214,10 @@ fn reachable(mut found: Vec<Addr>, main: Option<Ipv4Addr>) -> Vec<Addr> {
 /// useful one first.
 pub fn addresses() -> Vec<Addr> {
     let mut out: Vec<Addr> = Vec::new();
-    if let Ok(list) = local_ip_address::list_afinet_netifas() {
-        for (adapter, ip) in list {
-            if let IpAddr::V4(v4) = ip {
-                if let Some(kind) = classify(&adapter, v4) {
-                    if !out.iter().any(|a| a.ip == v4) {
-                        out.push(Addr { adapter, ip: v4, kind });
-                    }
-                }
+    for adapter in adapters::list() {
+        for ip in &adapter.addresses {
+            if let Some(kind) = kind_of(&adapter, *ip).filter(|_| !out.iter().any(|a| a.ip == *ip)) {
+                out.push(Addr { adapter: adapter.name.clone(), ip: *ip, kind });
             }
         }
     }
@@ -273,26 +296,43 @@ pub fn message_for_friends(s: &Settings, map: &str, command: &str, needed: &Need
 /// arrow keys are bound to those. Typed once per player; the game remembers it.
 pub const ARROW_KEYS_COMMAND: &str = "bind UPARROW \"+actionslot 1\"; bind DOWNARROW \"+actionslot 2\"; bind LEFTARROW \"+actionslot 3\"; bind RIGHTARROW \"+actionslot 4\"";
 
-/// Address to hand out first: Radmin if present (works across the internet),
-/// otherwise the LAN address.
+/// Address to hand out first: one in a VPN for playing together (works across
+/// the internet), otherwise the home network, otherwise whatever there is.
+/// Tailscale mostly connects somebody's own devices, and nobody else may be in
+/// any other VPN.
 pub fn preferred(addrs: &[Addr]) -> Option<&Addr> {
-    addrs
-        .iter()
-        .find(|a| a.kind == AddrKind::Radmin)
-        .or_else(|| addrs.iter().find(|a| a.kind == AddrKind::Lan))
-        .or_else(|| addrs.first())
+    let rank = |a: &&Addr| match a.kind {
+        AddrKind::Together(vpn) if vpn != Together::Tailscale => (0, Some(vpn)),
+        AddrKind::Lan => (1, None),
+        AddrKind::Public => (2, None),
+        AddrKind::Together(_) => (3, None),
+        AddrKind::Vpn => (4, None),
+    };
+    // The first of those that are alike.
+    addrs.iter().min_by_key(rank)
+}
+
+macro_rules! only_in {
+    ($vpn:literal) => {
+        concat!("It works for friends in your ", $vpn, " network only. For all others, go public first.")
+    };
 }
 
 /// Who the invite is of no use to, with an address of this PC in it. None: it
 /// works for everybody.
 pub fn limit_of_invite(kind: AddrKind) -> Option<&'static str> {
     match kind {
-        AddrKind::Lan => Some("It works in your home network only. For friends on the internet, go public first."),
-        AddrKind::Radmin => {
-            Some("It works for friends in your Radmin VPN network only. For all others, go public first.")
+        AddrKind::Lan => {
+            Some("It works in your home network only. For friends on the internet, go public first.")
         }
-        AddrKind::SharedNat => {
-            Some("It works for friends in the same VPN (Tailscale, for example) only. For all others, go public first.")
+        AddrKind::Together(vpn) => Some(match vpn {
+            Together::Radmin => only_in!("Radmin VPN"),
+            Together::Hamachi => only_in!("Hamachi"),
+            Together::ZeroTier => only_in!("ZeroTier"),
+            Together::Tailscale => only_in!("Tailscale"),
+        }),
+        AddrKind::Vpn => {
+            Some("It works for others in the same VPN only. For friends on the internet, go public first.")
         }
         AddrKind::Public => None,
     }
@@ -310,8 +350,8 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
     for a in addrs {
         let note = match a.kind {
             AddrKind::Lan => "same home network (LAN)",
-            AddrKind::Radmin => "friends in your Radmin VPN network",
-            AddrKind::SharedNat => "shared/VPN address (Tailscale or provider NAT)",
+            AddrKind::Together(vpn) => &format!("friends in your {} network", vpn.name()),
+            AddrKind::Vpn => "address in a VPN, or shared by your provider",
             AddrKind::Public => "public internet address of this PC",
         };
         s.push_str(&format!(
@@ -335,7 +375,7 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
          your public IP address. This cannot work when the provider shares one public address between customers \
          (carrier-grade NAT, common on 4G/5G routers): the address shown in the router's WAN status then starts \
          with 100.64-100.127 or 10., or differs from what a \"what is my IP\" website shows. In that case use \
-         Radmin VPN (everyone joins the same Radmin network and connects to the 26.x.x.x address above) or a \
+         Radmin VPN (everyone joins the same Radmin network and connects to the 26.x.x.x address above; Hamachi and ZeroTier work the same way) or a \
          UDP tunnel service such as playit.gg.\r\n"
     ));
     s.push_str(&format!(
@@ -405,7 +445,7 @@ mod tests {
         assert_eq!(info.get("mapname").map(String::as_str), Some("zm_zod"));
 
         // Nothing listening: no answer, no panic.
-        let free = next_free_port(40000).unwrap();
+        let free = next_free_port(40000, &[]).unwrap();
         assert!(query(Ipv4Addr::LOCALHOST.into(), free, Duration::from_millis(200)).is_none());
 
         let held = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
@@ -414,7 +454,7 @@ mod tests {
         let this_program = std::env::current_exe().unwrap();
         assert_eq!(port_user(held_port), Some(this_program.file_name().unwrap().to_string_lossy().into()));
         assert_eq!(port_user(1), None);
-        assert_ne!(next_free_port(held_port), Some(held_port));
+        assert_ne!(next_free_port(held_port, &[]), Some(held_port));
         // Held on this PC's own address only.
         let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         assert!(!port_free(local.local_addr().unwrap().port()));
@@ -442,24 +482,50 @@ mod tests {
 
     #[test]
     fn address_kinds() {
+        let radmin = AddrKind::Together(Together::Radmin);
         assert_eq!(classify("Wi-Fi", Ipv4Addr::new(192, 168, 1, 20)), Some(AddrKind::Lan));
-        assert_eq!(classify("Radmin VPN", Ipv4Addr::new(26, 10, 2, 3)), Some(AddrKind::Radmin));
-        assert_eq!(classify("Ethernet 3", Ipv4Addr::new(26, 1, 1, 1)), Some(AddrKind::Radmin));
-        assert_eq!(classify("x", Ipv4Addr::new(100, 100, 1, 1)), Some(AddrKind::SharedNat));
+        assert_eq!(classify("Radmin VPN", Ipv4Addr::new(26, 10, 2, 3)), Some(radmin));
+        assert_eq!(classify("Ethernet 3", Ipv4Addr::new(26, 1, 1, 1)), Some(radmin));
+        assert_eq!(classify("x", Ipv4Addr::new(100, 100, 1, 1)), Some(AddrKind::Vpn));
         assert_eq!(classify("x", Ipv4Addr::new(8, 8, 8, 8)), Some(AddrKind::Public));
         assert_eq!(classify("lo", Ipv4Addr::LOCALHOST), None);
         assert_eq!(classify("x", Ipv4Addr::new(169, 254, 1, 1)), None);
 
         let addrs = vec![
             Addr { adapter: "Wi-Fi".into(), ip: Ipv4Addr::new(192, 168, 1, 20), kind: AddrKind::Lan },
-            Addr { adapter: "Radmin VPN".into(), ip: Ipv4Addr::new(26, 1, 2, 3), kind: AddrKind::Radmin },
+            Addr { adapter: "Radmin VPN".into(), ip: Ipv4Addr::new(26, 1, 2, 3), kind: radmin },
         ];
-        assert_eq!(preferred(&addrs).unwrap().kind, AddrKind::Radmin);
-        for (kind, who) in
-            [(AddrKind::Lan, "home"), (AddrKind::Radmin, "Radmin"), (AddrKind::SharedNat, "VPN")]
-        {
+        assert_eq!(preferred(&addrs).unwrap().kind, radmin);
+        for (kind, who) in [
+            (AddrKind::Lan, "home"),
+            (radmin, "Radmin VPN"),
+            (AddrKind::Together(Together::ZeroTier), "ZeroTier"),
+            (AddrKind::Vpn, "VPN"),
+        ] {
             assert!(limit_of_invite(kind).unwrap().contains(who), "{kind:?}");
         }
+        // Hamachi and ZeroTier are there to play together, too.
+        let here = |adapter: &str, driver: &str, ip: [u8; 4]| {
+            let ip = Ipv4Addr::from(ip);
+            let from = Adapter { name: adapter.into(), driver: driver.into(), ..Default::default() };
+            Addr { adapter: adapter.into(), ip, kind: kind_of(&from, ip).unwrap() }
+        };
+        let wifi = here("Wi-Fi", "Intel(R) Wi-Fi 6", [192, 168, 1, 20]);
+        let nord = here("NordLynx", "NordLynx Tunnel", [10, 5, 0, 2]);
+        let tailscale = here("Tailscale", "Tailscale Tunnel", [100, 101, 102, 103]);
+        let zerotier = here("ZeroTier One [8056c2e21c]", "ZeroTier Virtual Port", [10, 147, 17, 5]);
+        let hamachi = here("Hamachi", "LogMeIn Hamachi Virtual Ethernet Adapter", [25, 1, 2, 3]);
+        assert_eq!(zerotier.kind, AddrKind::Together(Together::ZeroTier));
+        assert_eq!((nord.kind, wifi.kind), (AddrKind::Vpn, AddrKind::Lan));
+        let mut all = vec![nord.clone(), tailscale.clone(), wifi.clone(), zerotier.clone(), hamachi.clone()];
+        for expected in [&hamachi, &zerotier, &wifi, &tailscale] {
+            assert_eq!(preferred(&all), Some(expected));
+            all.retain(|a| a != expected);
+        }
+        assert_eq!(preferred(&all), Some(&nord));
+        let help = join_help(27017, "", &[hamachi, tailscale]);
+        assert!(help.contains("connect 25.1.2.3:27017    <- friends in your Hamachi network"), "{help}");
+        assert!(help.contains("friends in your Tailscale network"), "{help}");
         assert_eq!(limit_of_invite(AddrKind::Public), None);
         assert_eq!(connect_command("1.2.3.4", 27017, ""), "connect 1.2.3.4:27017");
         assert_eq!(connect_command("1.2.3.4", 27030, "pw"), "password pw; connect 1.2.3.4:27030");

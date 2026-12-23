@@ -7,8 +7,10 @@
 
 use crate::autopilot::{self, Autopilot, Seen, Step};
 use crate::discord::{Discord, Notice};
+use crate::hours::{self, Clock, Look, Opener, Wanted};
 use crate::left_out::Part;
 use crate::newer::{self, Newer};
+use crate::phone::{self, Phone, Start};
 use crate::public::{self, Opening};
 use crate::rcon::{self, Player};
 use crate::renewal::Renewal;
@@ -16,7 +18,10 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room};
+use crate::{
+    boiii_version, content, crash, departures, event, fsutil, lag, lag_watch, net, proc, reached, records,
+    room, trusted, tunnel, vpn, week,
+};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -76,11 +81,22 @@ pub struct Caretaker {
     lock: Option<File>,
     watchdog: Watchdog,
     awake: bool,
+    /// The process whose place among the others was set last, and to what.
+    first: Option<(u32, bool)>,
     renewal: Renewal,
+    vpn: vpn::Watch,
+    tunnel: tunnel::Watch,
     /// The last try to change whether BOIII's server list is told.
     list_tried: Option<Instant>,
+    /// The same for who may open the mod menu.
+    menu_tried: Option<Instant>,
+    /// The same for an event that has begun or ended.
+    event_tried: Option<Instant>,
+    /// Strangers could cheat at the last look.
+    strangers: bool,
     players: PlayerWatch,
     pilot: Autopilot,
+    opener: Opener,
     discord: Discord,
     /// Windows is shutting down.
     ending: bool,
@@ -93,6 +109,9 @@ pub struct Caretaker {
     departures: departures::Watch,
     visits: Visits,
     room: room::Watch,
+    records: records::Watch,
+    lag: lag_watch::Watch,
+    phone: Phone,
     /// Who joined since somebody asked.
     arrived: Vec<String>,
     /// The list of players could not be read when somebody had come.
@@ -139,23 +158,58 @@ impl Caretaker {
         log: &dyn Fn(&str),
     ) -> Option<Players> {
         if !self.in_charge(&env.data_dir) {
+            self.phone.close();
             return self.players.look(env, status, want_players, None);
         }
+        let told = self.phone.told.clone();
+        let log = &move |line: &str| {
+            told.hear(line);
+            log(line);
+        };
         if self.waits_for_the_end(proc::windows_is_ending(), log) {
             return None;
         }
         self.look_at_the_settings(&env.data_dir, log);
+        let want_players = self.phone.look(env, status, self.opener.was_public(), log) || want_players;
+        let from_afar = self.phone.start();
+        if from_afar == Some(Start::Done) {
+            self.opener.started_from_afar(&env.data_dir);
+        }
         let run = server::load_run(env);
         let awake = self.needs_the_pc_awake(env, status, open, run.as_ref());
         if awake != self.awake {
             proc::keep_awake(awake);
             self.awake = awake;
         }
+        self.let_it_go_first(env, status);
+        if let (State::Running, Some(run), Some(map)) = (status.state, &run, status.info.get("mapname")) {
+            if run.map != *map {
+                // Without the note, a crash would lead back to the first map.
+                let _ = server::note_map(env, map);
+            }
+        }
+        let (cared_for, started) = (self.watchdog.cares_for(run.as_ref()), run.is_some());
+        let server = run.as_ref().map(id);
         if self.repair(env, status, open, run, log) {
             return None;
         }
+        // Until it is known how the start went, a server that is not public
+        // yet would count as one that nobody wants public.
+        if from_afar.is_none() && self.open(env, status, open, cared_for, started, log) {
+            return None;
+        }
         self.keep_port_open(env, status, open, log);
+        if let Some(news) = self.tunnel.look(env, status, Instant::now()) {
+            log(&news);
+        }
         self.keep_the_list_right(env, status, log);
+        self.keep_the_menu_right(env, status, log);
+        self.keep_the_event_right(env, status, log);
+        self.look_for_records(env, status, server, log);
+        if let Some(news) = server::voted_out(env) {
+            log(&format!("--- {news} ---"));
+        }
+        self.look_for_strangers(env, status, log);
         self.look_for_script_errors(env, log);
         self.look_for_newer_versions(env, status, log);
         self.see_who_left(env, log);
@@ -175,8 +229,12 @@ impl Caretaker {
         let shown = !env.settings.discord_webhook.is_empty();
         // Who has come? The server is asked only when their number changes.
         let changed = count_players(status) != self.players.count || self.ask_again;
-        let players = self.players.look(env, status, want_players || shown || changed, Some(log));
+        let pings = self.lag.wants_players(Instant::now());
+        let players = self.players.look(env, status, want_players || shown || changed || pings, Some(log));
         let known = players.as_ref().and_then(|players| players.as_deref().ok());
+        if self.lag.look(env, status, known, Instant::now(), log) {
+            self.phone.show_lag(self.lag.found());
+        }
         let new = self.visits.look(&env.data_dir, known, autopilot::now());
         let here = known.map_or(0, |players| players.iter().filter(|p| !p.is_bot()).count());
         // Nobody was there before.
@@ -187,7 +245,13 @@ impl Caretaker {
             log(&format!("{name} joined the game."));
             self.arrived.push(name);
         }
+        if let (Some(open), Some(players)) = (open, known) {
+            if reached::look(&env.data_dir, open, players, autopilot::now()) {
+                log("It works: somebody has come in over the internet, so your other friends can join too.");
+            }
+        }
         if let Some(players) = &players {
+            self.phone.show(players);
             self.ask_again = players.is_err() || self.visits.unnamed;
         }
         if let Some(Ok(players)) = &players {
@@ -196,15 +260,29 @@ impl Caretaker {
         if shown {
             let map = status.info.get("mapname").cloned().unwrap_or_default();
             if self.title.0 != map {
-                // Looks through all maps on the PC, so not each time.
-                let maps = Env::discover(env.settings.clone()).content().maps;
-                let title = maps.into_iter().find(|m| m.name == map).map_or(map.clone(), |m| m.title);
+                let title = title_of(env, &map);
                 self.title = (map, title);
             }
-            let notice = notice(env, status, open, &self.names, &self.title.1);
+            let mut notice = notice(env, status, open, &self.names, &self.title.1);
+            if env.settings.scoreboard {
+                notice.last_game = self.records.last();
+                notice.record = self.records.on(&self.title.0).filter(|_| notice.online);
+            }
+            notice.cut_off = notice.online && tunnel::trouble(env, status.port).is_some();
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
+    }
+
+    /// While the host plays on this PC, the game can fill the processor. Then
+    /// the server would wait for its turn, and all players would lag.
+    fn let_it_go_first(&mut self, env: &Env, status: &Status) {
+        let server = status.pid.filter(|_| status.managed).map(|pid| (pid, env.settings.server_first));
+        // Also for one that has updated itself, or runs since before.
+        if server.is_some_and(|(pid, first)| self.first != server && !proc::go_first(pid, first)) {
+            return; // It was just ending, for example. Tried again.
+        }
+        self.first = server;
     }
 
     /// Says when somebody has damaged the settings file. Not at the first look:
@@ -222,6 +300,61 @@ impl Caretaker {
         });
     }
 
+    /// Starts the server at its opening time. Returns true if it did.
+    fn open(
+        &mut self,
+        env: &Env,
+        status: &Status,
+        public: Option<&Opening>,
+        cared_for: bool,
+        started: bool,
+        log: &dyn Fn(&str),
+    ) -> bool {
+        let network = net::default_local_ip().is_some();
+        let (settings, state) = (&env.settings, status.state);
+        let seen = Look { settings, state, public: public.is_some(), cared_for, started, network };
+        match self.opener.look(&env.data_dir, &seen, Clock::now(), Instant::now()) {
+            Wanted::Nothing => false,
+            Wanted::Open => {
+                // A PC that woke up for this goes back to sleep after two minutes.
+                proc::keep_awake(true);
+                self.awake = true;
+                log("--- Opening time: starting the server ---");
+                let env = Env::discover(week::at_opening(env, Clock::now(), log));
+                let worked = server::start(&env, log);
+                self.opener.opened(&env.data_dir, worked.is_ok(), Clock::now(), Instant::now());
+                if let Err(e) = worked {
+                    log(&format!("ERROR: the server did not open. {e}"));
+                    if !self.opener.has_given_up() {
+                        log("It is tried again in five minutes.");
+                    }
+                }
+                true
+            }
+            Wanted::Publish => {
+                log("--- It was public the last time: opening it to the internet ---");
+                let env = Env::discover(env.settings.clone());
+                match public::go_unattended(&env, log) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.opener.needs_the_host(&env.data_dir);
+                        log(
+                            "ERROR: the server is open for your own network only. Going public has something to \
+                             ask you: press \"Go public\" in the window.",
+                        );
+                    }
+                    Err(e) => {
+                        log(&format!("ERROR: {e}"));
+                        if self.opener.goes_on_trying() {
+                            log("It is tried again in five minutes.");
+                        }
+                    }
+                }
+                true
+            }
+        }
+    }
+
     /// Whether players would lose their game, or find nobody at home, if this
     /// PC went to sleep by itself now.
     fn needs_the_pc_awake(
@@ -233,7 +366,10 @@ impl Caretaker {
     ) -> bool {
         let given_up = run.is_some() && self.watchdog.given_up == run.map(id);
         // Friends on the internet can come at any time.
-        let expected = self.stays_up || open.is_some() || env.settings.tunnel_address().is_some();
+        let expected = self.stays_up
+            || open.is_some()
+            || env.settings.tunnel_address().is_some()
+            || hours::is_open(&env.settings, Clock::now());
         match status.state {
             State::Running => expected || count_players(status) > 0,
             _ if given_up => false,
@@ -242,6 +378,16 @@ impl Caretaker {
             // It crashed, and is started again in a moment.
             State::Stopped => self.awake && run.is_some(),
         }
+    }
+
+    /// Whether the page for the phone can be reached.
+    pub fn phone(&self) -> &phone::Reach {
+        self.phone.reach()
+    }
+
+    /// What was found the last time that it lagged.
+    pub fn lag(&self) -> Option<&lag::Found> {
+        self.lag.found()
     }
 
     /// The names of those who joined since the last call.
@@ -302,6 +448,111 @@ impl Caretaker {
         }
     }
 
+    /// Whom the host trusts counts at once, without a restart: for the mod
+    /// menu, and for the vote against a player.
+    fn keep_the_menu_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        let running = status.managed && status.state == State::Running;
+        if !running || trusted::news(env).is_none() {
+            self.menu_tried = None;
+            return;
+        }
+        let now = Instant::now();
+        if self.menu_tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        self.menu_tried = Some(now);
+        if trusted::tell(env).is_ok_and(|told| told) {
+            log(&if env.settings.menu {
+                format!("Who can open the mod menu in the game now: {}.", trusted::who(&env.settings))
+            } else {
+                "The server knows your changed list of trusted people now. Nobody can vote them out.".into()
+            });
+        }
+    }
+
+    /// An event begins and ends in the running game.
+    fn keep_the_event_right(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        let (s, clock) = (&env.settings, Clock::now());
+        let runs = server::live::running(env).filter(|_| status.managed && status.state == State::Running);
+        let ends = event::ends(s, clock);
+        if runs.is_none_or(|runs| !runs.listens.server || runs.settings.event == ends.is_some()) {
+            self.event_tried = None;
+            return;
+        }
+        let (now, tried) = (Instant::now(), self.event_tried);
+        if tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        self.event_tried = Some(now);
+        let missing = match server::live::follow_the_event(env) {
+            Ok(missing) => missing,
+            Err(e) => {
+                if tried.is_none() {
+                    log(&format!("The running server was not told about the event yet: {e}"));
+                }
+                return;
+            }
+        };
+        let text = match ends {
+            Some(ends) => {
+                log(&format!("--- The event begins: {} ---", event::gifts(s)));
+                format!("Event: {} for everybody, {}!", event::gifts(s), event::time_left(ends, clock))
+            }
+            None => {
+                log("--- The event is over ---");
+                "The event is over. Thanks for playing!".to_string()
+            }
+        };
+        if !missing.is_empty() {
+            log(&format!(
+                "ERROR: the event has begun without this: {}. The server was started before that was chosen: \
+                 restart it.",
+                missing.join(", ")
+            ));
+        } else if count_players(status) > 0 {
+            if let Err(e) = server::console(env).and_then(|console| console.say(&text)) {
+                log(&format!("The players were not told about it: {e}"));
+            }
+        }
+    }
+
+    /// Says how a game went that has just ended, and tells the running server
+    /// which round is to beat.
+    fn look_for_records(&mut self, env: &Env, status: &Status, server: Option<Id>, log: &dyn Fn(&str)) {
+        if !env.settings.scoreboard {
+            return;
+        }
+        if let Some(news) = self.records.look(&env.data_dir, |map| title_of(env, map)) {
+            log(&format!("--- {news} ---"));
+        }
+        let running = status.managed && status.state == State::Running;
+        let (Some(id), Some(map)) = (server.filter(|_| running), status.info.get("mapname")) else { return };
+        let now = Instant::now();
+        if self.records.tried.is_some_and(|tried| now.saturating_duration_since(tried) < LIST_RETRY) {
+            return;
+        }
+        let Some(command) = self.records.news_for(id, map) else { return };
+        self.records.tried = Some(now);
+        if server::console(env).and_then(|console| console.send(&command)).is_ok() {
+            self.records.has_told(id, map);
+        }
+    }
+
+    /// A setting that was changed since can open the mod menu to strangers.
+    fn look_for_strangers(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) {
+        if !status.managed || status.state != State::Running {
+            return; // said once, not after every map
+        }
+        let now = public::strangers_can_cheat(env);
+        if now && !self.strangers {
+            log(&format!(
+                "ERROR: {} Set a password, or choose who may open it.",
+                public::STRANGERS_CAN_CHEAT
+            ));
+        }
+        self.strangers = now;
+    }
+
     /// Maps and mods of the running server that have a newer version.
     pub fn newer_versions(&self) -> &[Newer] {
         &self.versions.found
@@ -326,13 +577,16 @@ impl Caretaker {
     /// Restarts, stops and messages by the clock. Returns true if what was
     /// seen of the server is out of date now.
     fn steer(&mut self, env: &Env, status: &Status, log: &dyn Fn(&str)) -> bool {
+        let run = server::load_run(env);
         let seen = Seen {
             running: status.state == State::Running,
             players: count_players(status),
             outdated: self.versions.waits_for_restart(),
-            started: server::load_run(env).map_or(0, |run| proc::since_1970(run.created)),
+            started: run.as_ref().map_or(0, |run| proc::since_1970(run.created)),
+            // Not known: then it does not close by itself.
+            came_up: run.as_ref().map_or(u64::MAX, RunInfo::came_up),
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-            offset: autopilot::clock_offset(),
+            offset: autopilot::clock_offset,
         };
         let done = match self.pilot.look(&env.settings, &seen, Instant::now()) {
             None => return false,
@@ -353,11 +607,19 @@ impl Caretaker {
                     }
                     _ => "--- Daily restart: nobody is playing ---",
                 });
-                let done = server::restart(&Env::discover(env.settings.clone()), log);
+                let settings = match step {
+                    Step::Restart => week::at_restart(env, Clock::now(), log),
+                    _ => env.settings.clone(),
+                };
+                let done = server::restart(&Env::discover(settings), log);
                 if done.is_err() {
                     self.watchdog.restart_failed(Instant::now());
                 }
                 done
+            }
+            Some(Step::Close) => {
+                log("--- Closing time: nobody is playing, so the server stops ---");
+                public::stop(env, log).map(drop)
             }
             Some(Step::Stop) => {
                 log(&format!(
@@ -495,6 +757,12 @@ impl Caretaker {
     }
 
     fn keep_port_open(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) {
+        let here = net::default_local_ip();
+        let direct =
+            open.filter(|_| status.state != State::Stopped && env.settings.tunnel_address().is_none());
+        if let Some(news) = self.vpn.look(direct, here, net::vpn_in_the_way) {
+            log(&news);
+        }
         let Some(open) = open else {
             self.renewal = Renewal::default();
             return;
@@ -502,7 +770,6 @@ impl Caretaker {
         if status.state == State::Stopped {
             return;
         }
-        let here = net::default_local_ip();
         if !self.renewal.is_due(open, status.port, here, Instant::now()) {
             return;
         }
@@ -518,11 +785,23 @@ pub fn count_players(status: &Status) -> u32 {
     number("clients").max(number("bots"))
 }
 
+/// So many can be on it. What was changed since its start does not count.
+pub fn places(status: &Status, s: &Settings) -> u32 {
+    status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into())
+}
+
+/// Looks through all maps on the PC, so not to be asked each time.
+fn title_of(env: &Env, map: &str) -> String {
+    let maps = Env::discover(env.settings.clone()).content().maps;
+    maps.into_iter().find(|m| m.name == map).map_or(map.to_string(), |m| m.title)
+}
+
 /// What Discord shows of the server.
 fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
-    let s = &env.settings;
+    let s = &server::live::met(env);
     if status.state != State::Running {
-        return Notice { server: s.server_name.clone(), ..Notice::default() };
+        let opens = hours::next_opening(s, Clock::now()).filter(|_| status.state == State::Stopped);
+        return Notice { server: s.server_name.clone(), opens, ..Notice::default() };
     }
     let players = count_players(status);
     // Only an address that others can reach helps anybody there.
@@ -532,9 +811,14 @@ fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], 
         server: s.server_name.clone(),
         map: map.to_string(),
         players,
-        room: status.info.get("sv_maxclients").and_then(|n| n.parse().ok()).unwrap_or(s.max_players.into()),
+        room: places(status, s),
         names: if players == 0 { Vec::new() } else { names.to_vec() },
+        opens: None,
+        event: event::shown(&env.settings, Clock::now()),
         join: address.filter(|_| s.discord_invite).map(|address| net::connect_to(address, &s.password)),
+        cut_off: false,
+        record: None,
+        last_game: None,
     }
 }
 
@@ -586,7 +870,7 @@ impl PlayerWatch {
         let found = console.as_ref().map_err(|e| e.to_string());
         let players = found.and_then(|c| c.players().map_err(|e| e.to_string()));
         if let (Some(log), Ok(console), Ok(players)) = (keep_out, &console, &players) {
-            for player in players.iter().filter(|p| banned.iter().any(|b| b.id == p.id)) {
+            for player in players.iter().filter(|p| banned.iter().any(|b| trusted::is_same(&b.id, &p.id))) {
                 match console.kick(player) {
                     Ok(()) => log(&format!("{} is banned and was removed.", player.name)),
                     Err(e) => log(&format!("{} is banned: {e}", player.name)),
@@ -645,6 +929,13 @@ impl Watchdog {
     /// The most that counts between two looks. When a PC wakes up, its server
     /// was asleep, not frozen.
     const LONGEST_STEP: Duration = Duration::from_secs(10);
+
+    /// It crashed, and [`Watchdog::look`] starts it again now or after a few
+    /// more looks.
+    fn cares_for(&self, run: Option<&RunInfo>) -> bool {
+        let id = run.map(id);
+        id.is_some() && id != self.given_up && (id == self.seen || self.restarting)
+    }
 
     /// Somebody else has just stopped the server to start it again, and it did
     /// not start.
@@ -766,7 +1057,7 @@ mod tests {
             stopped_by: None,
             warnings: Vec::new(),
         };
-        let open = Opening { address: "203.0.113.7:27017".into(), port: 27017, mapping: None };
+        let open = Opening { address: "203.0.113.7:27017".into(), port: 27017, mapping: None, vpn: false };
         let run = run(1);
         let mut care = Caretaker::default();
         let look = |care: &mut Caretaker, env: &Env, state, players, open, run| {
@@ -801,8 +1092,11 @@ mod tests {
             log: PathBuf::new(),
             console_password: String::new(),
             announced: false,
+            menu: Vec::new(),
+            listens: Default::default(),
             round: None,
             mended: None,
+            since: None,
         }
     }
 

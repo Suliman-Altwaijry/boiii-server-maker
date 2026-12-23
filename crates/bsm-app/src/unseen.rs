@@ -19,8 +19,9 @@ fn load(data: &Path) -> Env {
     Env::new(Settings::load(data), data.to_path_buf(), Vec::new())
 }
 
-/// Until the server is stopped or a window opens again. `resume`: Windows was
-/// started, and the server has to be started again first.
+/// Until the server is stopped or a window opens again; with opening hours it
+/// or the page for the phone it also waits while the server is stopped.
+/// `resume`: Windows was started, and the server has to be started again first.
 pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Error> {
     let Some(duty) = background::on_duty(data) else { return Ok(1) };
     let errors = RefCell::new(Vec::new());
@@ -44,7 +45,7 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         // A window that opens meanwhile waits, and then reads how it went.
         care.in_charge(data);
         icon.say("The server is starting");
-        note("--- Windows was started: starting the server ---");
+        note("--- Windows was started ---");
         if let Err(e) = bring_back(data, &|| icon.was_stopped(), &note) {
             note(&format!("ERROR: {e}"));
             // It tries once more, and says what is wrong. One that is open
@@ -78,9 +79,14 @@ pub fn watch(data: &Path, window_app: PathBuf, resume: bool) -> Result<i32, Erro
         if env.settings.scoreboard && care.in_charge(data) {
             let _ = game_log.import(&env.server_dir, &env.data_dir);
         }
-        if gone > 0 || !care.in_charge(data) {
+        let waits = background::waits(&env.settings);
+        if icon.was_quit() && gone > 0 {
+            note("--- Quit near the clock: until this program is opened, the server does not open by itself, and your phone cannot start it ---");
+            return false;
+        }
+        if (gone > 0 && !waits) || !care.in_charge(data) {
             icon.hide();
-            return gone < 10;
+            return gone < 10 || waits;
         }
 
         icon.look(&env, &status, &care.take_arrivals(), &errors.take(), false);

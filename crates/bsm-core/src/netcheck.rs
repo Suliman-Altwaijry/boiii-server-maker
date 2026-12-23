@@ -4,6 +4,7 @@
 
 use crate::net::{self, Addr, AddrKind};
 use crate::server::Env;
+use crate::tunnel;
 use std::net::{Ipv4Addr, ToSocketAddrs, UdpSocket};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -155,6 +156,15 @@ impl Firewall {
 /// the kind of network (private, public) this PC reaches the internet with.
 /// Windows' own question often allows just one of the two kinds.
 pub fn firewall_for(exe: &Path) -> Firewall {
+    firewall_rules(exe, "UDP", "17")
+}
+
+/// The same for a program that serves the page for the phone.
+pub(crate) fn firewall_for_page(exe: &Path) -> Firewall {
+    firewall_rules(exe, "TCP", "6")
+}
+
+fn firewall_rules(exe: &Path, protocol: &str, number: &str) -> Firewall {
     let Some(ps) = crate::paths::system32()
         .map(|d| d.join("WindowsPowerShell").join("v1.0").join("powershell.exe"))
         .filter(|p| p.is_file())
@@ -163,6 +173,7 @@ pub fn firewall_for(exe: &Path) -> Firewall {
     };
     let program = crate::firewall::rule_path(exe).display().to_string().replace('\'', "''");
     let script = FIREWALL_SCRIPT.replace("{program}", &program);
+    let script = script.replace("{protocol}", protocol).replace("{number}", number);
     let out = std::process::Command::new(ps)
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(script)
@@ -191,7 +202,7 @@ Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -Program '{program}' |
   $r = $_ | Get-NetFirewallRule
   if ($r.Enabled -ne 'True' -or $r.Direction -ne 'Inbound') { return }
   $protocol = [string]($r | Get-NetFirewallPortFilter).Protocol
-  if ($protocol -and $protocol -ne 'UDP' -and $protocol -ne 'Any' -and $protocol -ne '17') { return }
+  if ($protocol -and $protocol -ne '{protocol}' -and $protocol -ne 'Any' -and $protocol -ne '{number}') { return }
   $for = ([string]$r.Profile) -split ', '
   $here = (-not $kinds.Count) -or ($for -contains 'Any') -or @($kinds | Where-Object { $for -contains $_ }).Count
   if (-not $here) { return }
@@ -221,6 +232,8 @@ pub struct Report {
     pub server_port: u16,
     pub server_answers: bool,
     pub addresses: Vec<Addr>,
+    /// The VPN that this PC's way to the internet leads through.
+    pub vpn: Option<String>,
     pub public_ip: Option<Ipv4Addr>,
     pub firewall: Firewall,
     /// Asked only if the server announces itself.
@@ -228,8 +241,12 @@ pub struct Report {
     /// The switch for the server list.
     pub listed: bool,
     pub tunnel: Option<String>,
+    /// What came back from there. None if it could not be tried.
+    pub tunnel_answer: Option<tunnel::Answer>,
     /// Where players on the internet connect to, while the server is public.
     pub open: Option<String>,
+    /// When somebody was last seen who came in from there.
+    pub reached: Option<u64>,
 }
 
 /// Runs all checks. Takes several seconds (firewall query, master servers).
@@ -237,11 +254,15 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
     let status = crate::server::status(env);
     let port = status.port;
     log("Looking at this PC's addresses...");
-    let addresses = net::addresses();
+    let (addresses, vpn) = (net::addresses(), net::vpn_in_the_way());
     log("Asking for the public address...");
     let public_ip = public_ip(&env.data_dir.join("tmp"));
     log("Reading the Windows firewall rules for the server...");
     let firewall = firewall_for(&env.client_exe());
+    if env.settings.tunnel_address().is_some() {
+        log("Trying the tunnel...");
+    }
+    let tunnel_answer = tunnel::check(env, &status);
     let open = crate::public::current(env).filter(|_| status.state != crate::server::State::Stopped);
     let mut masters = Vec::new();
     let announced = crate::public::is_announced(env);
@@ -258,11 +279,14 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         server_port: port,
         server_answers: status.state == crate::server::State::Running,
         addresses,
+        vpn,
         public_ip,
         firewall,
         masters,
         listed: env.settings.listed,
         tunnel: env.settings.tunnel_address().map(|s| s.to_string()),
+        tunnel_answer,
+        reached: open.as_ref().and_then(|open| crate::reached::last(&env.data_dir, open)),
         open: open.map(|o| o.address),
     }
 }
@@ -296,19 +320,33 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
     }
 
     if let Some(t) = &r.tunnel {
-        out.push((
-            Level::Good,
-            format!("Invites use your tunnel address {t}. Keep the tunnel program running while you host."),
-        ));
+        out.push(match r.tunnel_answer.map(|answer| answer.why(t, r.server_port)) {
+            Some(None) => {
+                (Level::Good, format!("The server answers at your tunnel address {t}, so friends get in."))
+            }
+            Some(Some(why)) => (Level::Warn, why),
+            None => (
+                Level::Info,
+                format!(
+                    "Invites use your tunnel address {t}. Keep the tunnel program running while you host."
+                ),
+            ),
+        });
     }
-    if let Some(a) = r.addresses.iter().find(|a| a.kind == AddrKind::Radmin) {
+    for a in &r.addresses {
+        let AddrKind::Together(vpn) = a.kind else { continue };
         out.push((
             Level::Good,
             format!(
-                "Radmin VPN is active ({}). Friends in your Radmin network can join with that address.",
+                "{0} is active ({1}). Friends in your {0} network can join with that address.",
+                vpn.name(),
                 a.ip
             ),
         ));
+    }
+
+    if let Some(name) = r.vpn.as_ref().filter(|_| r.tunnel.is_none()) {
+        out.push((Level::Warn, format!("{}.", net::why_vpn_is_in_the_way(name))));
     }
 
     match r.public_ip {
@@ -318,8 +356,13 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
             out.push((Level::Info, format!("Your public address is {ip}.")));
             if let Some(address) = &r.open {
                 out.push((Level::Good, format!("The server is public: players connect to {address}.")));
+                if let Some(when) = r.reached {
+                    out.push((Level::Good, crate::reached::proof(when)));
+                } else if r.tunnel.is_none() {
+                    out.push((Level::Info, crate::reached::NOT_YET.into()));
+                }
             } else if shared {
-                out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use Radmin VPN or a tunnel.".into()));
+                out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use a tunnel (Friends page), or Radmin VPN, Hamachi or ZeroTier.".into()));
             } else {
                 out.push((
                     Level::Info,
@@ -449,8 +492,9 @@ mod tests {
             addresses: vec![Addr {
                 adapter: "Radmin VPN".into(),
                 ip: Ipv4Addr::new(26, 1, 2, 3),
-                kind: AddrKind::Radmin,
+                kind: AddrKind::Together(net::Together::Radmin),
             }],
+            vpn: None,
             public_ip: Some(Ipv4Addr::new(100, 70, 1, 2)),
             firewall: Firewall::NoRule,
             masters: vec![MasterResult {
@@ -462,12 +506,21 @@ mod tests {
             }],
             listed: true,
             tunnel: None,
+            tunnel_answer: None,
             open: None,
+            reached: None,
         };
         let text = format(&base);
         assert!(text.contains("[ OK ] The server is running"));
         assert!(text.contains("no allow rule") && text.contains("UDP port 27017"));
         assert!(text.contains("Radmin VPN is active (26.1.2.3)"));
+        assert!(!text.contains("goes to the internet through"));
+        let vpn = Some("NordLynx".to_string());
+        let text = format(&Report { vpn: vpn.clone(), ..base.clone() });
+        assert!(text.contains("through a VPN (\"NordLynx\")"), "{text}");
+        let tunnel = Some("abc.playit.gg:1234".to_string());
+        let text = format(&Report { vpn, tunnel, ..base.clone() });
+        assert!(!text.contains("NordLynx"), "a tunnel works in a VPN too: {text}");
         assert!(text.contains("carrier-grade NAT"));
         assert!(text.contains("does not show your server"));
 
@@ -483,10 +536,19 @@ mod tests {
                 && text.contains("tunnel address x.joinmc.link:1")
         );
         assert!(!text.contains("carrier-grade"));
+        good.tunnel_answer = Some(tunnel::Answer::Works);
+        assert!(format(&good).contains("[ OK ] The server answers at your tunnel address x.joinmc.link:1"));
+        good.tunnel_answer = Some(tunnel::Answer::Silent);
+        assert!(format(&good).contains("does not answer at your tunnel address x.joinmc.link:1"));
 
         good.open = Some("51.235.8.110:27019".into());
         let text = format(&good);
         assert!(text.contains("players connect to 51.235.8.110:27019") && !text.contains("press Go public"));
+        good.tunnel = None;
+        assert!(format(&good).contains("Not proven yet that friends get in"));
+        good.reached = Some(crate::autopilot::now());
+        let text = format(&good);
+        assert!(text.contains("[ OK ] Friends get in") && !text.contains("Not proven yet"), "{text}");
 
         let mut home = base.clone();
         home.masters.clear();

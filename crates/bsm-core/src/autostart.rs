@@ -4,12 +4,14 @@
 //! when the server does not start, the window opens and says why.
 //!
 //! This is one entry in the user's own list of startup apps, the one that
-//! Windows shows under Settings > Apps > Startup.
+//! Windows shows under Settings > Apps > Startup. Each further server on this PC
+//! has one of its own.
 
 use crate::error::{Error, Result};
+use crate::hours::{self, Clock};
 use crate::server::{self, Env, State};
 use crate::settings::Settings;
-use crate::{net, public};
+use crate::{net, public, servers};
 use std::io;
 use std::path::{Component, Path, Prefix};
 use std::time::{Duration, Instant};
@@ -56,14 +58,46 @@ pub fn follow(exe: &Path, data_dir: &Path) -> bool {
         && Startup::open(KEY_READ | KEY_SET_VALUE).and_then(|startup| startup.follow(exe)).unwrap_or(false)
 }
 
-fn command(exe: &Path) -> String {
-    format!("\"{}\" --do {ACTION}", exe.display())
+/// A server is removed, and starts no more.
+pub fn forget(server: &str) {
+    if let Ok(startup) = Startup::open_for(Some(server.to_string()), KEY_READ | KEY_SET_VALUE) {
+        let _ = startup.run.delete_value(startup.name());
+    }
 }
 
-/// The program in an entry that [`command`] wrote.
-fn program(entry: &str) -> Option<&Path> {
-    let (program, rest) = entry.strip_prefix('"')?.split_once('"')?;
-    (rest == format!(" --do {ACTION}")).then_some(Path::new(program))
+/// This program is uninstalled: none of the servers starts any more.
+pub fn forget_all(exe: &Path) {
+    each(|startup| startup.write(exe, false));
+}
+
+/// This program was installed in another folder.
+pub fn move_all(old: &Path, new: &Path) {
+    each(|startup| {
+        let was_on = startup.is_on(old);
+        startup.write(old, false)?;
+        if was_on {
+            startup.write(new, true)
+        } else {
+            Ok(())
+        }
+    });
+}
+
+fn each(work: impl Fn(&Startup) -> io::Result<()>) {
+    let Ok(first) = Startup::open_for(None, KEY_READ | KEY_SET_VALUE) else { return };
+    let entries: Vec<String> = first.run.enum_values().flatten().map(|(name, _)| name).collect();
+    for server in entries.iter().filter_map(|name| server_of(name)) {
+        let _ = Startup::open_for(server, KEY_READ | KEY_SET_VALUE).and_then(|startup| work(&startup));
+    }
+}
+
+/// Which server an entry of ours is for; None if it is not one of ours.
+fn server_of(entry_name: &str) -> Option<Option<String>> {
+    let rest = entry_name.strip_prefix(NAME)?;
+    if rest.is_empty() {
+        return Some(None);
+    }
+    Some(Some(rest.strip_prefix(" (")?.strip_suffix(')')?.to_string()))
 }
 
 /// Not if it is on a drive that is not plugged in, or on another PC: it may
@@ -75,32 +109,63 @@ fn is_gone(program: &Path) -> bool {
 }
 
 struct Startup {
+    /// None for the first one.
+    server: Option<String>,
     run: RegKey,
     /// Windows adds this one when it needs it.
     marks: Option<RegKey>,
 }
 
 impl Startup {
+    /// For the server this program is for.
     fn open(rights: u32) -> io::Result<Self> {
+        Self::open_for(servers::current(), rights)
+    }
+
+    fn open_for(server: Option<String>, rights: u32) -> io::Result<Self> {
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let run = match rights {
             KEY_READ => user.open_subkey(RUN_KEY)?,
             _ => user.create_subkey_with_flags(RUN_KEY, rights)?.0,
         };
-        Ok(Startup { run, marks: user.open_subkey_with_flags(MARKS_KEY, rights).ok() })
+        Ok(Startup { server, run, marks: user.open_subkey_with_flags(MARKS_KEY, rights).ok() })
+    }
+
+    fn name(&self) -> String {
+        match &self.server {
+            None => NAME.into(),
+            Some(server) => format!("{NAME} ({server})"),
+        }
+    }
+
+    fn arguments(&self) -> String {
+        match &self.server {
+            None => format!(" --do {ACTION}"),
+            Some(server) => format!(" {} \"{server}\" --do {ACTION}", servers::OPTION),
+        }
+    }
+
+    fn command(&self, exe: &Path) -> String {
+        format!("\"{}\"{}", exe.display(), self.arguments())
+    }
+
+    /// The program in an entry that [`Startup::command`] wrote.
+    fn program<'a>(&self, entry: &'a str) -> Option<&'a Path> {
+        let (program, rest) = entry.strip_prefix('"')?.split_once('"')?;
+        (rest == self.arguments()).then_some(Path::new(program))
     }
 
     fn entry(&self) -> Option<String> {
-        self.run.get_value(NAME).ok()
+        self.run.get_value(self.name()).ok()
     }
 
     fn entry_of(&self, exe: &Path) -> bool {
-        self.entry().is_some_and(|entry| entry.eq_ignore_ascii_case(&command(exe)))
+        self.entry().is_some_and(|entry| entry.eq_ignore_ascii_case(&self.command(exe)))
     }
 
     /// Its first byte is odd for an entry that is switched off.
     fn is_switched_off(&self) -> bool {
-        let mark = self.marks.as_ref().and_then(|marks| marks.get_raw_value(NAME).ok());
+        let mark = self.marks.as_ref().and_then(|marks| marks.get_raw_value(self.name()).ok());
         mark.is_some_and(|mark| mark.bytes.first().is_some_and(|first| first & 1 == 1))
     }
 
@@ -110,7 +175,7 @@ impl Startup {
 
     fn describe(&self, exe: &Path) -> String {
         let entry = self.entry().unwrap_or_default();
-        match program(&entry) {
+        match self.program(&entry) {
             Some(_) if self.is_switched_off() => {
                 format!("{OFF} Windows itself has it switched off (Settings > Apps > Startup).")
             }
@@ -123,27 +188,27 @@ impl Startup {
     /// Switching it off leaves the entry of another copy of this program alone.
     fn write(&self, exe: &Path, on: bool) -> io::Result<()> {
         if on {
-            self.run.set_value(NAME, &command(exe))?;
+            self.run.set_value(self.name(), &self.command(exe))?;
         } else if self.entry_of(exe) {
-            self.run.delete_value(NAME)?;
+            self.run.delete_value(self.name())?;
         } else {
             return Ok(());
         }
         // Or a new entry would be off from the beginning.
         match &self.marks {
-            Some(marks) if self.is_switched_off() => marks.delete_value(NAME),
+            Some(marks) if self.is_switched_off() => marks.delete_value(self.name()),
             _ => Ok(()),
         }
     }
 
     fn follow(&self, exe: &Path) -> io::Result<bool> {
         let entry = self.entry().unwrap_or_default();
-        let Some(old) = program(&entry) else { return Ok(false) };
+        let Some(old) = self.program(&entry) else { return Ok(false) };
         if old.file_name() != exe.file_name() || !is_gone(old) {
             return Ok(false);
         }
         // One that is switched off stays that way.
-        self.run.set_value(NAME, &command(exe))?;
+        self.run.set_value(self.name(), &self.command(exe))?;
         Ok(!self.is_switched_off())
     }
 }
@@ -161,6 +226,14 @@ pub fn resume(env: &Env, unwanted: &dyn Fn() -> bool, log: &dyn Fn(&str)) -> Res
         return Ok(());
     }
     let before = server::load_run(env);
+    let came_up = before.as_ref().map(|run| run.came_up());
+    if let Some(when) = hours::stays_closed(&env.settings, came_up, Clock::now()) {
+        // Or it would look like one that has crashed.
+        server::forget(env);
+        public::close(env, log);
+        log(&format!("The server is closed now. It opens {when}."));
+        return Ok(());
+    }
     let deadline = Instant::now() + NETWORK;
     if net::default_local_ip().is_none() {
         log("Waiting for the network...");
@@ -207,7 +280,7 @@ mod tests {
     fn startup(folder: &Path) -> Startup {
         let hive = RegKey::load_app_key(folder.join("hive"), true).unwrap();
         let (run, _) = hive.create_subkey("run").unwrap();
-        Startup { run, marks: Some(hive.create_subkey("marks").unwrap().0) }
+        Startup { server: None, run, marks: Some(hive.create_subkey("marks").unwrap().0) }
     }
 
     /// What Task Manager writes.
@@ -241,12 +314,29 @@ mod tests {
         startup.write(here, true).unwrap();
         assert!(startup.is_on(here) && !startup.is_on(other));
         assert_eq!(startup.entry().unwrap(), "\"C:\\Games & more\\B.exe\" --do resume");
-        assert_eq!(program(&startup.entry().unwrap()), Some(here));
+        assert_eq!(startup.program(&startup.entry().unwrap()), Some(here));
         startup.write(other, false).unwrap();
         assert!(startup.is_on(here), "another copy does not take it away");
 
         startup.write(here, false).unwrap();
         assert!(startup.entry().is_none());
+    }
+
+    #[test]
+    fn each_server_has_an_entry_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = startup(tmp.path());
+        let run = first.run.open_subkey_with_flags("", KEY_READ | KEY_SET_VALUE).unwrap();
+        let modded = Startup { server: Some("My mods".into()), run, marks: None };
+        let exe = Path::new(r"C:\B.exe");
+        modded.write(exe, true).unwrap();
+        assert!(modded.is_on(exe) && !first.is_on(exe));
+        assert_eq!(modded.entry().unwrap(), r#""C:\B.exe" --server "My mods" --do resume"#);
+        assert_eq!(server_of(&modded.name()), Some(Some("My mods".into())));
+        first.write(exe, true).unwrap();
+        modded.write(exe, false).unwrap();
+        assert!(first.is_on(exe) && !modded.is_on(exe));
+        assert_eq!((server_of(NAME), server_of("OneDrive")), (Some(None), None));
     }
 
     #[test]

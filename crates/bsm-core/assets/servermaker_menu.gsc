@@ -2,7 +2,12 @@
 //
 // Switched on by dvars that Boiii Server Maker writes into the server config:
 //   bsm_menu          1 = players can open the mod menu
-//   bsm_menu_players  lower-case player names separated by commas; empty = everyone
+//   bsm_menu_only     1 = only for the people in the next two; 0 = for everyone
+//   bsm_menu_players  lower-case player names separated by commas; ~ = a space
+//   bsm_trusted       how many people are let in by their id, whatever they call
+//                     themselves: bsm_trusted_1, _2 ... Each holds one id in all the
+//                     ways the game may write it, with | between them
+//   bsm_menu_change   anything new here: look again who may open the menu
 //   bsm_god           1 = every player is invulnerable
 //   bsm_ammo          1 = every player has infinite ammo
 //   bsm_start_points  points every player has at least when they first spawn
@@ -11,8 +16,15 @@
 //   bsm_double_points 1 = double points, all game
 //   bsm_keep_perks    1 = players keep their perks when they go down
 //   bsm_scoreboard    1 = write each finished game to the game log for the scoreboard
+//   bsm_record        the best game on a map so far: map|round|players, with ~ for
+//                     a space. Told by Boiii Server Maker from its scoreboard
+//                     while the server runs
 //   bsm_autosave      1 = save the game at the start of every round (slot "auto")
 //   bsm_autoload      slot to continue from when the game starts; empty = none
+//   bsm_give_back     1 = who drops out and joins again gets back what they had
+//   bsm_ask           anything new here: this script repeats it, for a test
+//   bsm_change        anything new here: the host has changed some of the others
+//                     while the game runs
 //
 // The menu gives, for one player or for all: weapons, weapon sets, camos,
 // points, perks, GobbleGums and power-ups. It changes rounds, zombies, the
@@ -66,13 +78,15 @@ autoexec function main()
     level.bsm_time = 0;
 
     level.bsm_game_id = RandomInt(2000000000);
+    level.bsm_give_back = GetDvarInt("bsm_give_back") != 0;
+    level.bsm_remembered = [];
 
     level thread bsm_on_connect();
     level thread bsm_level_keep();
-    if (GetDvarInt("bsm_scoreboard") != 0)
-    {
-        level thread bsm_scoreboard();
-    }
+    level thread bsm_follow();
+    level thread bsm_answer();
+    level thread bsm_scoreboard();
+    level thread bsm_record_watch();
     level.bsm_autosave = GetDvarInt("bsm_autosave") != 0;
     level thread bsm_autosave_watch();
     if (GetDvarString("bsm_autoload") != "")
@@ -86,11 +100,48 @@ autoexec function main()
 bsm_scoreboard()
 {
     level waittill("end_game");
+    if (GetDvarInt("bsm_scoreboard") == 0)
+    {
+        return;
+    }
     players = GetPlayers();
     LogPrint("BSM_GAME;" + level.bsm_game_id + ";" + level.script + ";" + level.round_number + ";" + players.size + "\n");
     foreach (player in players)
     {
         LogPrint("BSM_PLAYER;" + level.bsm_game_id + ";" + player.name + ";" + bsm_number(player.kills) + ";" + bsm_number(player.score) + ";" + bsm_number(player.downs) + ";" + bsm_number(player.headshots) + "\n");
+    }
+}
+
+// Says so when this game gets as far as the best one on this map, and further.
+bsm_record_watch()
+{
+    level endon("end_game");
+    below = false;
+    near = false;
+    for (;;)
+    {
+        wait 1;
+        record = StrTok(GetDvarString("bsm_record"), "|");
+        if (!isdefined(level.round_number) || GetDvarInt("bsm_scoreboard") == 0 || record.size < 2 || record[0] != level.script)
+        {
+            continue;
+        }
+        best = Int(record[1]);
+        if (level.round_number < best)
+        {
+            // A game that starts at a high round has not come there by itself.
+            below = true;
+        }
+        else if (below && level.round_number > best)
+        {
+            bsm_tell_all("^3New record!^7 Nobody has reached round " + level.round_number + " on this map before");
+            return;
+        }
+        else if (below && !near)
+        {
+            near = true;
+            bsm_tell_all("^3Round " + best + "^7 is the record on this map: one more round to beat it");
+        }
     }
 }
 
@@ -220,12 +271,179 @@ bsm_player()
 
     self thread bsm_keep_applied();
     self bsm_start_options();
-    // A loaded save may hold this player's points, weapons and perks.
-    self thread bsm_apply_pending();
+    before = undefined;
+    if (level.bsm_give_back)
+    {
+        before = self bsm_remembered();
+    }
+    if (isdefined(before))
+    {
+        self thread bsm_come_back(before);
+    }
+    else
+    {
+        // A loaded save may hold this player's points, weapons and perks.
+        self thread bsm_apply_pending();
+        if (level.bsm_give_back)
+        {
+            self thread bsm_remember();
+        }
+    }
 
-    if (level.bsm_menu && self bsm_allowed())
+    self.bsm_on_list = level.bsm_menu && self bsm_allowed();
+    if (self.bsm_on_list)
     {
         self bsm_let_in();
+    }
+}
+
+// The host has changed something while the game runs. Only what is different
+// now counts: the rest may have been switched in the menu since.
+bsm_follow()
+{
+    level endon("end_game");
+    names = StrTok("bsm_menu,bsm_god,bsm_ammo,bsm_instakill,bsm_double_points,bsm_keep_perks,bsm_autosave,bsm_give_back", ",");
+    known = [];
+    foreach (name in names)
+    {
+        known[name] = GetDvarInt(name);
+    }
+    last = GetDvarString("bsm_change");
+    last_list = GetDvarString("bsm_menu_change");
+    for (;;)
+    {
+        wait 1;
+        list = GetDvarString("bsm_menu_change");
+        if (GetDvarString("bsm_change") != last)
+        {
+            last = GetDvarString("bsm_change");
+            foreach (name in names)
+            {
+                value = GetDvarInt(name);
+                if (value != known[name])
+                {
+                    known[name] = value;
+                    bsm_switch(name, value != 0);
+                }
+            }
+        }
+        else if (list == last_list)
+        {
+            continue;
+        }
+        last_list = list;
+        bsm_look_at_the_list();
+    }
+}
+
+// "Test the running server" in the window has a new value in bsm_ask: this
+// repeats it, with the ids of the players, and shows that files can be written.
+bsm_answer()
+{
+    last = GetDvarString("bsm_ask");
+    for (;;)
+    {
+        wait 0.5;
+        ask = GetDvarString("bsm_ask");
+        if (ask == last)
+        {
+            continue;
+        }
+        last = ask;
+        answer = ask;
+        foreach (player in GetPlayers())
+        {
+            id = player bsm_id();
+            if (id == "")
+            {
+                id = "-";
+            }
+            answer += " " + id;
+        }
+        SetDvar("bsm_answer_menu", answer);
+        writefile("servermaker/test.txt", answer);
+    }
+}
+
+bsm_switch(name, on)
+{
+    switch (name)
+    {
+        case "bsm_menu":
+            level.bsm_menu = on;
+            break;
+        case "bsm_god":
+            level.bsm_god_all = on;
+            break;
+        case "bsm_ammo":
+            level.bsm_ammo_all = on;
+            break;
+        case "bsm_instakill":
+            level.bsm_instakill = on;
+            break;
+        case "bsm_double_points":
+            level.bsm_double = on;
+            break;
+        case "bsm_keep_perks":
+            level.bsm_keep_perks = on;
+            if (!on)
+            {
+                bsm_stop_keeping_perks();
+            }
+            break;
+        case "bsm_autosave":
+            level.bsm_autosave = on;
+            break;
+        case "bsm_give_back":
+            level.bsm_give_back = on;
+            if (on)
+            {
+                foreach (player in GetPlayers())
+                {
+                    if (isdefined(player.bsm_started))
+                    {
+                        player thread bsm_remember();
+                    }
+                }
+            }
+            break;
+    }
+}
+
+bsm_stop_keeping_perks()
+{
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        player._retain_perks = false;
+    }
+}
+
+// Who may open the menu? Whoever a change does not concern stays as they are:
+// they may have been let in, or out, in the game.
+bsm_look_at_the_list()
+{
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        if (!isdefined(player.bsm_on_list))
+        {
+            continue;
+        }
+        on_list = level.bsm_menu && player bsm_allowed();
+        if (on_list == player.bsm_on_list)
+        {
+            continue;
+        }
+        player.bsm_on_list = on_list;
+        if (on_list)
+        {
+            player bsm_let_in();
+        }
+        else
+        {
+            player bsm_shut_out();
+        }
     }
 }
 
@@ -251,18 +469,52 @@ bsm_shut_out()
     self notify("bsm_shut_out");
 }
 
+// Tells a player from all others, whatever they call themselves: BOIII has
+// checked the id when they joined. A name can be anybody's.
+bsm_id()
+{
+    id = self GetXuid();
+    if (!isdefined(id) || "" + id == "0")
+    {
+        return "";
+    }
+    return ToLower("" + id);
+}
+
 bsm_allowed()
 {
-    list = ToLower(GetDvarString("bsm_menu_players"));
-    if (list == "")
+    if (GetDvarInt("bsm_menu_only") == 0)
     {
         return true;
     }
-    me = ToLower(self.name);
-    names = StrTok(list, ",");
+    id = self bsm_id();
+    other = ToLower("" + self GetXuid(1));
+    count = GetDvarInt("bsm_trusted");
+    for (i = 1; i <= count; i++)
+    {
+        forms = StrTok(GetDvarString("bsm_trusted_" + i), "|");
+        foreach (form in forms)
+        {
+            if (id != "" && (form == id || form == other))
+            {
+                return true;
+            }
+        }
+    }
+    me = "";
+    words = StrTok(ToLower(self.name), " ");
+    foreach (word in words)
+    {
+        if (me != "")
+        {
+            me = me + "~";
+        }
+        me = me + word;
+    }
+    names = StrTok(ToLower(GetDvarString("bsm_menu_players")), ",");
     foreach (name in names)
     {
-        if (name == me)
+        if (name != "" && name == me)
         {
             return true;
         }
@@ -1020,6 +1272,13 @@ bsm_build(menu_id)
             self bsm_add("Load slot 2: " + bsm_slot_text("2"), "load", "2");
             self bsm_add("Load slot 3: " + bsm_slot_text("3"), "load", "3");
             self bsm_add("Load autosave: " + bsm_slot_text("auto"), "load", "auto");
+            foreach (slot in array("old1", "old2", "old3"))
+            {
+                if (fileexists(bsm_save_path(slot)))
+                {
+                    self bsm_add("Load earlier game: " + bsm_slot_text(slot), "load", slot);
+                }
+            }
             self bsm_add("Autosave every round: " + bsm_on_off(level.bsm_autosave), "autosave", 0);
             break;
 
@@ -1187,11 +1446,7 @@ bsm_run(action, arg)
             level.bsm_keep_perks = !level.bsm_keep_perks;
             if (!level.bsm_keep_perks)
             {
-                players = GetPlayers();
-                foreach (player in players)
-                {
-                    player._retain_perks = false;
-                }
+                bsm_stop_keeping_perks();
             }
             break;
         case "instakill":
@@ -2153,8 +2408,11 @@ bsm_anchor_clean(player)
 //   map;zm_zod
 //   round;12
 //   power;1
+//   when;1798000000
 //   player;<points>;<perk,perk,...|->;<weapon:clip:stock,...|->;<name>
+//   id;<id of that player>;<kills>;<headshots>;<downs>;<revives>
 //
+// Older versions wrote no "id", and do not mind it.
 // Doors, quest and easter-egg progress are not saved.
 
 bsm_save_path(slot)
@@ -2182,6 +2440,7 @@ bsm_save_game(slot)
     data = data + "map;" + level.script + "\n";
     data = data + "round;" + level.round_number + "\n";
     data = data + "power;" + power + "\n";
+    data = data + "when;" + GetUTC() + "\n";
     players = GetPlayers();
     foreach (player in players)
     {
@@ -2192,6 +2451,18 @@ bsm_save_game(slot)
 }
 
 bsm_save_player_line()
+{
+    id = self bsm_id();
+    if (id == "")
+    {
+        id = "-";
+    }
+    done = bsm_number(self.kills) + ";" + bsm_number(self.headshots) + ";" + bsm_number(self.downs) + ";" + bsm_number(self.revives);
+    line = "player;" + self.score + ";" + self bsm_perks_text() + ";" + self bsm_weapons_text() + ";" + self.name;
+    return line + "\nid;" + id + ";" + done;
+}
+
+bsm_perks_text()
 {
     perks = "";
     map_perks = bsm_map_perks();
@@ -2204,8 +2475,13 @@ bsm_save_player_line()
     }
     if (perks == "")
     {
-        perks = "-";
+        return "-";
     }
+    return perks;
+}
+
+bsm_weapons_text()
+{
     weapons = "";
     held = self GetWeaponsListPrimaries();
     foreach (weapon in held)
@@ -2218,9 +2494,9 @@ bsm_save_player_line()
     }
     if (weapons == "")
     {
-        weapons = "-";
+        return "-";
     }
-    return "player;" + self.score + ";" + perks + ";" + weapons + ";" + self.name;
+    return weapons;
 }
 
 // Reads a save file. Returns undefined if the slot is empty or not a save.
@@ -2277,7 +2553,20 @@ bsm_read_save(slot)
                 name = name + ";" + f[i];
             }
             p.name = ToLower(name);
+            p.id = "";
             save.players[save.players.size] = p;
+        }
+        else if (f[0] == "id" && f.size >= 6 && save.players.size > 0)
+        {
+            p = save.players[save.players.size - 1];
+            if (f[1] != "-")
+            {
+                p.id = f[1];
+            }
+            p.kills = Int(f[2]);
+            p.headshots = Int(f[3]);
+            p.downs = Int(f[4]);
+            p.revives = Int(f[5]);
         }
     }
     if (save.round < 1)
@@ -2299,8 +2588,8 @@ bsm_slot_text(slot)
 }
 
 // Loads a save into the running game: round, power, and every player's
-// points, weapons and perks (by name; players who join later get theirs
-// when they spawn).
+// points, weapons and perks (players who join later get theirs when they
+// spawn).
 bsm_load_game(slot, who)
 {
     save = bsm_read_save(slot);
@@ -2343,6 +2632,11 @@ bsm_load_game(slot, who)
             zm::set_round_number(save.round);
         }
     }
+    if (slot == "auto")
+    {
+        // This game goes on with it, so it is no other game's autosave.
+        level.bsm_autosave_is_ours = true;
+    }
     SetDvar("bsm_loaded_save", slot + ";" + save.round);
     bsm_tell_all("Saved game loaded: round " + save.round);
     return true;
@@ -2380,7 +2674,33 @@ bsm_autosave_watch()
         last = level.round_number;
         if (level.bsm_autosave && last > 1 && GetPlayers().size > 0)
         {
+            bsm_keep_older_autosave();
             bsm_save_game("auto");
+        }
+    }
+}
+
+// The first autosave of a game would overwrite the one of the game before. So
+// that one moves to "old1", and the ones before it to "old2" and "old3".
+bsm_keep_older_autosave()
+{
+    if (isdefined(level.bsm_autosave_is_ours))
+    {
+        return;
+    }
+    level.bsm_autosave_is_ours = true;
+    save = bsm_read_save("auto");
+    // A game that was hardly played would only push out a long one.
+    if (!isdefined(save) || save.round < 5 + GetDvarInt("bsm_start_round"))
+    {
+        return;
+    }
+    slots = array("old3", "old2", "old1", "auto");
+    for (i = 1; i < slots.size; i++)
+    {
+        if (fileexists(bsm_save_path(slots[i])))
+        {
+            writefile(bsm_save_path(slots[i - 1]), readfile(bsm_save_path(slots[i])));
         }
     }
 }
@@ -2392,17 +2712,204 @@ bsm_apply_pending()
     {
         return;
     }
+    p = self bsm_find_saved();
+    if (isdefined(p))
+    {
+        p.taken = self bsm_id();
+        self.bsm_restored = GetTime();
+        self bsm_restore_player(p);
+        self iprintlnbold("Your saved points, weapons and perks are back");
+    }
+}
+
+// What the loaded save holds for this player: whoever has their id. By the
+// name if the save is from an older version, or if a friend plays on another
+// PC now, as long as the one it belongs to is not here.
+bsm_find_saved()
+{
+    id = self bsm_id();
     me = ToLower(self.name);
+    found = undefined;
     foreach (p in level.bsm_pending)
     {
-        if (p.name != me)
+        if (id == "" || p.id != id)
         {
             continue;
         }
-        self.bsm_restored = true;
-        self bsm_restore_player(p);
-        self iprintlnbold("Your saved points, weapons and perks are back");
+        if (isdefined(found) && found.name != p.name)
+        {
+            // Two people with one id: then it says nothing.
+            found = undefined;
+            break;
+        }
+        found = p;
+    }
+    if (isdefined(found))
+    {
+        return found;
+    }
+    foreach (p in level.bsm_pending)
+    {
+        if (p.name == me && (!isdefined(p.taken) || p.taken == id) && !self bsm_other_has(p.id))
+        {
+            return p;
+        }
+    }
+    return undefined;
+}
+
+// Somebody else in the game has this id, and it is not this player once more:
+// after a crash, the one of before stands there until the server gives up.
+bsm_other_has(id)
+{
+    if (id == "")
+    {
+        return false;
+    }
+    players = GetPlayers();
+    foreach (player in players)
+    {
+        if (player != self && player bsm_id() == id && ToLower(player.name) != ToLower(self.name))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ------------------------------------------------------------- coming back
+
+// What this player had when they dropped out of this game.
+bsm_remembered()
+{
+    id = self bsm_id();
+    if (id == "" || !isdefined(level.bsm_remembered[id]) || self bsm_other_has(id))
+    {
+        return undefined;
+    }
+    return level.bsm_remembered[id];
+}
+
+bsm_come_back(before)
+{
+    self endon("disconnect");
+    while (!self bsm_is_alive())
+    {
+        wait 0.5;
+    }
+    if (GetDvarString("bsm_set") != "gungame")
+    {
+        self.bsm_restored = GetTime();
+    }
+    self bsm_restore_player(before);
+    self iprintlnbold("Welcome back! You have what you had before");
+    self thread bsm_remember();
+}
+
+// Notes what this player has, for when their game crashes or the connection
+// breaks. Only when they do something: their game may be gone already, and the
+// zombies take what they had. Until the server gives up on them, a button that
+// was held then counts as held, and the game itself can move them, or let them
+// watch somebody else.
+bsm_remember()
+{
+    self endon("disconnect");
+    self notify("bsm_remember");
+    self endon("bsm_remember");
+    id = self bsm_id();
+    if (id == "" || self bsm_other_has(id))
+    {
         return;
+    }
+    p = SpawnStruct();
+    p.weapons = "-";
+    self bsm_note(p);
+    level.bsm_remembered[id] = p;
+    angles = self GetPlayerAngles();
+    buttons = self bsm_buttons();
+    given = bsm_number(self.bsm_given);
+    was_alive = false;
+    fell = false;
+    for (;;)
+    {
+        wait 0.5;
+        turned = DistanceSquared(self GetPlayerAngles(), angles) > 0.01;
+        angles = self GetPlayerAngles();
+        pressed = self bsm_buttons() != buttons;
+        buttons = self bsm_buttons();
+        alive = self bsm_is_alive();
+        // Points that were given away in the chat must not come back.
+        gave = bsm_number(self.bsm_given) != given;
+        given = bsm_number(self.bsm_given);
+        acted = pressed || gave || (turned && alive && was_alive);
+        was_alive = alive;
+        if (acted && alive)
+        {
+            fell = isdefined(self.laststand) && self.laststand;
+        }
+        // Whoever was still there when they lay on the ground has really died.
+        if (acted || (fell && !alive))
+        {
+            self bsm_note(p);
+        }
+    }
+}
+
+bsm_is_alive()
+{
+    return isdefined(self.sessionstate) && self.sessionstate == "playing" && IsAlive(self);
+}
+
+// A number that is another one as soon as a button is pressed or let go.
+bsm_buttons()
+{
+    buttons = 0;
+    if (self AttackButtonPressed())
+    {
+        buttons += 1;
+    }
+    if (self UseButtonPressed())
+    {
+        buttons += 2;
+    }
+    if (self MeleeButtonPressed())
+    {
+        buttons += 4;
+    }
+    if (self AdsButtonPressed())
+    {
+        buttons += 8;
+    }
+    if (self JumpButtonPressed())
+    {
+        buttons += 16;
+    }
+    if (self SprintButtonPressed())
+    {
+        buttons += 32;
+    }
+    return buttons;
+}
+
+bsm_note(p)
+{
+    p.score = self.score;
+    p.kills = bsm_number(self.kills);
+    p.headshots = bsm_number(self.headshots);
+    p.downs = bsm_number(self.downs);
+    p.revives = bsm_number(self.revives);
+    if (!self bsm_is_alive())
+    {
+        // They died, and start again with nothing.
+        p.perks = "-";
+        p.weapons = "-";
+        return;
+    }
+    p.perks = self bsm_perks_text();
+    // On the ground, the game takes the weapons away for a while.
+    if (!isdefined(self.laststand) || !self.laststand)
+    {
+        p.weapons = self bsm_weapons_text();
     }
 }
 
@@ -2429,6 +2936,13 @@ bsm_weapon_from_name(full)
 
 bsm_restore_player(p)
 {
+    if (isdefined(p.kills))
+    {
+        self.kills = p.kills;
+        self.headshots = p.headshots;
+        self.downs = p.downs;
+        self.revives = p.revives;
+    }
     if (p.score > self.score)
     {
         self zm_score::add_to_player_score(p.score - self.score);
@@ -2451,6 +2965,11 @@ bsm_restore_player(p)
         }
     }
 
+    // In the gun game, the kills decide.
+    if (GetDvarString("bsm_set") == "gungame")
+    {
+        return;
+    }
     // The saved weapons the server still has (one may be from a mod that is
     // switched off now). If there is none, the player keeps what they hold.
     weapons = [];

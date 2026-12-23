@@ -1,7 +1,9 @@
 //! Small building blocks shared by the pages: cards, buttons with icons,
 //! switches, chips.
 
+use crate::icons;
 use crate::theme::*;
+use bsm_core::netcheck::Level;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{self, Align, Color32, FontId, Response, RichText, Rounding, Stroke};
 use std::ops::RangeInclusive;
@@ -157,7 +159,12 @@ pub fn button_if(ui: &mut egui::Ui, enabled: bool, icon: char, text: &str) -> Re
 
 /// A small square button that is only an icon. `hint` says what it does.
 pub fn icon_button(ui: &mut egui::Ui, enabled: bool, icon: char, hint: &str) -> Response {
-    let button = egui::Button::new(with_icon(icon, "", 14.5, INK)).min_size(egui::vec2(30.0, 28.0));
+    icon_button_in(ui, enabled, icon, hint, INK)
+}
+
+/// The same in a colour that says something, too.
+pub fn icon_button_in(ui: &mut egui::Ui, enabled: bool, icon: char, hint: &str, color: Color32) -> Response {
+    let button = egui::Button::new(with_icon(icon, "", 14.5, color)).min_size(egui::vec2(30.0, 28.0));
     let before = ui.spacing().button_padding;
     ui.spacing_mut().button_padding = egui::vec2(5.0, 3.0);
     let response = add_button(ui, enabled, button).on_hover_text(hint);
@@ -243,6 +250,21 @@ pub fn muted(ui: &mut egui::Ui, text: &str) {
 /// The same at the end of a row, where text does not wrap by itself.
 pub fn muted_beside(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(MUTED).size(13.5)).wrap());
+}
+
+/// What a check has found, one below the other.
+pub fn findings_list(ui: &mut egui::Ui, findings: &[(Level, String)]) {
+    for (level, text) in findings {
+        let (icon, color, words) = match level {
+            Level::Good => (icons::DONE, GOOD, "Good"),
+            Level::Warn => (icons::WARNING, WARN, "Warning"),
+            Level::Info => (icons::INFO, MUTED, "Info"),
+        };
+        ui.horizontal_top(|ui| {
+            named(icon_label(ui, icon, "", 15.0, color), words);
+            ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
+        });
+    }
 }
 
 /// Workshop items can have very long titles.
@@ -397,6 +419,20 @@ pub fn columns_of(ui: &egui::Ui, least: f32) -> (usize, f32) {
     (count, ((width - gap * (count as f32 - 1.0)) / count as f32).floor())
 }
 
+/// The keyboard cannot be at something that is not drawn: to a screen reader the
+/// window would name what does not exist, and that ends the program. At the end of
+/// each frame.
+pub fn focus_what_is_there(ctx: &egui::Context) {
+    let Some(id) = ctx.memory(|m| m.focused()) else { return };
+    let there = ctx.viewport(|v| match &v.this_pass.accesskit_state {
+        Some(state) => state.node_builders.contains_key(&id),
+        None => v.this_pass.widgets.contains(id),
+    });
+    if !there {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,5 +523,51 @@ mod tests {
             seen.push(ids.iter().find(|(id, _)| Some(*id) == focused).map(|(_, name)| *name));
         }
         assert_eq!(seen[..3], [Some("first"), Some("second"), Some("third")]);
+    }
+
+    #[test]
+    fn a_field_keeps_the_keyboard_for_as_long_as_it_is_there() {
+        for with_screen_reader in [true, false] {
+            let ctx = Context::default();
+            if with_screen_reader {
+                ctx.enable_accesskit();
+            }
+            let mut text = String::new();
+            let mut frame = |events: Vec<Event>, focus: bool| {
+                let _ = ctx.run(RawInput { events, ..RawInput::default() }, |ctx| {
+                    let field = |ui: &mut egui::Ui| ui.text_edit_singleline(&mut text);
+                    let field = egui::CentralPanel::default().show(ctx, field).inner;
+                    if focus {
+                        field.request_focus();
+                    }
+                    focus_what_is_there(ctx);
+                });
+            };
+            frame(Vec::new(), true);
+            (0..5).for_each(|_| frame(Vec::new(), false));
+            for letter in ["a", "b", "c"] {
+                frame(vec![Event::Text(letter.into())], false);
+                frame(Vec::new(), false);
+            }
+            assert_eq!(text, "abc");
+        }
+    }
+
+    #[test]
+    fn a_screen_reader_is_never_sent_to_what_is_gone() {
+        let ctx = context();
+        for gone in [false, true, false] {
+            let mut id = Id::NULL;
+            let output = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| id = button(ui, icons::DONE, "here").id);
+                let wanted = if gone { Id::new("closed long ago") } else { id };
+                ctx.memory_mut(|m| m.request_focus(wanted));
+                focus_what_is_there(ctx);
+            });
+            let update = output.platform_output.accesskit_update.unwrap();
+            let at = update.nodes.iter().find(|(node, _)| *node == update.focus);
+            let role = at.map(|(_, node)| node.role()).expect("something that exists");
+            assert_eq!(role, if gone { Role::Window } else { Role::Button });
+        }
     }
 }

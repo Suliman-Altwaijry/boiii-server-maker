@@ -1,15 +1,23 @@
 //! Host tab: first steps, players, map, server details, rotation, saved
 //! games and presets.
 
-use super::Picker;
+use super::{server_name, Picker};
 use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App, Tab};
 use bsm_core::content::{self, Kind};
+use bsm_core::presets;
 use bsm_core::saves::{self, Save};
-use bsm_core::steam::ServerTool;
 use eframe::egui::{self, Color32, RichText, Rounding};
+
+const PRESETS_HINT: &str =
+    "A preset remembers the map, the rotation, the mods, the game rules and the cheats. For \
+    another server, another PC or a friend, copy it as a code and paste that here.";
+
+const COPY_PRESET_HINT: &str =
+    "Copy as a code: one line of text for another server, another PC or a friend. Your \
+    server's name, password and players are not in it.";
 
 const ROTATION_HINT: &str = "Several maps one after another: when a game ends, the server loads the next \
     map, and starts again at the top after the last.";
@@ -26,7 +34,7 @@ const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots
     ammo, and perks. Doors, buildables and easter-egg progress are not saved.";
 
 const AUTOSAVE_HINT: &str = "After a crash or a restart of the PC, the players go on from their last round. \
-    Saves to the slot \"auto\".";
+    The last autosaves of the three games before are kept too, if they got beyond round 4.";
 
 const START_HINT: &str =
     "After you sign in, the server is started again in the background, public if it was \
@@ -69,15 +77,9 @@ impl App {
         let map = self.discovery.map_title(&self.settings.map);
         let running = self.running();
         let joined = !self.players.is_empty();
-        let files = match self.discovery.tool {
-            _ if self.discovery.server_files => "Setup gets what is still missing.",
-            ServerTool::NotThere => "Free on Steam, about 5 GB. Needed once.",
-            ServerTool::Installing => "Steam is not done yet. This window tells you when it is.",
-            ServerTool::Installed => "Steam has them. Setup puts them in place.",
-        };
-        let files = if ready { "Free on Steam, about 5 GB. Needed once." } else { files };
+        let files = self.discovery.next.map_or("The game's and the server's.", |step| step.title());
         let steps = [
-            (ready, "Get the server files", files.to_string()),
+            (ready, "Get the files", files.to_string()),
             (map_there, "Pick a map", if map_there { map } else { "Choose what you want to play.".into() }),
             (running, "Start the server", "Start server for your home, Go public for the internet.".into()),
             (joined, "Invite your friends", "They paste one command into the game.".into()),
@@ -239,7 +241,21 @@ impl App {
             ui.horizontal(|ui| {
                 let port = egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1);
                 named(ui.add(port), "UDP port");
-                muted_beside(ui, "If another program has it, the server takes the next free one.");
+                let this = bsm_core::servers::current();
+                let port = self.settings.port;
+                let others = || self.servers.iter().filter(|server| server.name != this);
+                if let Some(other) = others().find(|other| other.port == port) {
+                    let free = (port..=u16::MAX).find(|port| others().all(|other| other.port != *port));
+                    let text = format!("\"{}\" has this port, too.", server_name(other));
+                    ui.label(RichText::new(text).color(WARN));
+                    if let Some(free) =
+                        free.filter(|free| button(ui, icons::SWAP, &format!("Use {free}")).clicked())
+                    {
+                        self.settings.port = free;
+                    }
+                } else {
+                    muted_beside(ui, "If another program has it, the server takes the next free one.");
+                }
             });
             ui.end_row();
         });
@@ -275,7 +291,9 @@ impl App {
             self.picker = Some(Picker::Rotation);
         }
         if clear {
+            let before = self.settings.clone();
             self.settings.rotation.clear();
+            self.toast_with_undo("The rotation was cleared", &before);
         }
     }
 
@@ -341,7 +359,10 @@ impl App {
         switch_row(ui, &mut self.settings.autosave, "Autosave every round", AUTOSAVE_HINT);
         if !self.settings.continue_save.is_empty() {
             ui.horizontal(|ui| {
-                let text = format!("The next start continues from slot {}.", self.settings.continue_save);
+                let slot = &self.settings.continue_save;
+                let round = self.saves.iter().find(|save| save.slot == *slot).map(|save| save.round);
+                let round = round.map(|round| format!(", round {round}")).unwrap_or_default();
+                let text = format!("The next start continues from: {}{round}.", saves::slot_name(slot));
                 icon_label(ui, icons::CONTINUE, &text, 15.0, GOOD);
                 if ui.small_button("New game instead").clicked() {
                     self.settings.continue_save.clear();
@@ -360,10 +381,7 @@ impl App {
     fn save_row(&self, ui: &mut egui::Ui, save: &Save, actions: &mut Vec<Action>) {
         inset(ui, |ui| {
             ui.horizontal(|ui| {
-                let slot = match save.slot.as_str() {
-                    "auto" => "Autosave".to_string(),
-                    number => format!("Slot {number}"),
-                };
+                let slot = saves::slot_name(&save.slot);
                 ui.label(RichText::new(&slot).strong().color(ACCENT));
                 ui.label(RichText::new(format!("Round {}", save.round)).size(17.0).strong());
                 ui.label(self.discovery.map_title(&save.map));
@@ -372,13 +390,15 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let delete = icon_button(ui, true, icons::DELETE, "Delete this saved game");
-                    if named(delete, &format!("Delete the saved game: {slot}")).clicked() {
+                    if named(delete, &format!("Delete the saved game: {slot}, round {}", save.round))
+                        .clicked()
+                    {
                         actions.push(Action::DeleteSave(save.slot.clone()));
                     }
                     let chosen = self.settings.continue_save == save.slot;
                     let label = if chosen { "Chosen" } else { "Continue" };
                     let take = button_if(ui, !chosen, icons::CONTINUE, label);
-                    if named(take, &format!("{label}: {slot}")).clicked() {
+                    if named(take, &format!("{label}: {slot}, round {}", save.round)).clicked() {
                         actions.push(Action::ContinueSave(save.slot.clone()));
                     }
                     muted(ui, &saves::age_text(save.when));
@@ -392,14 +412,18 @@ impl App {
     }
 
     fn presets_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        muted(ui, "A preset remembers the map, the rotation, the mods, the game rules and the cheats.");
+        muted(ui, PRESETS_HINT);
         ui.horizontal(|ui| {
             let name = egui::TextEdit::singleline(&mut self.preset_name)
-                .desired_width(260.0)
-                .hint_text(example("Name for the current choices"));
-            let name = named(ui.add(name), "Name for the new preset");
+                .desired_width(320.0)
+                .hint_text(example("Name for the current choices, or a code"));
+            let name = named(ui.add(name), "Name for the new preset, or a code of one");
             let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if button(ui, icons::SAVE, "Save as preset").clicked() || enter {
+            let (icon, label) = match presets::is_in(&self.preset_name) {
+                true => (icons::ADD, "Add this preset"),
+                false => (icons::SAVE, "Save as preset"),
+            };
+            if button(ui, icon, label).clicked() || enter {
                 actions.push(Action::SavePreset);
             }
         });
@@ -421,6 +445,10 @@ impl App {
                             let delete = icon_button(ui, true, icons::DELETE, "Delete this preset");
                             if named(delete, &format!("Delete the preset {name}")).clicked() {
                                 actions.push(Action::DeletePreset(name.clone()));
+                            }
+                            let copy = icon_button(ui, true, icons::COPY, COPY_PRESET_HINT);
+                            if named(copy, &format!("Copy the preset {name} as a code")).clicked() {
+                                actions.push(Action::CopyPreset(name.clone()));
                             }
                             let used = *preset == current;
                             let label = if used { "In use" } else { "Use" };

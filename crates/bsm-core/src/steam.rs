@@ -124,37 +124,45 @@ pub fn unfinished_app(libraries: &[PathBuf], app_id: u32) -> Option<PathBuf> {
     })
 }
 
-/// How far Steam is with the dedicated server tool.
+/// How far Steam is with something.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum ServerTool {
+pub enum Install {
     #[default]
     NotThere,
     Installing,
     Installed,
 }
 
-impl ServerTool {
-    pub fn find(libraries: &[PathBuf]) -> ServerTool {
-        // First, because the files of an unfinished install can be there already.
-        if unfinished_app(libraries, APP_BO3_SERVER).is_some() {
-            ServerTool::Installing
-        } else if find_steam_server(libraries).is_some() {
-            ServerTool::Installed
+impl Install {
+    /// The dedicated server tool.
+    pub fn of_the_server(libraries: &[PathBuf]) -> Install {
+        let found = find_steam_server(libraries);
+        // The files of an unfinished install can be there already. Another
+        // library can have a complete one.
+        let in_there = |dir: &PathBuf| found.as_ref().is_none_or(|found| norm(found).starts_with(&norm(dir)));
+        if unfinished_app(libraries, APP_BO3_SERVER).as_ref().is_some_and(in_there) {
+            Install::Installing
+        } else if found.is_some() {
+            Install::Installed
         } else {
-            ServerTool::NotThere
+            Install::NotThere
         }
     }
 
-    /// Asks Steam's own notes only, and no other drives: quick enough to be
-    /// repeated all the time.
-    pub fn look() -> ServerTool {
-        ServerTool::find(&libraries_from_roots(&steam_roots()))
+    pub fn of_the_game(libraries: &[PathBuf]) -> Install {
+        if unfinished_app(libraries, APP_BO3).is_some() {
+            Install::Installing
+        } else if find_game(libraries).is_some() {
+            Install::Installed
+        } else {
+            Install::NotThere
+        }
     }
+}
 
-    /// Steam has finished since the look before.
-    pub fn has_come(self, before: Option<ServerTool>) -> bool {
-        self == ServerTool::Installed && before.is_some_and(|before| before != self)
-    }
+/// The libraries that Steam's own notes name. Looks at no other drives.
+pub fn noted_libraries() -> Vec<PathBuf> {
+    libraries_from_roots(&steam_roots())
 }
 
 /// The Steam client is on this PC, and can be asked to install something.
@@ -267,7 +275,7 @@ mod tests {
 
     #[test]
     fn the_server_tool_comes_from_steam() {
-        use ServerTool::*;
+        use Install::*;
         let tmp = tempfile::tempdir().unwrap();
         mk_lib(tmp.path());
         let libs = [tmp.path().to_path_buf()];
@@ -276,22 +284,18 @@ mod tests {
             let text = format!("\"AppState\"\n{{\n\"StateFlags\" \"{flags}\"\n\"installdir\" \"Tool\"\n}}");
             fs::write(apps.join("appmanifest_545990.acf"), text).unwrap();
         };
-        assert_eq!(ServerTool::find(&libs), NotThere);
+        assert_eq!(Install::of_the_server(&libs), NotThere);
         note(1026);
-        assert_eq!(ServerTool::find(&libs), Installing);
+        assert_eq!(Install::of_the_server(&libs), Installing);
         // Steam moves the files into place before it is done with them.
         let folder = apps.join("common").join("Tool").join(SERVER_SUBDIR);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(SERVER_EXE), b"x").unwrap();
-        assert_eq!(ServerTool::find(&libs), Installing);
+        assert_eq!(Install::of_the_server(&libs), Installing);
         note(4);
-        assert_eq!(ServerTool::find(&libs), Installed);
+        assert_eq!(Install::of_the_server(&libs), Installed);
 
-        assert!(Installed.has_come(Some(Installing)));
-        assert!(Installed.has_come(Some(NotThere)), "between two looks");
-        assert!(!Installed.has_come(Some(Installed)), "said already");
-        assert!(!Installed.has_come(None), "it was there before this window");
-        assert!(!Installing.has_come(Some(NotThere)));
+        assert_eq!(Install::of_the_game(&libs), NotThere, "that is another one");
     }
 
     #[test]

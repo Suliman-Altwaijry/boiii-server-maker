@@ -33,7 +33,7 @@ pub const BOX_CONTENTS: [Choice; 4] = [
 ];
 
 /// Every rule by its name in the settings file, for `bsm rules`.
-pub const HELP: [(&str, &str); 15] = [
+pub const HELP: [(&str, &str); 18] = [
     ("weapon_set", "weapons every player gets"),
     ("set_upgraded", "the weapons of the set are Pack-a-Punched"),
     ("box_contents", "what comes out of the mystery box"),
@@ -45,7 +45,10 @@ pub const HELP: [(&str, &str); 15] = [
     ("counter", "show how many zombies are left"),
     ("join_at_once", "who joins a running game plays at once"),
     ("catch_up", "who joins later gets points for the rounds missed"),
+    ("give_back", "who drops out and joins again gets back points, weapons and perks"),
     ("chat_commands", "chat commands for players (!help)"),
+    ("map_vote", "players choose the next map together (!map)"),
+    ("kick_vote", "players can vote somebody out (!kick NAME)"),
     ("fresh_game", "start over when everybody has left"),
     ("afk_minutes", "remove players who do nothing for that long (0 = never)"),
     ("welcome", "text for players who join"),
@@ -79,8 +82,15 @@ pub struct Rules {
     pub join_at_once: bool,
     /// Who joins later gets points for the rounds missed.
     pub catch_up: bool,
+    /// Who drops out and joins again gets back what they had. The menu's script
+    /// does it: it can do the same for saved games.
+    pub give_back: bool,
     /// Chat commands for players: `!help`, `!round`, `!give`, `!stuck` and others.
     pub chat_commands: bool,
+    /// Players vote for the next map in the chat: `!map`.
+    pub map_vote: bool,
+    /// Players can vote somebody out in the chat: `!kick`.
+    pub kick_vote: bool,
     /// Start over in round 1 when everybody has left.
     pub fresh_game: bool,
     /// Remove players who do nothing for that many minutes. 0 = never.
@@ -90,9 +100,14 @@ pub struct Rules {
 }
 
 impl Rules {
-    /// True if the rules script has anything to do.
+    /// True if it is not the normal game.
     pub fn any(&self) -> bool {
         *self != Rules::default()
+    }
+
+    /// True if the rules script has anything to do.
+    pub fn need_the_script(&self) -> bool {
+        Rules { give_back: false, ..self.clone() }.any()
     }
 
     pub fn sanitize(&mut self) {
@@ -149,10 +164,9 @@ impl Rules {
         };
         let value = value.trim();
         *place = match place {
-            Value::Bool(_) => match value.to_lowercase().as_str() {
-                "on" | "1" | "true" | "yes" => true.into(),
-                "off" | "0" | "false" | "no" => false.into(),
-                _ => return Err(Error::Other(format!("{name} is on or off."))),
+            Value::Bool(_) => match on_or_off(value) {
+                Some(on) => on.into(),
+                None => return Err(Error::Other(format!("{name} is on or off."))),
             },
             Value::Number(_) => match value.parse::<u16>() {
                 Ok(number) => number.into(),
@@ -194,6 +208,8 @@ impl Rules {
             ("bsm_join_at_once", on(self.join_at_once)),
             ("bsm_catch_up", on(self.catch_up)),
             ("bsm_chat", on(self.chat_commands)),
+            ("bsm_map_vote", on(self.map_vote)),
+            ("bsm_kick_vote", on(self.kick_vote)),
             ("bsm_fresh_game", on(self.fresh_game)),
             ("bsm_afk_minutes", self.afk_minutes.to_string()),
             ("bsm_welcome", self.welcome.clone()),
@@ -230,7 +246,10 @@ impl Rules {
             (self.counter, "zombie counter"),
             (self.join_at_once, "join at once"),
             (self.catch_up, "points for late joiners"),
+            (self.give_back, "things back after dropping out"),
             (self.chat_commands, "chat commands"),
+            (self.map_vote, "players vote for the map"),
+            (self.kick_vote, "players can vote somebody out"),
             (self.fresh_game, "new game when empty"),
             (!self.welcome.is_empty(), "welcome text"),
         ] {
@@ -248,6 +267,15 @@ impl Rules {
     }
 }
 
+/// What somebody means who types `on`, `no` or `1`.
+pub fn on_or_off(value: &str) -> Option<bool> {
+    match value.to_lowercase().as_str() {
+        "on" | "1" | "true" | "yes" => Some(true),
+        "off" | "0" | "false" | "no" => Some(false),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,8 +288,10 @@ mod tests {
         assert!(!rules.any() && rules.summary().is_empty());
         rules.sanitize();
         assert!(!rules.any());
-        rules.counter = true;
-        assert!(rules.any());
+        rules.give_back = true;
+        assert!(rules.any() && !rules.need_the_script(), "that is in the menu's script");
+        rules = Rules { counter: true, ..Rules::default() };
+        assert!(rules.any() && rules.need_the_script());
         assert_eq!(rules.summary(), ["zombie counter"]);
     }
 
@@ -297,7 +327,7 @@ mod tests {
             assert!(SCRIPT.contains(&format!("//   {dvar} ")), "{dvar} is not explained");
             count += 1;
         }
-        assert_eq!(count, 15);
+        assert_eq!(count, 17);
         // Somebody could edit the settings file by hand.
         let bad = Rules { welcome: "x\" ; quit".into(), ..Rules::default() };
         assert!(bad.config_lines().is_err());

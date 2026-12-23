@@ -1,8 +1,10 @@
 //! Scores tab: the best finished games, and the players in all of them.
 
+use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::autopilot;
 use bsm_core::scores::{self, Game};
 use eframe::egui::{self, Color32, RichText};
 
@@ -18,7 +20,9 @@ pub(crate) enum Scores {
 /// The scoreboard shows at most this many games.
 const SHOWN_GAMES: usize = 50;
 
-const RECORD_HINT: &str = "When a game ends, the round reached and each player's kills and points are saved.";
+const RECORD_HINT: &str =
+    "When a game ends, the round reached and each player's kills and points are saved. \
+     Who gets further on a map than anybody before is told so in the game.";
 
 const NO_GAMES_YET: &str = "No finished games yet. A game is recorded when it ends (everyone is down), \
     while this program or the server keeps running.";
@@ -26,7 +30,8 @@ const NO_GAMES_YET: &str = "No finished games yet. A game is recorded when it en
 const SHOWN_VISITS: usize = 30;
 const NO_VISITS_YET: &str =
     "Nobody yet. Whoever plays on your server is listed here, also while this window is closed.";
-const VISITS_HINT: &str = "The last 30 days. Only this PC keeps the list.";
+const VISITS_HINT: &str = "The last 30 days. Only this PC keeps the list. Somebody can be banned here \
+    after they have left, too.";
 
 fn medal(rank: usize) -> Color32 {
     match rank {
@@ -60,7 +65,7 @@ fn grouped(number: u64) -> String {
 }
 
 impl App {
-    pub(crate) fn scores_page(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn scores_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let shown = self.scores_shown;
         let mut picked = shown;
         let title = match shown {
@@ -79,7 +84,7 @@ impl App {
             },
             |ui| {
                 if shown == Scores::Visits {
-                    self.visits_table(ui);
+                    self.visits_table(ui, actions);
                     return;
                 }
                 switch_row(ui, &mut self.settings.scoreboard, "Record finished games", RECORD_HINT);
@@ -99,17 +104,18 @@ impl App {
         self.scores_shown = picked;
     }
 
-    fn visits_table(&self, ui: &mut egui::Ui) {
+    fn visits_table(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         if self.visits.is_empty() {
             muted(ui, NO_VISITS_YET);
             return;
         }
         muted(ui, VISITS_HINT);
         inset(ui, |ui| {
-            egui::Grid::new("visits").num_columns(2).spacing([24.0, 9.0]).show(ui, |ui| {
+            egui::Grid::new("visits").num_columns(3).spacing([24.0, 9.0]).show(ui, |ui| {
                 for visit in self.visits.iter().rev().take(SHOWN_VISITS) {
                     ui.label(RichText::new(&visit.name).strong());
                     muted(ui, &visit.when());
+                    self.ban_or_allow(ui, visit, actions);
                     ui.end_row();
                 }
             });
@@ -145,17 +151,21 @@ impl App {
                 ui.label(RichText::new(format!("Round {}", game.round)).size(18.0).strong());
                 ui.label(RichText::new(self.discovery.map_title(&game.map)).size(15.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    muted(ui, &scores::date_text(game.when));
+                    muted(ui, &autopilot::day(game.when));
                 });
             });
             let grid = egui::Grid::new(("game", rank)).num_columns(5).spacing([22.0, 3.0]);
             grid.min_col_width(70.0).show(ui, |ui| {
-                for p in &game.players {
+                let counted = |number: u32, what: &str| match number {
+                    1 => scores::counted(1, what),
+                    more => format!("{} {what}s", grouped(more.into())),
+                };
+                for p in game.ranked() {
                     ui.label(RichText::new(&p.name).strong());
-                    muted(ui, &format!("{} kills", grouped(p.kills.into())));
-                    muted(ui, &format!("{} headshots", grouped(p.headshots.into())));
-                    muted(ui, &format!("{} points", grouped(p.points.into())));
-                    muted(ui, &format!("{} downs", p.downs));
+                    muted(ui, &counted(p.kills, "kill"));
+                    muted(ui, &counted(p.headshots, "headshot"));
+                    muted(ui, &counted(p.points, "point"));
+                    muted(ui, &counted(p.downs, "down"));
                     ui.end_row();
                 }
             });

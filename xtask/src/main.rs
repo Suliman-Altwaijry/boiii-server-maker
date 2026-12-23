@@ -1,6 +1,7 @@
 //! Build helper.
 //!
 //! `cargo xtask version 0.52.0` gives the next release its number.
+//! `cargo xtask audit` says whether a package in it has a known security hole.
 //! `cargo xtask notes` prints what is new in it, for GitHub.
 //! `cargo xtask package` builds the release programs and produces, in `dist\`:
 //!
@@ -11,6 +12,7 @@
 //! The installer contains only this project's own programs and a readme.
 //! No game files, no BOIII client.
 
+mod audit;
 mod licenses;
 mod release;
 
@@ -34,14 +36,17 @@ fn main() {
     let word = std::env::args().nth(2);
     // For `package`: the file name of the installer inside dist\.
     let output = word.clone().unwrap_or_else(|| OUTPUT.to_string());
-    let result = match task.as_str() {
-        "package" if !output.contains(['/', '\\']) && output.to_lowercase().ends_with(".exe") => {
-            package(&output)
-        }
-        "notes" => release::notes(&workspace_root()).map(|notes| print!("{notes}")),
-        "version" => release::set_version(&workspace_root(), &word.unwrap_or_default()),
-        _ => Err("usage: cargo xtask package [InstallerFileName.exe] | version NUMBER | notes".to_string()),
-    };
+    let result =
+        match task.as_str() {
+            "package" if !output.contains(['/', '\\']) && output.to_lowercase().ends_with(".exe") => {
+                package(&output)
+            }
+            "audit" => audit::run(&workspace_root()),
+            "notes" => release::notes(&workspace_root()).map(|notes| print!("{notes}")),
+            "version" => release::set_version(&workspace_root(), &word.unwrap_or_default()),
+            _ => Err("usage: cargo xtask package [InstallerFileName.exe] | version NUMBER | audit | notes"
+                .to_string()),
+        };
     if let Err(e) = result {
         eprintln!("error: {e}");
         std::process::exit(1);

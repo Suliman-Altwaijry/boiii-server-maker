@@ -26,7 +26,15 @@ pub fn local_app_data() -> PathBuf {
 /// 2. `<program folder>\data` if a file named `portable.txt` sits next to the
 ///    program: the whole folder can then be moved or carried on a USB drive.
 /// 3. `%LOCALAPPDATA%\BoiiiServerMaker` otherwise.
+///
+/// Each further server on this PC has a folder below it, see [`crate::servers`].
 pub fn data_dir() -> PathBuf {
+    let first = first_data_dir();
+    crate::servers::data_dir_below(&first).unwrap_or(first)
+}
+
+/// The same for the first server, whichever one this program is for.
+pub fn first_data_dir() -> PathBuf {
     if let Some(v) = env::var_os("BSM_DATA_DIR") {
         if !v.is_empty() {
             return PathBuf::from(v);

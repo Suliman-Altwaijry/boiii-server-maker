@@ -22,10 +22,11 @@ How to use it
 2. On the Host page press "Choose another map" and click a picture.
 3. Press "Start server". The first time this also sets everything up; the
    header then shows Starting and, after up to a minute, Running.
-   If it says the server files are missing, the Setup page opens: press
-   "Install through Steam" (easiest) and leave the window open. It lights up
-   in the taskbar when Steam has finished, and offers to go on from there.
-   Without the Steam client use "Download with
+   If something is still missing, the Setup page opens with the next step
+   and its button: the game, its Zombies files or the free server files.
+   Leave the window open. It lights up in the taskbar when Steam has
+   finished, and offers to go on when everything is there.
+   Without the Steam client, get the server files with "Download with
    steamcmd": type your Steam login name in the box first; the password is
    typed in steamcmd's own window, never in this program. With the Steam
    mobile app, approve the sign-in on your phone straight away; if it times
@@ -83,22 +84,29 @@ If it says the server is not open to the internet yet:
   there by hand, switch on "I opened the port myself" (Friends page) and
   press "Go public" again.
 - "Your provider shares one address" (common on 4G/5G): no program can open
-  a port then. Use a free UDP tunnel such as playit.gg (Friends page), or
-  Radmin VPN with friends you know.
+  a port then. Use a free UDP tunnel such as playit.gg: "Go public through
+  a tunnel" (Friends page, or: bsm tunnel) shows how in three steps, and
+  you are told when it does not lead to the server. Or use
+  Radmin VPN, Hamachi or ZeroTier with friends you know: with one of them
+  running, the invite has your address there.
 
 A public server is in BOIII's server list, where everybody in the game can
 find it. "Show in BOIII's server list" (Friends page) keeps it out. A server
 that is not public, or that uses a tunnel, is never in the list.
 
 Strangers can join a public server without a password. Set a password, or
-leave the mod menu off: with the menu on and "Only for" empty, everyone can
-use every cheat, and a name on the list can be copied by a stranger.
+choose who may open the mod menu: at first, everyone can use every cheat.
+See "Who can open it" below. If the password goes away while the server is
+public, a yellow notice says so, and "Set a password" puts one into the
+running game.
 
 Somebody misbehaves? While the server runs, the Host page lists the players:
 "Kick" removes one, "Ban" also removes them whenever they come back ("Allow
-again" undoes it). Below the list you can send a message to everybody in the
-game. Someone determined can return as a new player, so a password is the way
-to keep strangers out for good.
+again" undoes it). Somebody who has just left has a ban button there, too,
+and the Scores page has one for everybody of the last 30 days ("Who was
+here"). Below the list you can send a message to everybody in the game.
+Someone determined can return as a new player, so a password is the way to
+keep strangers out for good.
 
 The firewall rule stays after "Stop server". To remove it: Windows Security >
 Firewall > Advanced settings > Inbound Rules > "Boiii Server Maker".
@@ -108,32 +116,58 @@ The pages
 Host        Who is in the game (while the server runs), the map, server name,
             password, room for players, port, the map rotation, saved games
             and presets. A preset remembers the map, the rotation, the mods,
-            the game rules and the cheats.
+            the game rules and the cheats. Copied as a code, it is one line
+            of text for another server, another PC or a friend, who pastes it
+            into the field for the name of a preset.
 Game rules  Weapon sets, the mystery box, the start round, chat commands and
             more. Everything here works without a mod for the players.
 Mods        Script mods for the server, and one Workshop mod.
 Mod menu    The menu in the game, and cheats that apply to every player.
 Friends     The invite, a message for friends who have never joined, "Go
             public", "Check network" (which changes nothing), the addresses
-            of this PC, and a tunnel address (Playit) for invites.
-Automation  Daily restart, stop when empty, messages in the game, Discord.
+            of this PC, and the way through a tunnel (4G/5G).
+Automation  Opening hours, event hours (such as double points every weekend),
+            daily restart, a preset for each day, stop when empty, messages
+            in the game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
-Setup       The checklist, Run setup, Repair files, getting the server files,
-            and the folders.
+            Who gets further on a map than anybody before is told so in the
+            game: "New record!" !round in the chat shows the record.
+Setup       What to do next on a new PC, the checklist, Run setup, Repair
+            files, getting the server files, and the folders.
 Log         What the program did, and a line for commands to the server.
             "Copy problem report" puts what a helper needs to know on the
-            clipboard, without passwords, account names and internet
-            addresses.
+            clipboard, without passwords, account names, internet
+            addresses and the names of players.
 
 Keys: Ctrl+1 to Ctrl+9 open the pages, F5 looks for new maps and mods. The
 Tab key reaches every button. Screen readers such as Narrator work too.
-When a change needs a restart of the server, the window says so and has a
-button for it.
+"Test the running server" on the Setup page asks the server that runs, in
+ten seconds: do changes reach the game at once, do the scripts run, can
+games be saved, are players known by their id? Best with you in the game.
+
+A change made while the server runs: "Use now" puts the name, the password,
+the start options and the game rules into the running game, and nobody is
+dropped. For the rest, such as another map, there is "Restart now". The Setup
+page lists the last changes with "Undo" next to each, which sets back only
+that one.
+
+A new PC, or Windows installed again? "Save a backup" on the Setup page puts
+your settings, presets, scores, saved games, bans and script mods into one
+file, and "Restore a backup" takes them back. The game and the server files
+come from Steam. Your server's password is in the file: keep it to yourself.
+With several servers, the backup of the first one has all of them in it.
+
+Several servers on one PC, for example one with mods and one without: write a
+name into "Several servers on this PC" on the Setup page and press "Add
+server". It begins with your settings and has its own port, scores, saved
+games and window; the list at the top left goes from one to the other. They
+can run at the same time and share the files of the game.
 
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions
 with plain Windows controls. Game rules and script mods you have chosen stay
-on there; "bsm rules" and "bsm scripts" change them.
+on there; "bsm rules" and "bsm scripts" change them. "bsm automation" is the
+Automation page.
 
 Shortcut: "BoiiiServerMaker.exe --do start" opens the window and starts the
 server straight away. "--do public" goes public.
@@ -190,23 +224,60 @@ Mystery box   Every gun, only the weapon set, or only wonder weapons; for 10
               points; never moving; with Pack-a-Punched weapons.
 Game          Start in a later round, a counter of the zombies left, no limit
               for perks, joining a running game at once, and points for
-              players who come late.
+              players who come late. "Give back what they had": who drops out
+              and joins again has their points, weapons and perks.
 Players       A welcome text; chat commands (!help, !round, !stats, !players,
               !give NAME POINTS, !stuck); a new game when everybody has left;
-              removing players who do nothing for some minutes.
+              removing players who do nothing for some minutes; and a vote
+              for the next map: !map shows the maps, !map 3 votes for one.
+              Players can also vote a troublemaker out, if you allow it:
+              !kick NAME. More than half of the others have to agree, and
+              who has to go stays out for half an hour.
+              When more than half agree, the game ends and that map comes
+              next. The maps are those of your rotation, or without one all
+              maps of the game on this PC. Whoever does not have a map's
+              add-on (DLC) cannot stay when it comes.
 
 Automation
 ----------
 These work while the window is open, and in the background when you close it
 and keep the server running.
 
+Event hours         On the days you choose, everybody gets double points, a
+                    mystery box for 10 points, or no perk limit. Nobody is
+                    dropped when it begins and ends, and players are told.
+Opening hours       The server opens by itself on the days you choose, for
+                    example from 18:00 to 23:30, and public if it was
+                    public the last time. At closing time a game can be
+                    finished: the server stops once nobody is playing. You
+                    can close the window: an icon near the clock waits for
+                    the opening. A sleeping PC is woken up for it, if
+                    Windows allows that (Power Options > "Allow wake
+                    timers"). A PC that is switched off stays off. If you
+                    start or stop the server yourself, that counts until
+                    the next opening or closing time.
 Restart every day   At the hour you choose, as soon as nobody is playing.
+A preset for        The server turns to the preset of the day by itself: its
+each day            map, mods, rules and cheats. That happens at the daily
+                    restart or when it opens, so one of the two must be on.
 Stop when empty     After the minutes you choose. Closes the router's port.
 Tell me when        A notification from the icon near the clock, unless
 somebody joins      you look at the window. Windows must have them on.
+The server goes     When the game you play here keeps the PC busy, the server
+first               still gets its turn at once, so your friends do not lag.
 Messages            One per line; they take turns while somebody plays.
+Your phone          A page for your phone, while the PC shows the game: who is
+                    playing, why it lags, a message, remove a player, another
+                    map, restart, stop and start. Scan the code with the
+                    phone's camera. It works in your home network only and
+                    opens nothing on the router; Windows asks once about its
+                    firewall. Whoever has the link and is in your network can
+                    do the same. "New link" makes the old one worthless. When
+                    you close the window, an icon near the clock waits for
+                    your phone.
 Discord             One message in a channel that always shows whether the
-                    server is online, the map and the players. In Discord:
+                    server is online, the map, the players, the record on
+                    the map and the last game. In Discord:
                     Edit Channel > Integrations > Webhooks > New Webhook >
                     Copy Webhook URL, and paste it on the page. How to join
                     is only shown if you switch it on: everybody in the
@@ -217,7 +288,9 @@ Discord             One message in a channel that always shows whether the
 Saving a game
 -------------
 In the game, open the mod menu > Save / Load and save to slot 1, 2 or 3.
-Or switch on "Autosave every round" on the Host page (slot "auto").
+Or switch on "Autosave every round" on the Host page. A new game does not
+overwrite the autosave of the one before: those of the last three games stay
+as "Earlier game", if they got beyond round 4.
 A save keeps the round, the power, and each player's points, weapons
 (with ammo, Pack-a-Punch and attachments) and perks. Doors, buildables,
 gobblegums and easter-egg progress are not saved.
@@ -225,7 +298,8 @@ gobblegums and easter-egg progress are not saved.
 To continue later, even after closing the server: on the Host page, under
 "Saved games", press Continue next to the save, then start the server.
 It loads as soon as the first player is in. Players get their things back
-by name, so everyone should use the same name as when the game was saved.
+by the id of their game, also with a new name. (Saves from an older version
+go by the name.)
 You can also load a slot at any time from the mod menu (same map only).
 
 Map rotation
@@ -239,6 +313,8 @@ restarting the server on the next one a few seconds after the game ends
 (the game itself crashes when it leaves a workshop map). Players are
 dropped at the change and rejoin with the same invite.
 From a terminal, "bsm next" does the same change by hand.
+Every start and restart begins with the first map. You can change the
+rotation while the server runs: it goes on behind the map being played.
 
 Mod menu
 --------
@@ -284,8 +360,12 @@ Fly: switch it on, then hold SPRINT to move where you look. Fly and
 "Teleport to crosshair" can take you outside the map; the game normally
 kills players there, so both switch that off for you until you respawn.
 
-"Only for" limits the menu to the names you list (comma separated).
-Leave it empty and every player on the server can open it.
+Who can open it: everybody, or only people you choose. Press the key next to a
+player in the Players list (Host page), or pick them on the Mod menu page from
+those who have played here. They are known by the id of their game, so nobody
+gets in with a copied name. It counts at once, also while the server runs. A
+name that you type goes by the name only, and anybody can take that.
+Also: bsm trust NAME, bsm distrust NAME, bsm trust everybody
 
 The switches under "For every player, from the start" work without the
 menu: god mode, infinite ammo, all perks, insta-kill, double points, keep
@@ -310,14 +390,24 @@ folder with the right size but damaged content. Stop the server and press
 file with the Steam install and the game and replaces the damaged ones.
 Your own settings, logs and player data are left alone.
 
+If the server folder is on the same drive as the game, nothing is copied: the
+server uses the files that Steam has, and they take no extra room. Removing
+the server folder leaves the game alone. But do not write over a game file in
+the server folder by hand, because that changes it for the game, too. If the
+server still has copies from an earlier version, the Setup page ("Folders")
+shows how much room you can free, with a button. "Share the game's files"
+there switches the sharing off; "Repair files" then makes copies again.
+
 New versions of this program
 ----------------------------
 Once a day the window asks GitHub for the number of the newest version. If
-yours is older, a button below the menu opens the page with it. Nothing is
-installed by itself: run the new installer. It finds the folder that the old
-version is in; choose another one to move the program. Your settings stay, and
-a server that is running goes on. For the portable version, stop the server,
-close the window and unpack the new zip over the old files.
+yours is older, a button below the menu says so. Press it to install the new
+version (also: bsm update install); nothing is installed without you. The app
+closes for a moment and opens again. Your settings stay, and a server that is
+running goes on. The file comes from the release page of this project and is
+run only if its checksum is the one that GitHub names.
+For the portable version the button opens the page: stop the server, close the
+window and unpack the new zip over the old files.
 Setup > New versions of this app has the switch, and "Look now".
 
 New versions of BOIII
@@ -340,10 +430,10 @@ afterwards. The antivirus program can stay on.
 
 The icon near the clock
 -----------------------
-While the server runs, with or without a window, the program's icon is near
-the clock, perhaps behind the small arrow there. It names the map and the number
-of players. A click opens the window; a right-click offers "Copy invite" and
-"Stop server".
+While the server runs, with or without a window, the program's icon is near the
+clock, perhaps behind the small arrow there. It names the map and the number of
+players. A click opens the window; a right-click offers "Copy invite" and "Stop
+server".
 
 Who was here
 ------------
@@ -388,13 +478,23 @@ bsm.exe does the same from a terminal:
     bsm autostart on
     bsm log --follow
     bsm update
+    bsm test        (is everything well in the running server?)
+    bsm lag         (why does it lag? run it while it does)
     bsm report
     bsm players
     bsm kick 2
     bsm say Restart in five minutes
     bsm rules weapon_set=gungame counter=on
     bsm scripts add mymod.zip
+    bsm automation restart=5 stop_when_empty=60
+    bsm automation open=18:00-23:30 open_days=mon-fri
+    bsm automation event=18:00-24:00 event_days=fri-sun event_gives=points,box
+    bsm changes undo 1
+    bsm backup D:\
+    bsm servers add Modded       (another server on this PC)
+    bsm start --server Modded    (any command can be for that one)
     bsm play
+    bsm restart     (a public server stays public)
     bsm stop
     bsm join
     bsm help
@@ -427,10 +527,12 @@ Nothing in it depends on where it is.
 
 Updating
 --------
-Run the new BoiiiServerMakerSetup.exe. The program may stay open: setup closes
-it and opens the new version. A server that is running keeps running, and your
-settings, server folder and scores are kept. If a file cannot be replaced, the
-old version stays complete.
+Press the button that says a newer version is out: see "New versions of this
+program" above. Or run the new BoiiiServerMakerSetup.exe yourself; there you
+can also choose another folder, to move the program. The program may stay
+open: setup closes it and opens the new version. A server that is running
+keeps running, and your settings, server folder and scores are kept. If a file
+cannot be replaced, the old version stays complete.
 
 Removing it
 -----------

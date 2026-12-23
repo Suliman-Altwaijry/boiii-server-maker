@@ -6,7 +6,8 @@ use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::joining;
 use bsm_core::net::{self, Addr, AddrKind};
-use bsm_core::netcheck::{self, Level};
+use bsm_core::netcheck;
+use bsm_core::{reached, tunnel};
 use eframe::egui::{self, RichText};
 
 const PUBLIC_HINT: &str =
@@ -16,9 +17,12 @@ const PUBLIC_HINT: &str =
 const LOOKED_AFTER_HINT: &str = "This program keeps the PC awake and the port open, and starts the server \
     again after a crash. You can close the window: it asks, and goes on in the background.";
 
-const TUNNEL_HINT: &str = "For friends over the internet when your provider shares one public address \
-    (4G/5G) and you do not use a VPN: a free UDP tunnel such as playit.gg, pointing to 127.0.0.1 and \
-    your server port.";
+const TUNNEL_HINT: &str =
+    "For when \"Go public\" finds no way in, as on 4G/5G, where the provider shares one \
+    public address. Friends then come in through another computer on the internet, and your router has \
+    nothing to do with it. playit.gg is one such service, and its address stays the same.";
+
+const TUNNEL_TITLE: &str = "Go public through a tunnel";
 
 const NET_CHECK_HINT: &str =
     "Looks at the firewall, your public address and the BOIII server list. Changes nothing.";
@@ -35,30 +39,27 @@ const MESSAGE_HINT: &str = "For somebody who has never joined: what they need, w
     the mod, and the command.";
 
 /// Who can use a connect command for this kind of address.
-fn address_note(kind: AddrKind) -> &'static str {
+fn address_note(kind: AddrKind) -> String {
     match kind {
-        AddrKind::Lan => "same home network",
-        AddrKind::Radmin => "friends in your Radmin VPN network",
-        AddrKind::SharedNat => "shared or VPN address",
-        AddrKind::Public => "public address of this PC",
-    }
-}
-
-fn level_badge(level: Level) -> (char, egui::Color32, &'static str) {
-    match level {
-        Level::Good => (icons::DONE, GOOD, "Good"),
-        Level::Warn => (icons::WARNING, WARN, "Warning"),
-        Level::Info => (icons::INFO, MUTED, "Info"),
+        AddrKind::Lan => "same home network".into(),
+        AddrKind::Together(vpn) => format!("friends in your {} network", vpn.name()),
+        AddrKind::Vpn => "address in a VPN, or shared by your provider".into(),
+        AddrKind::Public => "public address of this PC".into(),
     }
 }
 
 impl App {
     pub(crate) fn friends_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        if self.no_way_in {
+            card(ui, icons::TUNNEL, TUNNEL_TITLE, |ui| self.tunnel_card(ui, actions));
+        }
         card(ui, icons::MAIL, "Invite", |ui| self.invite_card(ui, actions));
         card(ui, icons::PUBLIC, "Play over the internet", |ui| self.public_card(ui, actions));
         card(ui, icons::NETWORK, "Can friends reach me?", |ui| self.net_check_card(ui, actions));
         card(ui, icons::PERSON, "A friend cannot get in?", |ui| self.cannot_join_card(ui));
-        card(ui, icons::TUNNEL, "Tunnel address (Playit)", |ui| self.tunnel_card(ui, actions));
+        if !self.no_way_in {
+            card(ui, icons::TUNNEL, TUNNEL_TITLE, |ui| self.tunnel_card(ui, actions));
+        }
     }
 
     fn public_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -88,7 +89,19 @@ impl App {
             }
             return;
         };
-        icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        if self.tunnel.as_ref().is_some_and(|found| !found.works()) {
+            let text = format!("Your tunnel {} does not lead to the server", open.address);
+            icon_label(ui, icons::WARNING, &text, 15.0, WARN);
+        } else {
+            icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        }
+        match self.reached {
+            Some(when) => {
+                icon_label(ui, icons::DONE, &reached::proof(when), 15.0, GOOD);
+            }
+            None if open.is_direct() => muted(ui, reached::NOT_YET),
+            None => {}
+        }
         muted(ui, LOOKED_AFTER_HINT);
         ui.add_space(4.0);
         if button_if(ui, idle, icons::PUBLIC_OFF, "Close to the internet").clicked() {
@@ -139,7 +152,8 @@ impl App {
         ui.add_space(6.0);
         let port = self.server_port();
         let invite = self.invite();
-        let command_for = |a: &Addr| net::connect_command(&a.ip.to_string(), port, &self.settings.password);
+        let password = self.met().password;
+        let command_for = |a: &Addr| net::connect_command(&a.ip.to_string(), port, &password);
         let others: Vec<_> = self.addresses.iter().map(|a| (a, command_for(a))).collect();
         let others: Vec<_> = others.into_iter().filter(|(_, command)| *command != invite).collect();
         if !others.is_empty() {
@@ -153,7 +167,7 @@ impl App {
                     actions.push(Action::Copy(command.clone(), "Command"));
                 }
                 ui.label(RichText::new(command).monospace());
-                muted(ui, address_note(address.kind));
+                muted(ui, &address_note(address.kind));
             });
         }
     }
@@ -162,7 +176,8 @@ impl App {
         muted(ui, CANNOT_JOIN_HINT);
         ui.add_space(4.0);
         let needed = self.needed_by_players();
-        for obstacle in joining::obstacles(&self.settings, self.server_port(), self.reach(), &needed) {
+        let (proof, port) = (self.proof(), self.server_port());
+        for obstacle in joining::obstacles(&self.met(), port, self.reach(), proof.as_deref(), &needed) {
             let seen = RichText::new(obstacle.seen).size(14.5).color(INK);
             egui::CollapsingHeader::new(seen)
                 .id_salt(obstacle.seen)
@@ -172,30 +187,70 @@ impl App {
 
     fn tunnel_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         muted(ui, TUNNEL_HINT);
+        ui.add_space(4.0);
+        // Stays as it is while the address is being typed.
+        egui::CollapsingHeader::new(RichText::new("How to get one").size(14.5).color(INK))
+            .default_open(self.settings.tunnel_address().is_none())
+            .show(ui, |ui| self.tunnel_steps(ui, actions));
+        let mut use_tunnel = self.settings.use_playit;
         ui.horizontal(|ui| {
             let address = egui::TextEdit::singleline(&mut self.settings.playit_address)
                 .desired_width(300.0)
                 .hint_text(example("name.joinmc.link:12345"));
-            named(ui.add(address), "Address of the playit.gg tunnel");
+            let address = named(ui.add(address), "Address of your tunnel");
             let valid = netcheck::normalize_tunnel(&self.settings.playit_address).is_some();
+            if address.changed() && valid {
+                use_tunnel = true;
+            }
             if !self.settings.playit_address.trim().is_empty() && !valid {
                 ui.label(RichText::new("Needs the form host:port").color(WARN));
             }
-            if button(ui, icons::OPEN, "Open playit.gg").clicked() {
-                actions.push(Action::OpenUrl("https://playit.gg".into()));
-            }
         });
 
-        let mut use_tunnel = self.settings.use_playit;
         switch_row(
             ui,
             &mut use_tunnel,
             "Use the tunnel address in invites",
-            "Keep the tunnel program running while you host.",
+            "Keep the tunnel's program running while you host.",
         );
+        if let Some(found) = &self.tunnel {
+            let (icon, color) = if found.works() { (icons::DONE, GOOD) } else { (icons::WARNING, WARN) };
+            ui.horizontal_top(|ui| {
+                icon_label(ui, icon, "", 15.0, color);
+                let text = RichText::new(found.describe(self.server_port())).color(color).size(14.5);
+                ui.add(egui::Label::new(text).wrap());
+            });
+        }
         // A half-typed address is never used in invites.
         let valid = netcheck::normalize_tunnel(&self.settings.playit_address).is_some();
         self.settings.use_playit = use_tunnel && valid;
+        if self.settings.use_playit && self.open_to_internet().is_none() {
+            ui.add_space(4.0);
+            let idle = self.busy.is_none();
+            if big_button(ui, icons::PUBLIC, "Go public through it", ACCENT_BUTTON, idle).clicked() {
+                actions.push(Action::GoPublic);
+            }
+        }
+    }
+
+    fn tunnel_steps(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let say = |ui: &mut egui::Ui, number: u8, text: &str| {
+            let text = RichText::new(format!("{number}.  {text}")).size(14.5);
+            ui.add(egui::Label::new(text).wrap());
+        };
+        let mut row = |number, text: &str, icon, label, page: &str| {
+            let press = |ui: &mut egui::Ui| {
+                if button(ui, icon, label).clicked() {
+                    actions.push(Action::OpenUrl(page.into()));
+                }
+            };
+            split(ui, press, |ui| say(ui, number, text));
+        };
+        let [program, tunnel] = tunnel::steps(self.server_port());
+        row(1, &program, icons::DOWNLOAD, "Get playit", tunnel::PROGRAM_PAGE);
+        row(2, &tunnel, icons::OPEN, "Open its website", tunnel::TUNNELS_PAGE);
+        ui.add_space(4.0);
+        say(ui, 3, "Copy the tunnel's address there, and paste it into the box below.");
     }
 
     fn net_check_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
@@ -213,13 +268,7 @@ impl App {
 
         let Some(findings) = &self.net_findings else { return };
         ui.add_space(4.0);
-        for (level, text) in findings {
-            ui.horizontal_top(|ui| {
-                let (icon, color, words) = level_badge(*level);
-                named(icon_label(ui, icon, "", 15.0, color), words);
-                ui.add(egui::Label::new(RichText::new(text).size(14.5)).wrap());
-            });
-        }
+        findings_list(ui, findings);
         // While the server runs, a notice at the top has the button.
         if self.kept_out && !self.running() {
             self.let_friends_in_button(ui, actions);

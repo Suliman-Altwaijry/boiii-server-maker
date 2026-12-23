@@ -8,6 +8,7 @@ pub struct RunInfo {
     pub created: u64,
     pub exe: PathBuf,
     pub port: u16,
+    /// The map that is played (see [`note_map`]).
     pub map: String,
     pub log: PathBuf,
     /// Password of the remote console. Empty: started by an older version.
@@ -16,17 +17,34 @@ pub struct RunInfo {
     /// It tells BOIII's server list about itself. Older versions always did.
     #[serde(default = "yes")]
     pub announced: bool,
+    /// What it knows about who may open the mod menu, as in its config. Empty:
+    /// it has none, or an older version started it, whose script would not listen.
+    #[serde(default)]
+    pub menu: Vec<String>,
+    /// What of it takes changes over without a restart.
+    #[serde(default)]
+    pub listens: live::Listens,
     /// The round of the saved game it goes on from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<u32>,
     /// It was started because the one before it crashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mended: Option<Mended>,
+    /// It goes on for one that crashed, or whose game was over: when the first
+    /// of them was started, like `created`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 impl RunInfo {
+    /// When the server came up, in seconds since 1970, whatever crashes there
+    /// have been since.
+    pub fn came_up(&self) -> u64 {
+        proc::since_1970(self.since.unwrap_or(self.created))
+    }
+
     /// The same start of the server, whatever was noted since.
-    fn is(&self, other: &RunInfo) -> bool {
+    pub(super) fn is(&self, other: &RunInfo) -> bool {
         (self.pid, self.created) == (other.pid, other.created)
     }
 }
@@ -73,6 +91,16 @@ pub enum State {
     /// Process is running but does not answer queries yet (loading the map).
     Starting,
     Running,
+}
+
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Stopped => "stopped",
+            State::Starting => "starting",
+            State::Running => "running",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -292,6 +320,19 @@ pub(super) fn save_run(env: &Env, run: &RunInfo) -> Result<()> {
     fsutil::write_whole(&env.run_file(), &serde_json::to_string_pretty(run)?)
 }
 
+/// Notes who may open the mod menu now. In the config, too: see [`note_announced`].
+pub(crate) fn note_menu(env: &Env, told: &[String], wanted: &[String]) -> Result<()> {
+    let _one = one_at_a_time(env);
+    if let Some(run) = load_run(env).filter(|run| run.menu == told) {
+        save_run(env, &RunInfo { menu: wanted.to_vec(), ..run })?;
+        let path = env.cfg_path();
+        let config = io_ctx(fs::read_to_string(&path), "read", &path)?;
+        let config = config.replacen(&told.join("\n"), &wanted.join("\n"), 1);
+        io_ctx(fs::write(&path, config), "write", &path)?;
+    }
+    Ok(())
+}
+
 /// The user has read that the server had crashed.
 pub fn mended_is_read(env: &Env) -> Result<()> {
     let _one = one_at_a_time(env);
@@ -344,7 +385,7 @@ fn processes(env: &Env) -> Vec<proc::ProcInfo> {
     running.filter(|p| proc::same_file(&p.exe, &exe) || proc::same_file(&p.exe, &outdated)).collect()
 }
 
-fn started_file(env: &Env) -> PathBuf {
+pub(super) fn started_file(env: &Env) -> PathBuf {
     env.data_dir.join("started-with.json")
 }
 
@@ -475,33 +516,18 @@ pub fn log_tail(path: &Path, lines: usize) -> String {
 /// just stopped.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
-/// Longer than a start takes. After that the other one hangs: go on without it.
-const OTHERS_TURN: Duration = Duration::from_secs(60);
-
-pub(super) struct Turn {
-    _file: Option<fs::File>,
-    _here: MutexGuard<'static, ()>,
-}
-
-pub(super) fn one_at_a_time(env: &Env) -> Turn {
-    let here = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let deadline = Instant::now() + OTHERS_TURN;
-    let file = loop {
-        match fsutil::open_alone(&env.data_dir.join("server.lock")) {
-            Ok(file) => break Some(file),
-            Err(e) if fsutil::in_use(&e) && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            Err(_) => break None,
-        }
-    };
-    Turn { _file: file, _here: here }
+pub(super) fn one_at_a_time(env: &Env) -> fsutil::Alone {
+    fsutil::one_at_a_time(&ONE_AT_A_TIME, &env.data_dir.join("server.lock"))
 }
 
 /// Starts the server and returns once the process is up. The map then takes
 /// a while to load; poll [`status`] until it reports `Running`.
 pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let _one = one_at_a_time(env);
+    let now = status(env);
+    if now.state == State::Stopped || now.stopped_by.is_some() {
+        begin_with_the_first(env);
+    }
     start_now(env, log)
 }
 
@@ -532,6 +558,42 @@ pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<
         }
         None => Ok(()),
     }
+}
+
+/// Notes that the server which runs now goes on for the one `before`: it
+/// closes when that one would have. Without the note it only stays open.
+pub(super) fn goes_on_for(env: &Env, before: &RunInfo) {
+    if let Some(run) = load_run(env).filter(|run| !run.is(before)) {
+        let since = Some(before.since.unwrap_or(before.created));
+        let _ = save_run(env, &RunInfo { since, ..run });
+    }
+}
+
+/// Notes that the server has gone to another map, by its rotation or a vote.
+pub(crate) fn note_map(env: &Env, map: &str) -> Result<()> {
+    if !valid_map(map) {
+        return Ok(()); // It would be tried again and again.
+    }
+    let _one = one_at_a_time(env);
+    match load_run(env).filter(|run| run.map != map) {
+        Some(run) => save_run(env, &RunInfo { map: map.into(), ..run }),
+        None => Ok(()),
+    }
+}
+
+/// The map to begin with after a crash on `map`: the same one, or when this is
+/// tried `again`, the one after it in the rotation. None: what the settings
+/// say, because it was changed there since the start.
+pub(super) fn map_after_crash(map: &str, again: bool, now: &Settings, started: &Settings) -> Option<String> {
+    let maps = now.at_start().play_list();
+    if !now.continue_save.is_empty() || maps != started.at_start().play_list() {
+        return None;
+    }
+    if !again {
+        return Some(map.into());
+    }
+    let at = maps.iter().position(|m| m == map)?;
+    Some(maps[(at + 1) % maps.len()].clone())
 }
 
 /// For when a mistake in a script or a crash ended the map, as seen in
@@ -597,19 +659,31 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
         }
         log(&format!("Ended the old server process {}.", old.pid));
     }
-    if again {
-        if let Some(maps) = rotation_length(env)? {
+    let rotation = tool_rotation(env)?;
+    if let Some(maps) = &rotation {
+        find_place(env, maps, &run.map, again, log);
+        if again {
             log("Going on with the next map of the rotation.");
-            return start_next_map(env, maps, log).map(|()| true);
+            start_next_map(env, maps.len(), log)?;
+            goes_on_for(env, run);
+            return Ok(true);
         }
     }
     let mut env = env.clone();
+    env.first_map =
+        started_with(&env).and_then(|started| map_after_crash(&run.map, again, &env.settings, &started));
     if !again && env.settings.continue_save.is_empty() && !menu_is_out(&env) {
-        if let Some(save) = autosave_of_this_game(&env) {
+        let map = match &rotation {
+            Some(maps) => maps.get(rotation_index(&env) % maps.len()).cloned(),
+            None => env.first_map.clone().or_else(|| env.settings.at_start().play_list().into_iter().next()),
+        };
+        if let Some(save) = autosave_of_this_game(&env, &map.unwrap_or_default()) {
             env.settings.continue_save = save.slot;
         }
     }
-    start_now(&env, log).map(|_| true)
+    start_now(&env, log)?;
+    goes_on_for(&env, run);
+    Ok(true)
 }
 
 /// How long a new server is watched before others look after it.
@@ -630,10 +704,19 @@ pub(super) fn use_free_port(env: &Env, log: &dyn Fn(&str)) -> Result<Env> {
     while !net::port_free(wanted) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
+    let anothers = servers::whose_port(&env.data_dir, wanted);
     if net::port_free(wanted) {
+        if let Some(other) = anothers {
+            log(&format!(
+                "Port {wanted} is the one of {other}, too. If both are to run, give one of them another port: \
+                 whoever starts second has to move, and its invite changes."
+            ));
+        }
         return Ok(env);
     }
-    let by = net::port_user(wanted).map(|program| format!(" by {program}")).unwrap_or_default();
+    let user = net::port_user(wanted);
+    let user = anothers.filter(|_| user.as_ref().is_none_or(|program| program == CLIENT_EXE)).or(user);
+    let by = user.map(|user| format!(" by {user}")).unwrap_or_default();
     let taken = format!("UDP port {wanted} is already in use on this PC{by}");
     if let Some(what) = env.settings.leads_to_the_port() {
         return Err(Error::Other(format!(
@@ -641,7 +724,7 @@ pub(super) fn use_free_port(env: &Env, log: &dyn Fn(&str)) -> Result<Env> {
              opened after that: it takes another port."
         )));
     }
-    let free = net::next_free_port(wanted.saturating_add(1))
+    let free = net::next_free_port(wanted.saturating_add(1), &servers::ports_of_others(&env.data_dir))
         .ok_or_else(|| Error::Other(format!("{taken}, and no other port is free.")))?;
     log(&format!("{taken}: the server uses {free} from now on. It is in the invite."));
     env.settings.port = free;
@@ -662,15 +745,20 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
             current.pid.unwrap_or(0)
         )));
     }
+    let _turn = servers::turn_to_start(&env.data_dir, log);
     end_broken_update(env, log);
     if client_is_gone(env) {
         return Err(antivirus::gone(&env.client_exe()));
     }
     if !env.has_server_files() || !env.client_exe().is_file() {
-        return Err(Error::Other("The server is not set up yet. Run Setup first.".into()));
+        files_at_hand(env)?;
+        return Err(Error::NeedFiles(Step::Setup));
     }
     note_client(env);
     let env = &use_free_port(env, log)?;
+    if let Some(little) = servers::too_little_memory(env) {
+        log(&little);
+    }
     // Map, mod and menu options may have changed since setup.
     let sel = prepare_content(env, log)?;
     // A damaged map file makes the server sit at "loading" for ever; say so instead.
@@ -687,6 +775,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         )));
     }
     let announced = crate::public::is_announced(env);
+    // An event may begin in the meantime: then the server hears of it.
+    let started_with = env.settings.at_start();
     let console_password = write_config(env, &sel, log)?;
     let port = env.settings.port;
     // Without them it only says so and ends.
@@ -703,6 +793,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     crate::game_crash::remove_old_reports(log);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
+    let _ = vote::take_answer(env);
     same_game_again(env);
     let arguments = launch_arguments(&env.settings, &sel);
     log(&format!("Starting: \"{}\" {arguments}", exe.display()));
@@ -761,31 +852,41 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 
     let info = proc::info(pid)
         .ok_or_else(|| Error::Other("The server process disappeared right after starting.".into()))?;
+    if env.settings.server_first {
+        // Who looks after it does the same, for a change or a new process.
+        proc::go_first(pid, true);
+    }
+    let listens = live::Listens::at_start(env);
     let run = RunInfo {
         pid,
         created: info.created,
         exe: exe.clone(),
         port,
-        map: env.settings.map.clone(),
+        map: sel.map.name.clone(),
         log: log_path,
         console_password,
         announced,
+        menu: if listens.menu || listens.rules {
+            crate::trusted::config_lines(&env.settings)?
+        } else {
+            Vec::new()
+        },
+        listens,
         round: saved_round(env),
         mended: None,
+        since: None,
     };
     save_run(env, &run)?;
     let run = load_run(env).unwrap_or(run);
     let port = run.port;
     // Only for the hint that a change waits for a restart.
-    let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&env.settings.at_start())?);
+    let _ = fsutil::write_whole(&started_file(env), &serde_json::to_string_pretty(&started_with)?);
     log(&format!("Server process {pid} started on UDP port {port}. Loading the map can take a minute."));
     if !env.settings.continue_save.is_empty() && menu_is_out(env) {
         log("The saved game is not loaded: that takes the mod menu's script, which is left out.");
     } else if !env.settings.continue_save.is_empty() {
-        log(&format!(
-            "Continuing from saved game slot {} once the first player is in.",
-            env.settings.continue_save
-        ));
+        let slot = crate::saves::slot_name(&env.settings.continue_save);
+        log(&format!("Continuing from the saved game \"{slot}\" once the first player is in."));
         let mut saved = Settings::load(&env.data_dir);
         saved.continue_save.clear();
         let _ = saved.save(&env.data_dir);
@@ -840,6 +941,7 @@ pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     let _one = one_at_a_time(env);
     let before = load_run(env);
     stop_now(env, log)?;
+    begin_with_the_first(env);
     let started = start_now(env, log);
     if let (Err(_), Some(before)) = (&started, &before) {
         save_run(env, before)?;
@@ -851,7 +953,17 @@ pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
 /// `boiii.exe` are touched. Returns how many were stopped.
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let _one = one_at_a_time(env);
+    begin_with_the_first(env);
     stop_now(env, log)
+}
+
+/// After a restart of Windows: the server that ran before is gone, and is not
+/// to be started again.
+pub(crate) fn forget(env: &Env) {
+    let _one = one_at_a_time(env);
+    if load_run(env).is_some_and(|run| managed_process(&run).is_none()) {
+        let _ = fs::remove_file(env.run_file());
+    }
 }
 
 pub(super) fn stop_now(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {

@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d1119">
+<meta name="apple-mobile-web-app-title" content="Zombies server">
+<title>Zombies server</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<style nonce="{once}">
+:root { color-scheme: dark; --bg: #0d1119; --card: #171d29; --well: #10151f; --line: #2a3344; --ink: #f1f4f9;
+  --muted: #a3aec0; --blue: #2a6be0; --green: #1a7f4b; --red: #b3343b; --warn: #f3c14b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 system-ui, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+main { max-width: 560px; margin: 0 auto; padding: 16px; }
+main, .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+h1 { font-size: 24px; margin: 4px 0 6px; overflow-wrap: anywhere; }
+h2 { font-size: 17px; margin: 0 0 10px; }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: 15px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 4px 12px; font-size: 15px; }
+.chip.running { background: var(--green); border-color: transparent; }
+.chip.starting { color: var(--warn); }
+.chip.broken { background: var(--red); border-color: transparent; }
+button, input, select { font: inherit; color: inherit; min-height: 46px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--well); padding: 8px 14px; }
+button { background: #222b3b; cursor: pointer; }
+button.main { background: var(--blue); border-color: transparent; }
+button.go { background: var(--green); border-color: transparent; }
+button.bad { background: var(--red); border-color: transparent; }
+button:disabled { opacity: .45; }
+:focus-visible { outline: 3px solid #8ab4ff; outline-offset: 2px; }
+.row { display: flex; gap: 10px; align-items: center; }
+.row > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.row + .row, .gap, .gap + .row { margin-top: 10px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { background: var(--well); border-radius: 10px; padding: 8px 8px 8px 14px; margin-top: 8px; }
+code { display: block; background: var(--well); border-radius: 10px; padding: 12px; overflow-wrap: anywhere; user-select: all;
+  -webkit-user-select: all; font-size: 15px; }
+/* It has to be seen from further down, too. */
+#note { border-color: var(--blue); position: sticky; top: 8px; z-index: 1; box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+#note.bad, #trouble { border-color: var(--red); }
+summary { cursor: pointer; padding: 10px 0; }
+#banned-box { margin-top: 6px; }
+.rule { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 10px 0;
+  border-top: 1px solid var(--line); }
+.rule .grow { flex: 1; min-width: 60%; }
+.rule:has(:disabled) { opacity: .5; }
+.rule small { display: block; color: var(--muted); font-size: 14px; }
+.rule input[type=checkbox] { width: 28px; min-height: 28px; margin: 0; flex: none; accent-color: var(--blue); }
+.rule input[type=number] { width: 92px; }
+.rule select, .rule input[type=text] { width: 100%; }
+#waits, #ready { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+#told li + li { margin-top: 10px; }
+#lag { margin-top: 12px; width: 100%; }
+#told .bad, #lag-found .bad { border-left: 3px solid var(--red); padding-left: 10px; }
+dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; max-width: 420px;
+  width: calc(100% - 32px); padding: 18px; }
+dialog::backdrop { background: rgba(0, 0, 0, .65); }
+dialog .row { margin-top: 16px; flex-wrap: wrap; }
+dialog button { flex: 1; white-space: nowrap; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="name">Zombies server</h1>
+    <div class="chips" role="status"><span class="chip" id="state">Asking the PC...</span><span class="chip" id="map" hidden></span><span class="chip" id="public" hidden>open to the internet</span></div>
+  </header>
+  <section id="note" role="alert" hidden><div class="row"><p class="grow" id="note-text"></p><button id="note-read">OK</button></div></section>
+  <div id="all" class="cards" hidden>
+    <section id="trouble" role="alert" hidden><p id="trouble-text"></p></section>
+    <section aria-labelledby="players-title">
+      <h2 id="players-title">Players</h2>
+      <p class="muted" id="nobody">Nobody is playing.</p>
+      <ul id="players"></ul>
+      <details id="guests-box" hidden>
+        <summary>Who was here</summary>
+        <ul id="guests"></ul>
+      </details>
+      <details id="banned-box" hidden>
+        <summary id="banned-title">Banned</summary>
+        <ul id="banned"></ul>
+      </details>
+      <div id="lag-box" hidden>
+        <button id="lag">Why does it lag?</button>
+        <div role="status"><p class="muted gap" id="lag-when" hidden></p><ul id="lag-found"></ul></div>
+      </div>
+    </section>
+    <section aria-labelledby="say-title" id="say-card">
+      <h2 id="say-title">Message to everybody in the game</h2>
+      <form class="row" id="say">
+        <input class="grow" id="text" maxlength="120" autocomplete="off" aria-label="Message" placeholder="Restart in five minutes">
+        <button class="main">Send</button>
+      </form>
+    </section>
+    <section aria-labelledby="server-title">
+      <h2 id="server-title">Server</h2>
+      <div class="row">
+        <button class="go grow" id="start">Start</button>
+        <button class="grow" id="restart">Restart</button>
+        <button class="grow" id="stop">Stop</button>
+      </div>
+      <p class="muted gap" id="again" hidden>It was open to the internet the last time, and will be again.</p>
+      <div class="row">
+        <select class="grow" id="maps" aria-label="Map or preset"></select>
+        <button id="play">Play it</button>
+      </div>
+    </section>
+    <section aria-labelledby="rules-title">
+      <h2 id="rules-title">Game rules</h2>
+      <p class="muted" id="rules-now"></p>
+      <details id="rules-box">
+        <summary>Change them</summary>
+        <div id="rules"></div>
+      </details>
+      <div class="row" id="ready" hidden>
+        <p class="grow" id="ready-text"></p>
+        <button class="main" id="use-now">Use now</button>
+      </div>
+      <div class="row" id="waits" hidden>
+        <p class="grow" id="waits-text"></p>
+        <button class="main" id="restart-now">Restart</button>
+      </div>
+    </section>
+    <section aria-labelledby="invite-title" id="invite-card">
+      <h2 id="invite-title">Invite</h2>
+      <code id="invite"></code>
+      <p class="muted gap" id="invite-hint"></p>
+      <button class="gap" id="copy">Copy</button>
+    </section>
+    <section aria-labelledby="told-title" id="told-card">
+      <h2 id="told-title">What happened</h2>
+      <ul id="told"></ul>
+    </section>
+  </div>
+</main>
+<dialog id="sure" aria-labelledby="sure-text">
+  <p id="sure-text"></p>
+  <div class="row" id="answers"></div>
+</dialog>
+<script nonce="{once}">
+"use strict";
+const $ = id => document.getElementById(id);
+
+// The browser's own functions for this are only there on https pages.
+const K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+function sha256(bytes) {
+  const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const all = new Uint8Array(((bytes.length + 72) >> 6) << 6), view = new DataView(all.buffer), w = new Uint32Array(64);
+  all.set(bytes);
+  all[bytes.length] = 128;
+  view.setUint32(all.length - 4, bytes.length * 8);
+  const turn = (x, n) => x >>> n | x << 32 - n;
+  for (let at = 0; at < all.length; at += 64) {
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) { w[i] = view.getUint32(at + i * 4); continue; }
+      const a = w[i - 15], b = w[i - 2];
+      w[i] = w[i - 16] + (turn(a, 7) ^ turn(a, 18) ^ a >>> 3) + w[i - 7] + (turn(b, 17) ^ turn(b, 19) ^ b >>> 10);
+    }
+    const s = Array.from(h);
+    for (let i = 0; i < 64; i++) {
+      const e = s[4], a = s[0];
+      const one = s[7] + (turn(e, 6) ^ turn(e, 11) ^ turn(e, 25)) + (e & s[5] ^ ~e & s[6]) + K[i] + w[i] | 0;
+      const two = (turn(a, 2) ^ turn(a, 13) ^ turn(a, 22)) + (a & s[1] ^ a & s[2] ^ s[1] & s[2]) | 0;
+      s.pop();
+      s.unshift(one + two | 0);
+      s[4] = s[4] + one | 0;
+    }
+    s.forEach((x, i) => h[i] += x);
+  }
+  const out = new Uint8Array(32), to = new DataView(out.buffer);
+  h.forEach((x, i) => to.setUint32(i * 4, x));
+  return out;
+}
+const bytes = text => new TextEncoder().encode(text);
+const joined = (a, b) => { const all = new Uint8Array(a.length + b.length); all.set(a); all.set(b, a.length); return all; };
+const hex = all => Array.from(all, b => b.toString(16).padStart(2, "0")).join("");
+function seal(key, message) {
+  const block = pad => { const all = new Uint8Array(64).fill(pad); bytes(key).forEach((b, i) => all[i] ^= b); return all; };
+  return hex(sha256(joined(block(0x5c), sha256(joined(block(0x36), message)))));
+}
+
+let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", gone = "", lag = "null", now = {};
+const who = hex(crypto.getRandomValues(new Uint8Array(8)));
+
+async function send(wish) {
+  for (let tries = 0; tries < 3; tries++) {
+    const body = bytes(JSON.stringify({ n: number, who, c: ++count, ...wish }));
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 20000);
+    let reply, value;
+    try {
+      reply = await fetch("/ask", { method: "POST", headers: { "X-Seal": seal(key, body) }, body, signal: stop.signal });
+      value = await reply.json();
+    } catch (e) {
+      throw new Error("The PC does not answer. Is it on, with the server running or the program open, and is this phone in your home Wi-Fi?");
+    } finally {
+      clearTimeout(timer);
+    }
+    if (reply.status === 409) { number = value.n; continue; }
+    if (reply.status === 403) { key = ""; }
+    if (value.error) { throw new Error(value.error); }
+    return value;
+  }
+  throw new Error("The PC did not understand. Load the page again.");
+}
+// One after another, so that they arrive in this order.
+const ask = wish => last = last.catch(() => {}).then(() => send(wish));
+
+let read;
+function note(text, bad) {
+  clearTimeout(read);
+  if (text && !bad) { read = setTimeout(() => note(""), 8000); }
+  $("note").hidden = !text;
+  $("note").className = bad ? "bad" : "";
+  if ($("note-text").textContent !== text) { $("note-text").textContent = text; }
+}
+
+function sure(text, ...answers) {
+  return new Promise(done => {
+    $("sure-text").textContent = text;
+    $("answers").replaceChildren(...answers.map(([label, kind], i) => {
+      const button = document.createElement("button");
+      button.textContent = label;
+      button.className = kind;
+      button.onclick = () => { $("sure").close(String(i)); };
+      return button;
+    }));
+    $("sure").onclose = () => done($("sure").returnValue === "" ? -1 : Number($("sure").returnValue));
+    $("sure").returnValue = "";
+    $("sure").showModal();
+  });
+}
+
+// True if the PC has done it.
+async function wish(wish, done) {
+  try {
+    await ask(wish);
+  } catch (e) {
+    note(e.message, true);
+    return false;
+  }
+  note(done || "", false);
+  look().catch(() => {});
+  return true;
+}
+
+function draw(all) {
+  now = all;
+  $("all").hidden = false;
+  $("name").textContent = all.name;
+  document.title = all.name;
+  const words = { running: "Running", starting: "Starting...", stopped: "Stopped", broken: "No map" };
+  $("state").textContent = all.job ? all.job + "..." : words[all.state] || "One moment...";
+  $("state").className = "chip " + (all.job ? "starting" : all.state);
+  $("map").hidden = false;
+  $("map").textContent = all.map;
+  $("public").hidden = !all.public || all.cut_off || all.state !== "running";
+  const running = all.state === "running", busy = Boolean(all.job);
+  $("players-title").textContent = `Players (${all.players.length} of ${all.room})`;
+  $("nobody").hidden = all.players.length > 0 && !all.unknown;
+  $("nobody").textContent = all.unknown || (running ? "Nobody is playing." : all.state === "stopped" ? "The server is not running." : "Nobody can join yet.");
+  const list = JSON.stringify(all.players.map(p => [p.slot, p.id, p.name, p.ping === null]));
+  if (list !== shown) {
+    shown = list;
+    $("players").replaceChildren(...all.players.map(player));
+  }
+  all.players.forEach((p, i) => { $("players").children[i].querySelector("small").textContent = p.ping === null ? "" : p.ping + " ms"; });
+  const were = JSON.stringify(all.guests);
+  if (were !== gone) {
+    gone = were;
+    $("guests").replaceChildren(...all.guests.map(guest));
+    $("guests-box").hidden = all.guests.length === 0;
+  }
+  const out = JSON.stringify(all.banned.map(b => [b.id, b.name]));
+  if (out !== kept) {
+    kept = out;
+    $("banned").replaceChildren(...all.banned.map(banned));
+    $("banned-title").textContent = `Banned (${all.banned.length})`;
+    $("banned-box").hidden = all.banned.length === 0;
+  }
+  $("rules-now").textContent = all.rules ? "On: " + all.rules : "The normal game.";
+  $("ready").hidden = !all.ready;
+  $("ready-text").textContent = `Not in the running game yet: ${all.ready}.`;
+  $("waits").hidden = !all.waits;
+  $("waits-text").textContent = `Waits for a restart of the server: ${all.waits}.`;
+  if ($("trouble-text").textContent !== (all.trouble || "")) { $("trouble-text").textContent = all.trouble || ""; }
+  $("trouble").hidden = !all.trouble;
+  $("told-card").hidden = all.told.length === 0;
+  $("told").replaceChildren(...all.told.map(happened));
+  $("say-card").hidden = $("lag-box").hidden = !running;
+  $("lag").textContent = all.looks ? "Looking for five seconds..." : "Why does it lag?";
+  $("lag-when").hidden = !all.lag;
+  const found = JSON.stringify(all.lag);
+  if (found !== lag) {
+    lag = found;
+    $("lag-when").textContent = all.lag ? "Looked " + all.lag.when : "";
+    $("lag-found").replaceChildren(...(all.lag ? all.lag.found : []).map(line => {
+      const row = document.createElement("li");
+      row.className = line.bad ? "bad" : "";
+      row.textContent = line.text;
+      return row;
+    }));
+  }
+  $("start").hidden = all.state !== "stopped";
+  $("again").hidden = !all.again;
+  $("restart").hidden = $("stop").hidden = all.state === "stopped";
+  for (const id of ["start", "restart", "restart-now", "use-now", "stop", "play", "lag"]) { $(id).disabled = busy; }
+  $("invite-card").hidden = !all.invite;
+  $("invite").textContent = all.invite || "";
+  $("invite-hint").textContent = all.public
+    ? "Friends paste it into the game's console: the key under Esc."
+    : "The server is not open to the internet, so this works at home only.";
+  if (news === null) { news = all.news.number; }
+  if (news !== all.news.number) { news = all.news.number; note(all.news.text, all.news.bad); }
+}
+
+function happened(line) {
+  const row = document.createElement("li"), when = document.createElement("p"), text = document.createElement("p");
+  row.className = line.bad ? "bad" : "";
+  when.className = "muted";
+  when.textContent = (line.bad ? "Problem, " : "") + line.when;
+  text.textContent = line.text;
+  row.append(when, text);
+  return row;
+}
+
+function player(p) {
+  const row = document.createElement("li"), name = document.createElement("span"), button = document.createElement("button");
+  const ping = document.createElement("small");
+  ping.className = "muted";
+  row.className = "row";
+  name.className = "grow";
+  name.textContent = p.ping === null ? p.name + " (joining)" : p.name;
+  button.textContent = "Remove";
+  button.setAttribute("aria-label", "Remove " + p.name);
+  button.onclick = async () => {
+    const answer = await sure(`Remove ${p.name} from the game?`, ["Remove", "main"], ["Ban for good", "bad"], ["Cancel", ""]);
+    if (answer === 0) { wish({ do: "kick", slot: p.slot, id: p.id }, p.name + " was removed."); }
+    if (answer === 1) { wish({ do: "ban", slot: p.slot, id: p.id }, p.name + " was banned. Under the players you can allow them again."); }
+  };
+  row.append(name, ping, button);
+  return row;
+}
+
+// Somebody who is not in the game, when that was, and what can be done.
+function absent(one, words, act) {
+  const row = document.createElement("li"), who = document.createElement("div"), when = document.createElement("p"), button = document.createElement("button");
+  row.className = "row";
+  who.className = "grow";
+  who.textContent = one.name || "Somebody without a name";
+  when.className = "muted";
+  when.textContent = one.when;
+  who.append(when);
+  button.textContent = words;
+  button.setAttribute("aria-label", words + ": " + one.name);
+  button.onclick = act;
+  row.append(who, button);
+  return row;
+}
+const banned = b => absent(b, "Allow again", () => wish({ do: "unban", id: b.id }, b.name + " may join again."));
+const guest = g => absent(g, "Ban", async () => {
+  if (await sure(`Ban ${g.name} for good? They are removed each time they join.`, ["Ban for good", "bad"], ["Cancel", ""]) === 0) {
+    wish({ do: "banguest", id: g.id }, g.name + " was banned. Under the players you can allow them again.");
+  }
+});
+
+// The game rules: made once, so that nobody loses the place where they type.
+const controls = {};
+function rule(r) {
+  const row = document.createElement("label"), title = document.createElement("span"), help = document.createElement("small");
+  const control = document.createElement(r.choices ? "select" : "input"), on = typeof r.value === "boolean";
+  row.className = "rule";
+  title.className = "grow";
+  title.textContent = r.title;
+  help.textContent = r.help;
+  title.append(help);
+  if (r.choices) {
+    control.append(...r.choices.map(c => new Option(c.title, c.id)));
+  } else {
+    control.type = on ? "checkbox" : typeof r.value === "number" ? "number" : "text";
+    if (control.type === "number") { control.min = r.least; control.max = r.most; control.inputMode = "numeric"; }
+    if (control.type === "text") { control.maxLength = r.most; control.autocomplete = "off"; }
+  }
+  control.onchange = async () => {
+    try {
+      fill(await ask({ do: "rule", name: r.name, value: on ? (control.checked ? "on" : "off") : control.value }), control);
+      await look();
+    } catch (e) {
+      note(e.message, true);
+      rules().catch(() => {});
+    }
+  };
+  controls[r.name] = control;
+  row.append(title, control);
+  return row;
+}
+// "changed" was just set. What somebody types elsewhere meanwhile stays.
+function fill(all, changed) {
+  if (!$("rules").children.length) { $("rules").replaceChildren(...all.rules.map(rule)); }
+  for (const r of all.rules) {
+    const typing = document.activeElement === controls[r.name] && controls[r.name] !== changed;
+    if (typing && controls[r.name].type !== "checkbox") { continue; }
+    if (typeof r.value === "boolean") { controls[r.name].checked = r.value; } else { controls[r.name].value = r.value; }
+  }
+  const none = controls.weapon_set.value === "";
+  controls.set_upgraded.disabled = none;
+  for (const option of controls.box_contents.options) { option.disabled = none && option.value === "set"; }
+}
+const rules = async () => fill(await ask({ do: "rules" }));
+$("rules-box").ontoggle = () => { if ($("rules-box").open) { rules().catch(e => note(e.message, true)); } };
+
+const somebody = () => now.players && now.players.length ? " The game of everybody on it ends." : "";
+$("say").onsubmit = e => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (text) { wish({ do: "say", text }, "Sent: " + text).then(sent => { if (sent) { $("text").value = ""; } }); }
+};
+$("start").onclick = () => wish({ do: "start" });
+$("note-read").onclick = () => note("");
+$("restart").onclick = $("restart-now").onclick = async () => {
+  if (await sure("Restart the server?" + somebody(), ["Restart", "main"], ["Cancel", ""]) === 0) { wish({ do: "restart" }); }
+};
+$("lag").onclick = () => wish({ do: "lag" });
+$("use-now").onclick = () => wish({ do: "use" });
+$("stop").onclick = async () => {
+  if (await sure("Stop the server?" + somebody(), ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
+};
+$("play").onclick = async () => {
+  const one = $("maps").selectedOptions[0];
+  const what = one && (one.preset ? `the preset ${one.preset.name}? ${one.preset.map}, ${one.preset.with || "the normal game"}.` : one.textContent + "?");
+  if (one && await sure("Play " + what + somebody(), ["Play it", "main"], ["Cancel", ""]) === 0) {
+    wish(one.preset ? { do: "preset", name: one.preset.name } : { do: "play", map: one.value });
+  }
+};
+$("copy").onclick = () => {
+  const area = document.createElement("textarea");
+  area.value = $("invite").textContent;
+  document.body.append(area);
+  area.select();
+  const copied = document.execCommand("copy");
+  area.remove();
+  note(copied ? "Copied. Paste it into your chat." : "Hold the text with a finger to copy it.", false);
+};
+
+let lost = false;
+async function look() {
+  const all = await ask({ do: "look" });
+  if (lost) { lost = false; note("", false); }
+  draw(all);
+}
+async function maps() {
+  const all = await ask({ do: "maps" });
+  const maps = all.maps.map(m => new Option(m.title, m.name, false, m.name === all.map));
+  const presets = all.presets.map(p => {
+    const one = new Option(p.there ? p.name : p.name + " (its map is not on the PC)");
+    one.preset = p;
+    one.disabled = !p.there;
+    return one;
+  });
+  $("maps").replaceChildren(...(presets.length ? [group("Presets", presets), group("Maps", maps)] : maps));
+}
+function group(title, options) {
+  const all = document.createElement("optgroup");
+  all.label = title;
+  all.append(...options);
+  return all;
+}
+async function keep() {
+  if (key && !document.hidden) {
+    try { await look(); } catch (e) { lost = true; note(e.message, true); $("state").textContent = "No answer"; $("state").className = "chip"; }
+  }
+  if (key) { setTimeout(keep, now.job ? 1000 : 3000); } else { $("all").hidden = true; }
+}
+// Somebody may have made a preset at the PC meanwhile.
+document.onvisibilitychange = () => { if (!document.hidden && key) { look().then(maps).catch(() => {}); } };
+window.onhashchange = () => location.reload();
+if (/^[0-9a-f]{32}$/.test(key)) {
+  keep().then(maps).catch(() => {});
+} else {
+  key = "";
+  $("state").textContent = "No key";
+  note("Open this page with the code on the PC: Automation page, \"Your phone\".", true);
+}
+</script>
+</body>
+</html>

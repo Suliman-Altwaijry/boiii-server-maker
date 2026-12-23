@@ -1,14 +1,15 @@
 //! Things drawn on top of the page: the question/notice dialog, the toast,
 //! and the hint while files are dragged over the window.
 
+use crate::actions::Action;
 use crate::theme::{ACCENT_BUTTON, FIELD, GOOD, HIGHLIGHT, INK};
-use crate::widgets::{announced, big_button, with_icon, MOUSE};
-use crate::{icons, App};
+use crate::widgets::{announced, big_button, button, named, with_icon, MOUSE};
+use crate::{icons, App, Toast};
 use eframe::egui::{self, Color32, RichText, Rounding};
 use std::time::Duration;
 
 impl App {
-    pub(crate) fn draw_overlays(&mut self, ctx: &egui::Context) {
+    pub(crate) fn draw_overlays(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let mut close = None;
         if let Some(d) = &self.dialog {
             // Enter and Esc work too, but Enter never says yes to a question.
@@ -76,8 +77,9 @@ impl App {
             }
         }
 
-        if let Some((text, since)) = &self.toast {
-            if since.elapsed() > Duration::from_secs(4) {
+        if let Some(Toast { text, since, undo }) = &self.toast {
+            // There must be time to read it and to reach the button.
+            if since.elapsed() > Duration::from_secs(if undo.is_some() { 10 } else { 4 }) {
                 self.toast = None;
             } else {
                 egui::Area::new(egui::Id::new("toast"))
@@ -89,7 +91,17 @@ impl App {
                             .rounding(Rounding::same(10.0))
                             .inner_margin(egui::Margin::symmetric(16.0, 10.0))
                             .show(ui, |ui| {
-                                announced(ui.label(with_icon(icons::INFO, text, 14.5, Color32::WHITE)), text);
+                                ui.horizontal(|ui| {
+                                    let label = with_icon(icons::INFO, text, 14.5, Color32::WHITE);
+                                    announced(ui.label(label), text);
+                                    if let Some(change) = undo {
+                                        ui.add_space(6.0);
+                                        let button = button(ui, icons::UNDO, "Undo");
+                                        if named(button, &format!("Undo: {text}")).clicked() {
+                                            actions.push(Action::Undo(change.clone()));
+                                        }
+                                    }
+                                });
                             });
                     });
                 ctx.request_repaint_after(Duration::from_millis(300));

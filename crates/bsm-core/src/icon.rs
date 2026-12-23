@@ -1,11 +1,12 @@
 //! What the icon near the clock says and does while the server runs: for the
 //! window, which can be behind others, and for the part in the background.
 
-use crate::caretaker::count_players;
+use crate::caretaker::{count_players, places};
+use crate::hours::{self, Clock};
 use crate::server::{self, Env, Mended, State, Status};
 use crate::settings::Settings;
 use crate::tray::{self, Tray, Voice, Wish};
-use crate::{net, public, sent_invite, visits, APP_TITLE};
+use crate::{background, net, public, sent_invite, servers, visits, APP_TITLE};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -25,6 +26,8 @@ struct Hands {
     log: Box<dyn Fn(&str) + Send + Sync>,
     /// Somebody has picked "Stop server".
     stopped: AtomicBool,
+    /// Somebody has picked "Quit".
+    quit: AtomicBool,
 }
 
 pub struct ServerIcon {
@@ -49,6 +52,7 @@ impl ServerIcon {
             open: Box::new(open),
             log: Box::new(log),
             stopped: AtomicBool::new(false),
+            quit: AtomicBool::new(false),
         };
         // What happened before is told by the window, or was told already.
         let mended = server::load_run(&hands.env()).and_then(|run| run.mended);
@@ -56,6 +60,7 @@ impl ServerIcon {
     }
 
     pub fn say(&mut self, state: &str) {
+        let state = &servers::named(state);
         match &self.tray {
             Some(tray) => tray.voice.say(state),
             None if self.closed => {}
@@ -84,13 +89,18 @@ impl ServerIcon {
     /// A notification, if the icon is there.
     pub fn tell(&self, title: &str, text: &str) {
         if let Some(tray) = &self.tray {
-            tray.voice.tell(title, text);
+            tray.voice.tell(&servers::named(title), text);
         }
     }
 
     /// Somebody has picked "Stop server".
     pub fn was_stopped(&self) -> bool {
         self.hands.stopped.load(Ordering::Acquire)
+    }
+
+    /// Nobody shall wait for the opening time or the phone any more.
+    pub fn was_quit(&self) -> bool {
+        self.hands.quit.load(Ordering::Acquire)
     }
 
     /// Says how the server is, and what is new: who has `joined`, and what
@@ -106,6 +116,9 @@ impl ServerIcon {
     ) -> bool {
         let state = describe(env, status, &mut self.map);
         self.say(&state);
+        if let Some(tray) = &self.tray {
+            tray.voice.is_closed(status.state == State::Stopped && background::waits(&env.settings));
+        }
         let mended = server::load_run(env).and_then(|run| run.mended);
         let before = std::mem::replace(&mut self.mended, mended);
         let mut news = Vec::new();
@@ -136,10 +149,14 @@ fn describe(env: &Env, status: &Status, map: &mut (String, String)) -> String {
                 let title = maps.into_iter().find(|m| m.name == name).map_or(name.clone(), |m| m.title);
                 *map = (name, title);
             }
-            format!("{}, {} of {} players", map.1, count_players(status), env.settings.max_players)
+            format!("{}, {} of {} players", map.1, count_players(status), places(status, &env.settings))
         }
         State::Starting => "The server is starting".into(),
-        State::Stopped => "The server is not running".into(),
+        State::Stopped => match hours::opens(&env.settings, Clock::now()) {
+            Some(when) => format!("The server is closed. It opens {when}"),
+            None if env.settings.phone => "The server is stopped. Your phone can start it".into(),
+            None => "The server is not running".into(),
+        },
     }
 }
 
@@ -165,6 +182,7 @@ impl Hands {
                     voice.tell(APP_TITLE, "The invite was not copied: another program uses the clipboard.");
                 }
             }
+            Wish::Quit => self.quit.store(true, Ordering::Release),
             Wish::Stop => {
                 let question = match count_players(&server::status(&env)) {
                     0 => None,
@@ -186,17 +204,19 @@ impl Hands {
 
 /// The command for friends, and who cannot use it.
 fn invite(env: &Env, port: u16) -> (String, Option<&'static str>) {
-    let command = |address: &str| net::connect_to(address, &env.settings.password);
+    let password = server::live::met(env).password;
+    let command = |address: &str| net::connect_to(address, &password);
     if let Some(tunnel) = env.settings.tunnel_address() {
+        sent_invite::note_password(&env.data_dir, &password);
         return (command(tunnel), None);
     }
     if let Some(open) = public::current(env) {
-        sent_invite::note(&env.data_dir, &open.address);
+        sent_invite::note(&env.data_dir, &open.address, &password);
         return (command(&open.address), None);
     }
     match net::preferred(&net::addresses()) {
         Some(here) => {
-            sent_invite::note_at_home(&env.data_dir, here, port);
+            sent_invite::note_at_home(&env.data_dir, here, port, &password);
             (command(&format!("{}:{port}", here.ip)), net::limit_of_invite(here.kind))
         }
         None => {
@@ -239,6 +259,12 @@ mod tests {
         let mut map = Default::default();
         assert_eq!(describe(&env, &status(State::Starting), &mut map), "The server is starting");
         assert_eq!(describe(&env, &status(State::Stopped), &mut map), "The server is not running");
+        let mut env = env;
+        assert!(!background::waits(&env.settings));
+        env.settings.phone = true;
+        assert!(background::waits(&env.settings), "or the phone could not start it again");
+        let state = describe(&env, &status(State::Stopped), &mut map);
+        assert_eq!(state, "The server is stopped. Your phone can start it");
     }
 
     #[test]

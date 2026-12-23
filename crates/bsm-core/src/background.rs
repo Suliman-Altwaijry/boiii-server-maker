@@ -4,8 +4,9 @@
 
 use crate::caretaker::Caretaker;
 use crate::error::{io_ctx, Error, Result};
+use crate::settings::Settings;
 use crate::signal::{self, Signal};
-use crate::{autopilot, fsutil, paths, proc, server};
+use crate::{autopilot, fsutil, hours, paths, proc, server, servers};
 use sha1::{Digest, Sha1};
 use std::io::Write;
 use std::os::windows::process::CommandExt;
@@ -60,6 +61,8 @@ fn begin(programs: &Path, data_dir: &Path, how: &[&str]) -> Result<()> {
     let mut watch = Command::new(&program);
     // Not in the program folder, or that could not be removed.
     watch.args(how).current_dir(data_dir).creation_flags(CREATE_NO_WINDOW);
+    // For the server with this folder, which may be another one.
+    watch.env(servers::VARIABLE, servers::name_of(data_dir).unwrap_or_default());
     watch.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     // Or whoever reads what this program writes waits until the server stops.
     proc::keep_std_handles_private();
@@ -81,6 +84,12 @@ pub fn make_sure(programs: &Path, data_dir: &Path) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+/// Whether somebody has to be there while the server is stopped: for its
+/// opening time, or for the phone, which can start it.
+pub fn waits(settings: &Settings) -> bool {
+    hours::are_kept(settings) || settings.phone
 }
 
 pub fn is_looked_after(data_dir: &Path) -> bool {

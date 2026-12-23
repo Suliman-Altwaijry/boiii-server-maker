@@ -135,7 +135,7 @@ pub fn unreadable(env: &Env) -> Vec<PathBuf> {
 /// files that are no scripts for Zombies. Downloads come in every shape: a
 /// single script, a folder of them, or a whole `boiii` folder. A name that
 /// BOIII cannot read is written in letters that it can.
-fn place_of(path: &Path) -> Option<String> {
+pub(crate) fn place_of(path: &Path) -> Option<String> {
     let extension = path.extension()?.to_str()?.to_lowercase();
     if !matches!(extension.as_str(), "gsc" | "csc" | "gsh") {
         return None;
@@ -345,6 +345,15 @@ pub fn import(data_dir: &Path, source: &Path) -> Result<String> {
     Ok(name)
 }
 
+/// The scripts of a mod, with their paths in its folder.
+pub(crate) fn files_of(data_dir: &Path, name: &str) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let folder = library(data_dir).join(name);
+    let rel = |path: &Path| path.strip_prefix(&folder).ok().map(Path::to_path_buf);
+    let scripts = files_below(&folder).into_iter().filter_map(|path| Some((rel(&path)?, path)));
+    let scripts = scripts.filter(|(rel, _)| place_of(rel).is_some());
+    scripts.map(|(rel, path)| Ok((rel, io_ctx(fs::read(&path), "read", &path)?))).collect()
+}
+
 fn check_size(rel: &Path, size: u64) -> Result<()> {
     if size > MAX_FILE {
         return Err(Error::Other(format!("{} is too big to be a script.", rel.display())));
@@ -392,7 +401,7 @@ fn name_for(source: &Path) -> String {
     }
 }
 
-fn store(data_dir: &Path, name: &str, files: &[(PathBuf, Vec<u8>)]) -> Result<String> {
+pub(crate) fn store(data_dir: &Path, name: &str, files: &[(PathBuf, Vec<u8>)]) -> Result<String> {
     if files.is_empty() {
         return Err(Error::Other(
             "There is no script for Zombies in it. Script mods are .gsc files; mods from the Steam \
