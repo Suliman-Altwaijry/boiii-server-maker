@@ -1,13 +1,15 @@
 //! Setup tab: the checklist, getting the server files, and folder choices.
 
 use crate::actions::Action;
+use crate::pages::{server_name, state_dot};
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
 use bsm_core::fsutil::size_text;
 use bsm_core::next_step::Step;
 use bsm_core::saves;
-use bsm_core::server::{Check, CheckState};
+use bsm_core::server::{Check, CheckState, State};
+use bsm_core::servers;
 use bsm_core::steam::{Install, APP_BO3};
 use bsm_core::update;
 use eframe::egui::{self, RichText};
@@ -41,6 +43,10 @@ const BACKUP_HINT: &str = "One file with your settings, presets, scores, saved g
     new PC, or for the day when Windows is installed again. The game and the server files are not in it; they come \
     from Steam.";
 
+const SERVERS_HINT: &str = "For example one with mods and one without. Each has a port, settings, scores and players of \
+    its own, and a window of its own; they can run at the same time. The files of the game are shared, so another one \
+    takes little room.";
+
 /// So many changes are shown at first, and so many lines of each.
 const FEW_CHANGES: usize = 5;
 const FEW_LINES: usize = 3;
@@ -73,6 +79,7 @@ impl App {
         card(ui, icons::DOWNLOAD, "Server files", |ui| self.server_files_card(ui, actions));
         card(ui, icons::FOLDER, "Folders", |ui| self.folders_card(ui, actions));
         card(ui, icons::SAVE, "Backup", |ui| self.backup_card(ui, actions));
+        card(ui, icons::HOST, "Several servers on this PC", |ui| self.servers_card(ui, actions));
         card(ui, icons::REFRESH, "New versions of this app", |ui| self.update_card(ui, actions));
     }
 
@@ -194,6 +201,57 @@ impl App {
             let why_not = "Stop the server first: it writes into the files that are replaced.";
             if restore.on_disabled_hover_text(why_not).clicked() {
                 actions.push(Action::RestoreBackup);
+            }
+        });
+    }
+
+    fn servers_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        muted(ui, SERVERS_HINT);
+        let this = servers::current();
+        for server in &self.servers {
+            let name = server_name(server);
+            let here = server.name == this;
+            egui::Frame::none()
+                .fill(WELL)
+                .rounding(egui::Rounding::same(10.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 6.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        state_dot(ui, server.state);
+                        ui.label(RichText::new(name).strong());
+                        muted(ui, &format!("{}, port {}", server.state.word(), server.port));
+                        if server.title != name {
+                            muted(ui, &server.title);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if let Some(gone) = server.name.as_ref().filter(|_| !here) {
+                                let idle = self.busy.is_none() && server.state == State::Stopped;
+                                let delete = icon_button(ui, idle, icons::DELETE, "Remove this server");
+                                if named(delete, &format!("Remove the server {name}")).clicked() {
+                                    actions.push(Action::RemoveServer(gone.clone()));
+                                }
+                            }
+                            let label = if here { "This one" } else { "Open" };
+                            let open = button_if(ui, !here, icons::OPEN, label);
+                            if named(open, &format!("{label}: the server {name}")).clicked() {
+                                actions.push(Action::OpenServer(server.name.clone()));
+                            }
+                        });
+                    });
+                });
+        }
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut self.new_server)
+                .desired_width(260.0)
+                .char_limit(24)
+                .hint_text(example("Name for another server"));
+            let field = named(ui.add(field), "Name for another server");
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let hint = "It begins with the settings of this one, and its window opens.";
+            let add = button_if(ui, self.busy.is_none(), icons::ADD, "Add server").on_hover_text(hint);
+            if add.clicked() || enter {
+                actions.push(Action::AddServer);
             }
         });
     }

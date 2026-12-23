@@ -418,11 +418,14 @@ pub struct Way<'a> {
     pub share: bool,
     /// Files whose content never changes, wherever they are.
     pub fixed: &'a dyn Fn(&Path) -> bool,
+    /// Files and folders of the source that are not wanted.
+    pub without: &'a dyn Fn(&Path) -> bool,
 }
 
 impl Way<'_> {
     /// Copies everything that is not there yet.
-    pub const COPY: Way<'static> = Way { repair: false, share: false, fixed: &|_| false };
+    pub const COPY: Way<'static> =
+        Way { repair: false, share: false, fixed: &|_| false, without: &|_| false };
 }
 
 /// What [`put_file`] did.
@@ -498,6 +501,7 @@ pub fn tree_bytes_missing(src: &Path, dst: &Path, way: Way) -> u64 {
         .map(|e| {
             let (from, to) = (e.path(), dst.join(e.file_name()));
             match e.file_type() {
+                _ if (way.without)(&from) => 0,
                 Ok(kind) if kind.is_dir() && !is_reparse_point(&from) => tree_bytes_missing(&from, &to, way),
                 Ok(_) => bytes_missing(&from, &to, way),
                 Err(_) => 0,
@@ -563,6 +567,9 @@ fn copy_dir(
     entries.sort_by_key(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")));
     for entry in entries {
         let from = entry.path();
+        if (way.without)(&from) {
+            continue;
+        }
         let to = dst.join(entry.file_name());
         let meta = io_ctx(fs::symlink_metadata(&from), "inspect", &from)?;
         let reparse = meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
@@ -826,7 +833,7 @@ mod tests {
 
         // Repair compares the game files and leaves the log alone.
         let only_ff = |p: &Path| p.extension().map(|e| e == "ff").unwrap_or(false);
-        let repair = Way { repair: true, share: false, fixed: &only_ff };
+        let repair = Way { repair: true, fixed: &only_ff, ..Way::COPY };
         let fixed = copy_tree(&src, &dst, repair, &mut |_, _| {}).unwrap();
         assert_eq!((fixed.files_copied, fixed.files_repaired, fixed.files_skipped), (1, 1, 2));
         assert_eq!(fs::read(dst.join("zone").join("map.ff")).unwrap(), big);
@@ -881,7 +888,7 @@ mod tests {
         fs::write(&from, [7; 5000]).unwrap();
         fs::write(src.join("players.log"), [1; 30]).unwrap();
         let only_ff = |p: &Path| p.extension().is_some_and(|e| e == "ff");
-        let way = Way { repair: false, share: true, fixed: &only_ff };
+        let way = Way { share: true, fixed: &only_ff, ..Way::COPY };
         assert!(can_share(&from, &dst.join("not there yet")));
         assert!(!can_share(&src.join("missing.ff"), &dst));
         assert_eq!(tree_bytes_missing(&src, &dst, way), 30, "the log is the server's own");

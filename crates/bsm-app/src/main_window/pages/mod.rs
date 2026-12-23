@@ -9,6 +9,7 @@ use bsm_core::left_out::{self, Cause, LeftOut, Part};
 use bsm_core::public;
 use bsm_core::server::live::in_words;
 use bsm_core::server::{Culprit, How, State};
+use bsm_core::servers::{self, Known};
 use bsm_core::{hours, tray, update, VERSION};
 use eframe::egui::{self, Color32, RichText, Rounding, Stroke};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -60,6 +61,22 @@ struct StatusLine {
     headline: &'static str,
 }
 
+const FIRST_SERVER: &str = "First server";
+
+fn server_name(server: &Known) -> &str {
+    server.name.as_deref().unwrap_or(FIRST_SERVER)
+}
+
+fn state_dot(ui: &mut egui::Ui, state: State) {
+    let color = match state {
+        State::Running => GOOD,
+        State::Starting => WARN,
+        State::Stopped => MUTED,
+    };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(10.0, 18.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 4.5, color);
+}
+
 /// `2 h 5 min`, for how long the server has been running.
 fn duration_text(seconds: u64) -> String {
     let minutes = seconds / 60;
@@ -96,6 +113,7 @@ impl App {
                 });
             });
             ui.add_space(14.0);
+            self.server_choice(ui, actions);
 
             ui.spacing_mut().item_spacing.y = 3.0;
             for (number, (tab, icon, label, hint)) in TABS.into_iter().enumerate() {
@@ -123,6 +141,32 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Which server this window is for, while there are several on this PC.
+    fn server_choice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let this = servers::current();
+        if self.servers.is_empty() {
+            return;
+        }
+        let shown = this.as_deref().unwrap_or(FIRST_SERVER);
+        let width = ui.available_width();
+        let choice =
+            egui::ComboBox::from_id_salt("server").width(width).selected_text(shown).show_ui(ui, |ui| {
+                for server in &self.servers {
+                    ui.horizontal(|ui| {
+                        state_dot(ui, server.state);
+                        let entry = ui.selectable_label(server.name == this, server_name(server));
+                        let hint = format!("{}, port {}", server.state.word(), server.port);
+                        if entry.on_hover_text(hint).clicked() && server.name != this {
+                            actions.push(Action::OpenServer(server.name.clone()));
+                        }
+                    });
+                }
+            });
+        let hint = "This window is for this server. Another one opens in a window of its own.";
+        named(choice.response, &format!("Server: {shown}")).on_hover_text(hint);
+        ui.add_space(8.0);
     }
 
     fn nav_entry(&self, ui: &mut egui::Ui, tab: Tab, icon: char, label: &str) -> egui::Response {

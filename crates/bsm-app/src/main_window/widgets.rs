@@ -526,6 +526,34 @@ mod tests {
     }
 
     #[test]
+    fn a_field_keeps_the_keyboard_for_as_long_as_it_is_there() {
+        for with_screen_reader in [true, false] {
+            let ctx = Context::default();
+            if with_screen_reader {
+                ctx.enable_accesskit();
+            }
+            let mut text = String::new();
+            let mut frame = |events: Vec<Event>, focus: bool| {
+                let _ = ctx.run(RawInput { events, ..RawInput::default() }, |ctx| {
+                    let field = |ui: &mut egui::Ui| ui.text_edit_singleline(&mut text);
+                    let field = egui::CentralPanel::default().show(ctx, field).inner;
+                    if focus {
+                        field.request_focus();
+                    }
+                    focus_what_is_there(ctx);
+                });
+            };
+            frame(Vec::new(), true);
+            (0..5).for_each(|_| frame(Vec::new(), false));
+            for letter in ["a", "b", "c"] {
+                frame(vec![Event::Text(letter.into())], false);
+                frame(Vec::new(), false);
+            }
+            assert_eq!(text, "abc");
+        }
+    }
+
+    #[test]
     fn a_screen_reader_is_never_sent_to_what_is_gone() {
         let ctx = context();
         for gone in [false, true, false] {

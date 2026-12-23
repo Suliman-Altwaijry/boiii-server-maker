@@ -38,11 +38,12 @@ pub fn client_arguments(client_port: u16) -> String {
     format!("-launch +set net_port \"{client_port}\"")
 }
 
-/// First free UDP port after the server's.
-pub fn pick_client_port(server_port: u16) -> Result<u16> {
+/// First free UDP port after the server's, that is not `taken` by another
+/// server of this PC, running or not.
+pub fn pick_client_port(server_port: u16, taken: &[u16]) -> Result<u16> {
     let start = if server_port == u16::MAX { 27018 } else { server_port + 1 };
     (start.max(1024)..=u16::MAX)
-        .find(|p| *p != server_port && net::port_free(*p))
+        .find(|p| *p != server_port && !taken.contains(p) && net::port_free(*p))
         .ok_or_else(|| Error::Other("No free UDP port was found for the game.".into()))
 }
 
@@ -82,7 +83,7 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
 
     let status = server::status(env);
     let server_port = status.port;
-    let client_port = pick_client_port(server_port)?;
+    let client_port = pick_client_port(server_port, &crate::servers::ports(&env.data_dir))?;
     let connect = net::connect_command("127.0.0.1", server_port, &server::live::met(env).password);
     Ok(Plan { exe, game_dir, client_port, server_port, connect })
 }
@@ -213,10 +214,11 @@ mod tests {
         assert_eq!(client_arguments(27018), "-launch +set net_port \"27018\"");
         let held = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let server_port = held.local_addr().unwrap().port();
-        let p = pick_client_port(server_port).unwrap();
+        let p = pick_client_port(server_port, &[]).unwrap();
         // (Other tests open ports at the same time, so only the rule itself is checked.)
         assert!(p != server_port && p > server_port.min(u16::MAX - 1));
-        assert_ne!(pick_client_port(u16::MAX).unwrap(), u16::MAX);
+        assert_ne!(pick_client_port(u16::MAX, &[]).unwrap(), u16::MAX);
+        assert!(pick_client_port(server_port, &[p]).unwrap() != p, "another server is there now and then");
     }
 
     #[test]

@@ -21,6 +21,14 @@ impl Default for SetupOptions {
     }
 }
 
+/// What belongs to one server of this PC, and not to the next one that gets
+/// its files from there: scripts, saved games, logs, configs, its own BOIII.
+pub(super) fn is_of_one_server(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ours = name.starts_with("servermaker_") || name.starts_with("boiii") && name != CLIENT_EXE;
+    ours || name == "minidumps" || name.ends_with(".log")
+}
+
 /// Files whose content never changes after install, so a difference from
 /// the source means damage. Logs, player data and `boiii.exe` (which updates
 /// itself) are not in this group.
@@ -99,7 +107,12 @@ fn zombies_files(env: &Env) -> Vec<(PathBuf, PathBuf)> {
 /// the server folder is tried.
 fn way_for<'a>(env: &Env, opts: SetupOptions, sample: Option<&Path>) -> Way<'a> {
     let can = || sample.is_some_and(|file| fsutil::can_share(file, &env.server_dir));
-    Way { repair: opts.repair, share: env.settings.share_files && can(), fixed: &is_static_game_file }
+    Way {
+        repair: opts.repair,
+        share: env.settings.share_files && can(),
+        fixed: &is_static_game_file,
+        without: &|_| false,
+    }
 }
 
 fn zombies_way<'a>(env: &Env, opts: SetupOptions) -> Way<'a> {
@@ -160,7 +173,7 @@ fn say_who_shares(freed: u64, way: Way, with: &str, log: &dyn Fn(&str)) {
     }
     if way.share {
         log(&format!(
-            "  The server uses the files of {with} itself. Steam can check those: Properties > Installed Files > \
+            "  The server uses the files of {with} itself. Steam can check its own: Properties > Installed Files > \
              Verify."
         ));
     }
@@ -185,13 +198,17 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
         return Ok(());
     }
     let repairing = opts.repair && env.has_server_files();
+    let source = env.source_name();
     if repairing {
-        log(&format!("Repair: comparing the server's game files with the Steam install at {} (this reads every file and can take a few minutes)...", src.display()));
+        log(&format!("Repair: comparing the server's game files with {source} at {} (this reads every file and can take a few minutes)...", src.display()));
     } else {
-        log(&format!("Getting the server files from the Steam install: {}", src.display()));
+        log(&format!("Getting the server files from {source}: {}", src.display()));
         log("Linked folders (workshop content, sounds) are linked again, not duplicated.");
     }
-    let way = way_for(env, SetupOptions { repair: repairing, ..opts }, Some(&src.join(SERVER_EXE)));
+    let mut way = way_for(env, SetupOptions { repair: repairing, ..opts }, Some(&src.join(SERVER_EXE)));
+    if env.has_files_of_the_first() {
+        way.without = &is_of_one_server;
+    }
     let server_bytes = fsutil::tree_bytes_missing(src, &env.server_dir, way);
     let needed = server_bytes + zombies_bytes_missing(env, zombies_way(env, opts));
     need_room(&env.server_dir, needed, fsutil::free_space(&env.server_dir))?;
@@ -206,10 +223,10 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
             files(stats.files_repaired, "damaged file"),
             files(stats.files_added, "missing file")
         ));
-        say_who_shares(stats.bytes_freed, way, "the Steam install", log);
+        say_who_shares(stats.bytes_freed, way, source, log);
     } else {
         log(&format!(
-            "Copied {} ({}), {} shared with the Steam install ({}, no copies needed), {} already there, {} linked folders.",
+            "Copied {} ({}), {} shared with {source} ({}, no copies needed), {} already there, {} linked folders.",
             files(stats.files_copied, "file"),
             size_text(stats.bytes_copied),
             stats.files_shared,

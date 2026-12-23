@@ -362,6 +362,16 @@ pub fn bring_to_front(window: isize) {
     }
 }
 
+/// Brings the window with exactly this title to the front. False if there is none.
+pub fn show_window(title: &str) -> bool {
+    // SAFETY: the title ends with a zero and outlives the call.
+    let window = unsafe { FindWindowW(std::ptr::null(), wide(title).as_ptr()) };
+    if !window.is_null() {
+        bring_to_front(window as isize);
+    }
+    !window.is_null()
+}
+
 /// Asks a question in a small window of its own.
 pub fn ask(question: &str) -> bool {
     let (title, question) = (wide(APP_TITLE), wide(question));

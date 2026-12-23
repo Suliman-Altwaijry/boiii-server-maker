@@ -118,6 +118,8 @@ pub struct Settings {
     pub script_mods: Vec<String>,
     /// A page for the host's phone in the home network, see [`crate::phone`].
     pub phone: bool,
+    /// Where that page is. Each server on this PC has its own.
+    pub phone_port: u16,
     /// The first steps on the Host page are not needed any more.
     pub guide_done: bool,
 }
@@ -205,6 +207,7 @@ impl Settings {
             announcements: d.announcements,
             announce_minutes: d.announce_minutes,
             phone: d.phone,
+            phone_port: d.phone_port,
             guide_done: d.guide_done,
             ..s
         }
@@ -319,6 +322,7 @@ impl Default for Settings {
             rules: crate::rules::Rules::default(),
             script_mods: Vec::new(),
             phone: false,
+            phone_port: crate::phone::PORT,
             guide_done: false,
         }
     }
@@ -442,6 +446,9 @@ impl Settings {
     pub fn sanitize(&mut self) {
         if self.port < 1024 {
             self.port = 27017;
+        }
+        if self.phone_port < 1024 {
+            self.phone_port = crate::phone::PORT;
         }
         if self.max_players == 0 || self.max_players > 8 {
             self.max_players = 4;

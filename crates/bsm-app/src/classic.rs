@@ -14,8 +14,8 @@ use bsm_core::next_step::Step;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    crash, install, left_out, net, netcheck, paths, public, sent_invite, steamcmd, window_icon, Error,
-    APP_TITLE,
+    crash, install, left_out, net, netcheck, paths, public, sent_invite, servers, steamcmd, window_icon,
+    Error, APP_TITLE,
 };
 use std::cell::{Cell, RefCell};
 use std::os::windows::process::CommandExt;
@@ -857,7 +857,7 @@ fn build() -> Result<Rc<App>, nwg::NwgError> {
     nwg::Window::builder()
         .size((940, 774))
         .position((200, 40))
-        .title(&format!("{APP_TITLE} {}", bsm_core::VERSION))
+        .title(&servers::window_title(servers::current().as_deref()))
         .flags(nwg::WindowFlags::WINDOW | nwg::WindowFlags::VISIBLE | nwg::WindowFlags::MINIMIZE_BOX)
         .build(&mut app.window)?;
     if let Some(window) = app.window.handle.hwnd() {
@@ -1073,6 +1073,9 @@ fn main() {
     server::keep_output_if_asked();
     if let Err(e) = nwg::init() {
         nwg::fatal_message(APP_TITLE, &format!("Could not start the user interface: {e}"));
+    }
+    if let Err(e) = servers::choose_from_arguments() {
+        nwg::fatal_message(APP_TITLE, &e.to_string());
     }
     crash::write_down(paths::data_dir());
     set_ui_font();

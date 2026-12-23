@@ -15,7 +15,7 @@ use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, lag, left_out, net, netcheck, newer,
     paths, phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log,
-    steamcmd, trusted, tunnel, update, visits, Error,
+    servers, steamcmd, trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -94,6 +94,11 @@ Boiii Server Maker - command line
   bsm backup [FILE]          Save settings, presets, scores, saved games, bans and
                              script mods in one file, for example for a new PC
   bsm restore FILE           Take it back. What was there is kept in a backup, too
+  bsm servers                Show the servers of this PC. Several can run at once, each
+                             with its own port, settings, scores and players:
+                             bsm servers add NAME, bsm servers remove NAME.
+                             Any command is for the first one, or for another with
+                             --server NAME: bsm start --server NAME
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
                              --follow also the next ones, until Ctrl+C.
@@ -163,7 +168,7 @@ struct Args {
 }
 
 fn parse(settings: &mut Settings) -> Result<Args, String> {
-    let mut it = std::env::args().skip(1);
+    let mut it = servers::arguments().into_iter();
     let command = it.next().unwrap_or_else(|| "help".into());
     let mut a = Args {
         command,
@@ -406,6 +411,9 @@ fn log(line: &str) {
 fn print_status(env: &Env) -> State {
     if let Some(version) = update::known(&env.data_dir) {
         println!("Note: version {version} of this program is out: {}", update::page());
+    }
+    if let Some(name) = servers::current() {
+        println!("Server:        {name}");
     }
     println!("Data folder:   {}", env.data_dir.display());
     println!("Server folder: {}", env.server_dir.display());
@@ -1199,6 +1207,7 @@ fn run() -> Result<i32, Error> {
             backup::restore(&Env::discover(settings), &backup, &log)?;
             Ok(0)
         }
+        "servers" => servers_command(&args.positional, &Env::discover(settings), &log),
         "visitors" => {
             let visits = visits::list(&data);
             if visits.is_empty() {
@@ -1346,6 +1355,39 @@ fn run() -> Result<i32, Error> {
     }
 }
 
+fn servers_command(words: &[String], env: &Env, log: &dyn Fn(&str)) -> Result<i32, Error> {
+    let first = paths::first_data_dir();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words[..] {
+        [] => {
+            for server in servers::list(&first) {
+                let (name, port) = (server.name.as_deref().unwrap_or(servers::FIRST), server.port);
+                let state = server.state.word();
+                println!("{name:<24} port {port:<6} {state:<9} {}  ({})", server.map, server.title);
+            }
+            println!("\nA command for one of them:  bsm start --server NAME");
+            println!("Another one:                bsm servers add NAME");
+        }
+        ["add", name] => {
+            let data = servers::add(&first, name, env)?;
+            let settings = Settings::load(&data);
+            println!(
+                "The server \"{name}\" is there, with the settings of this one and port {}.",
+                settings.port
+            );
+            println!("Its game rules, map and name are its own from now on. Start it with:");
+            println!("  bsm start --server \"{name}\"");
+        }
+        ["remove", name] => drop(servers::remove(&first, name, log)?),
+        _ => {
+            return Err(Error::other(
+                "Write it like this: bsm servers, bsm servers add NAME or bsm servers remove NAME",
+            ))
+        }
+    }
+    Ok(0)
+}
+
 /// For somebody who double-clicked this program: without a word, its console
 /// would only flash up.
 fn show_the_way() {
@@ -1379,6 +1421,10 @@ fn end_when_nobody_reads() {
 
 fn main() {
     server::keep_output_if_asked();
+    if let Err(e) = servers::choose_from_arguments() {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
     crash::write_down(paths::data_dir());
     end_when_nobody_reads();
     if std::env::args_os().len() == 1 && bsm_core::proc::has_own_console() {

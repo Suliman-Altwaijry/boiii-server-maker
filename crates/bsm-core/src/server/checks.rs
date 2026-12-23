@@ -116,7 +116,7 @@ pub fn checks(env: &Env) -> Vec<Check> {
         Check {
             name: "Server files",
             state: Todo,
-            detail: format!("will be copied from the Steam install at {}", s.display()),
+            detail: format!("will be taken from {} at {}", env.source_name(), s.display()),
         }
     } else {
         Check {

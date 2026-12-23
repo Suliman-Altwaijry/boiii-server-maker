@@ -59,6 +59,7 @@ pub mod script_mods;
 pub mod sent_invite;
 pub mod server;
 pub mod server_log;
+pub mod servers;
 pub mod settings;
 pub mod signal;
 pub mod steam;

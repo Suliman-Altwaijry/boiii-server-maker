@@ -17,7 +17,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
 use bsm_core::{
     autopilot, autostart, discord, game, joining, lag, net, netcheck, paths, phone, public, report, saves,
-    script_mods, steam, steamcmd, update, Error,
+    script_mods, servers, steam, steamcmd, update, Error,
 };
 use eframe::egui;
 use std::path::PathBuf;
@@ -123,6 +123,10 @@ pub enum Action {
     /// Everything that is the user's own, in one file.
     SaveBackup,
     RestoreBackup,
+    /// Show the window of another server of this PC. None: the first one.
+    OpenServer(Option<String>),
+    AddServer,
+    RemoveServer(String),
     /// Set back one of the last changes of the settings.
     Undo(Change),
     Open(PathBuf),
@@ -160,6 +164,15 @@ pub enum Action {
 }
 
 impl App {
+    pub(crate) fn open_server(&mut self, name: Option<&str>) {
+        let opened = std::env::current_exe()
+            .map_err(Error::from)
+            .and_then(|program| servers::open_window(&program, name));
+        if let Err(e) = opened {
+            self.dialog = Some(Dialog::notice("The window does not open", e.to_string()));
+        }
+    }
+
     fn kick(&mut self, ctx: &egui::Context, player: Player) {
         self.run_job(ctx, "Remove a player", move |env, log, _| {
             server::console(env)?.kick(&player)?;
@@ -447,6 +460,36 @@ impl App {
                         before.display()
                     );
                     let _ = tx.send(Message::Info("Everything is back".into(), text));
+                    Ok(())
+                });
+            }
+            Action::OpenServer(name) => self.open_server(name.as_deref()),
+            Action::AddServer => {
+                let name = self.new_server.trim().to_string();
+                if name.is_empty() {
+                    self.toast("Write a name for it first");
+                    return;
+                }
+                self.run_job(ctx, "Add a server", move |env, log, tx| {
+                    servers::add(&paths::first_data_dir(), &name, env)?;
+                    log(&format!("The server \"{name}\" was added. It has a window of its own."));
+                    let _ = tx.send(Message::ServerAdded(name));
+                    Ok(())
+                });
+            }
+            Action::RemoveServer(name) => {
+                let wake = ctx.clone();
+                self.run_job(ctx, "Remove a server", move |_, log, tx| {
+                    let question = format!(
+                        "The folder of the server \"{name}\" is deleted. Its settings, scores and saved games are \
+                         kept in a backup, and the files of the game stay where they are."
+                    );
+                    let title = format!("Remove \"{name}\"?");
+                    if ask(tx, &wake, &title, question, "Remove it") {
+                        let kept = servers::remove(&paths::first_data_dir(), &name, log)?;
+                        let text = format!("What was its own is kept in\n{}", kept.display());
+                        let _ = tx.send(Message::Info(format!("\"{name}\" is removed"), text));
+                    }
                     Ok(())
                 });
             }

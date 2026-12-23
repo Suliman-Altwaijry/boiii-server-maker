@@ -45,12 +45,13 @@ use bsm_core::script_mods::ScriptMod;
 use bsm_core::server::live::Running;
 use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
+use bsm_core::servers::Known;
 use bsm_core::settings::Settings;
 use bsm_core::tunnel::Found;
 use bsm_core::visits::Visit;
 use bsm_core::{
-    autostart, content, crash, install, lag, net, paths, reached, sent_invite, tray, update, APP_TITLE,
-    VERSION,
+    autostart, content, crash, install, lag, net, paths, reached, sent_invite, servers, tray, update,
+    APP_TITLE, VERSION,
 };
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -325,6 +326,10 @@ struct App {
     picker: Option<Picker>,
     map_search: String,
     preset_name: String,
+    /// All servers of this PC, if there is more than this one.
+    servers: Vec<Known>,
+    /// Name for another one.
+    new_server: String,
     scores: Vec<Game>,
     scores_shown: pages::Scores,
     log_search: String,
@@ -453,6 +458,8 @@ impl App {
             picker: None,
             map_search: String::new(),
             preset_name: String::new(),
+            servers: Vec::new(),
+            new_server: String::new(),
             settings_error: None,
             scores: scores::best(scores::load(&data)),
             scores_shown: pages::Scores::default(),
@@ -477,6 +484,7 @@ impl App {
         app.start_server_log(cc.egui_ctx.clone());
         app.start_update_look(cc.egui_ctx.clone());
         app.start_steam_look(cc.egui_ctx.clone());
+        app.start_servers_look(cc.egui_ctx.clone());
         app.refresh(&cc.egui_ctx);
         app
     }
@@ -822,13 +830,18 @@ fn ways_to_draw() -> [(&'static str, eframe::Renderer, egui_wgpu::WgpuConfigurat
 
 fn main() {
     server::keep_output_if_asked();
+    if let Err(e) = servers::choose_from_arguments() {
+        let notice = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title(APP_TITLE);
+        notice.set_description(e.to_string()).show();
+        return;
+    }
     if std::env::args().any(|a| a == "--classic") {
         fall_back_to_classic();
         return;
     }
     crash::write_down(paths::data_dir());
     // Windows has started: the server comes back without a window.
-    let to_resume = std::env::args().skip(1).eq(["--do", autostart::ACTION].map(String::from));
+    let to_resume = servers::arguments() == ["--do", autostart::ACTION];
     if to_resume && bsm_core::background::resume(&paths::exe_dir(), &paths::data_dir()).is_ok() {
         return;
     }
@@ -836,7 +849,7 @@ fn main() {
     let mut errors: Vec<String> = Vec::new();
     for (way, renderer, wgpu_options) in ways_to_draw() {
         let viewport = egui::ViewportBuilder::default()
-            .with_title(format!("{APP_TITLE} {VERSION}"))
+            .with_title(servers::window_title(servers::current().as_deref()))
             .with_inner_size([1120.0, 800.0])
             .with_min_inner_size([940.0, 620.0])
             .with_drag_and_drop(true)

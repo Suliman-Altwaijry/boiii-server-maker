@@ -19,7 +19,8 @@ use bsm_core::install::{self, Copy, Installed};
 use bsm_core::proc::ProcInfo;
 use bsm_core::server::{self, Env, State};
 use bsm_core::settings::Settings;
-use bsm_core::{autostart, background, paths, public, update, window_icon, APP_NAME, APP_TITLE, VERSION};
+use bsm_core::{autostart, background, paths, public, servers, update, window_icon};
+use bsm_core::{APP_NAME, APP_TITLE, VERSION};
 use std::cell::RefCell;
 use std::fs;
 use std::io::{Cursor, Write};
@@ -201,19 +202,18 @@ fn install(opts: &Options) -> Result<bool, String> {
     show_new_icons();
 
     // Windows of the old version are closed and opened again as the new one.
-    let data = paths::data_dir();
-    let unseen = background::is_on(&data);
-    let still_open = install::close(&open, &data, CLOSING);
+    let first = paths::first_data_dir();
+    let all = servers::data_dirs(&first);
+    let unseen: Vec<&PathBuf> = all.iter().filter(|dir| background::is_on(dir)).collect();
+    let has_window = |dir: &&PathBuf| background::is_looked_after(dir) && !background::is_on(dir);
+    let mut windows: Vec<&PathBuf> = all.iter().filter(has_window).collect();
+    let still_open = install::close(&open, &all, CLOSING);
     // One that is still open keeps its file until the next update.
     let patience = if still_open.is_empty() { LETTING_GO } else { Duration::ZERO };
     install::remove_replaced(dir, patience);
     if let Some(old) = &opts.moved_from {
         let old_exe = old.dir.join(MAIN_EXE);
-        let was_on = autostart::is_on(&old_exe);
-        let _ = autostart::set(&old_exe, false);
-        if was_on {
-            let _ = autostart::set(&target, true);
-        }
+        autostart::move_all(&old_exe, &target);
         if still_open.is_empty() {
             clear(old);
         }
@@ -226,14 +226,28 @@ fn install(opts: &Options) -> Result<bool, String> {
     if again.is_empty() && opts.launch && still_open.is_empty() {
         again.push(MAIN_EXE);
     }
-    // A window looks after a running server. Without one, that goes on unseen.
-    if again.is_empty() && unseen && !background::is_on(&data) {
-        let _ = background::start(dir, &data);
+    // One that is there still is no window, but `bsm watch` in a terminal.
+    windows.retain(|data| !background::is_looked_after(data));
+    if again.is_empty() {
+        windows.clear();
+    } else if windows.is_empty() {
+        windows.push(&first);
     }
-    for exe in again {
-        let mut window = std::process::Command::new(dir.join(exe));
-        window.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let _ = window.spawn();
+    // Which server the classic window was for is not known when both were open.
+    again.truncate(if windows.len() > 1 { 1 } else { 2 });
+    // A window looks after a running server. Without one, that goes on unseen.
+    for data in unseen.into_iter().filter(|data| !windows.contains(data)) {
+        if !background::is_looked_after(data) {
+            let _ = background::start(dir, data);
+        }
+    }
+    for data in windows {
+        for exe in &again {
+            let mut window = std::process::Command::new(dir.join(exe));
+            window.env(servers::VARIABLE, servers::name_of(data).unwrap_or_default());
+            window.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            let _ = window.spawn();
+        }
     }
     Ok(still_open.is_empty())
 }
@@ -260,8 +274,8 @@ fn clear(old: &Copy) {
 
 /// A server without this program would run on unseen, with the router's port
 /// open to it.
-fn stop_server() {
-    let env = Env::discover(Settings::load(&paths::data_dir()));
+fn stop_server(data: &Path) {
+    let env = Env::new(Settings::load(data), data.to_path_buf(), Vec::new());
     if server::status(&env).state != State::Stopped || public::current(&env).is_some() {
         let _ = public::stop(&env, &silent_log);
     }
@@ -278,7 +292,8 @@ fn uninstall(dir: &Path) -> Result<(), String> {
             list.display()
         )
     })?;
-    let still_open = install::close(&installed.open_programs(dir), &paths::data_dir(), CLOSING);
+    let all = servers::data_dirs(&paths::first_data_dir());
+    let still_open = install::close(&installed.open_programs(dir), &all, CLOSING);
     if let Some(program) = still_open.first() {
         return Err(format!(
             "{} is still open (process {}). Nothing was removed. Close it and try again.",
@@ -290,8 +305,10 @@ fn uninstall(dir: &Path) -> Result<(), String> {
     // the shortcuts that it has too are its own now.
     let other = Copy::find(&user()).filter(|copy| !copy.is_in(dir));
     if other.is_none() {
-        stop_server();
-        server::remove_output_helper(&paths::data_dir());
+        for data in &all {
+            stop_server(data);
+            server::remove_output_helper(data);
+        }
         bsm_core::plain_path::remove_links();
     }
     install::remove_replaced(dir, LETTING_GO);
@@ -309,7 +326,7 @@ fn uninstall(dir: &Path) -> Result<(), String> {
     if other.is_none() {
         let _ = user().delete_subkey_all(install::APPS_ENTRY);
     }
-    let _ = autostart::set(&dir.join(MAIN_EXE), false);
+    autostart::forget_all(&dir.join(MAIN_EXE));
 
     // This program cannot delete itself while running: a short delayed
     // command removes it, the list and then the folder if it is empty.

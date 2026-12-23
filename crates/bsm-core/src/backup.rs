@@ -7,7 +7,7 @@ use crate::error::{io_ctx, Error, Result};
 use crate::rcon::Banned;
 use crate::server::{self, Env, State, CUSTOM_CFG_NAME};
 use crate::settings::Settings;
-use crate::{autopilot, fsutil, left_out, saves, scores, script_mods, visits};
+use crate::{autopilot, fsutil, left_out, saves, scores, script_mods, servers, visits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -261,7 +261,27 @@ pub fn restore(env: &Env, backup: &Backup, log: &dyn Fn(&str)) -> Result<PathBuf
     settings.server_dir = settings.server_dir.filter(there).or(now.server_dir);
     // This PC's firewall has to be asked first.
     settings.phone = now.phone;
+    settings.phone_port = now.phone_port;
+    if servers::is_anothers_port(data, settings.port) {
+        settings.port = now.port;
+    }
 
+    put(env, backup, settings)?;
+    log(&format!("Restored: {}.", backup.describe()));
+    Ok(before)
+}
+
+/// For a further server on this PC: what the host has set up once, and not
+/// what happened on the other server.
+pub(crate) fn take_over(from: &Env, to: &Env, settings: Settings) -> Result<()> {
+    let mut all = Backup::of(from)?;
+    all.saves.clear();
+    all.data.retain(|name, _| *name == "banned.json");
+    put(to, &all, settings)
+}
+
+fn put(env: &Env, backup: &Backup, settings: Settings) -> Result<()> {
+    let data = &env.data_dir;
     for (name, bytes) in &backup.data {
         fsutil::write_whole(&data.join(name), &String::from_utf8_lossy(bytes))?;
     }
@@ -290,9 +310,7 @@ pub fn restore(env: &Env, backup: &Backup, log: &dyn Fn(&str)) -> Result<PathBuf
         io_ctx(fs::write(&path, bytes), "write", &path)?;
     }
     // Last: whoever sees them changed finds everything else in its place.
-    settings.save(data)?;
-    log(&format!("Restored: {}.", backup.describe()));
-    Ok(before)
+    settings.save(data)
 }
 
 fn forget_old(folder: &Path) {

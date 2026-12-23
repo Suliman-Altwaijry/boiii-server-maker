@@ -103,15 +103,16 @@ impl Copy {
 }
 
 /// Asks programs to close their windows, as a click on the X does, and waits
-/// for them. The one that looks after the server in the background ends too.
+/// for them. Those that look after a server in the background end too.
 /// Returns those that are still there: they have no window, or are in the
 /// middle of something.
-pub fn close(programs: &[ProcInfo], data_dir: &Path, patience: Duration) -> Vec<ProcInfo> {
+pub fn close(programs: &[ProcInfo], data_dirs: &[PathBuf], patience: Duration) -> Vec<ProcInfo> {
     let _sign = Signal::put_up(CLOSING);
     let is_open = |p: &ProcInfo| proc::info(p.pid).is_some_and(|now| now.created == p.created);
     let is_tool =
         |p: &ProcInfo| p.exe.file_name().is_some_and(|name| name.eq_ignore_ascii_case(background::PROGRAM));
-    let relieved = programs.iter().any(is_tool) && background::relieve(data_dir);
+    let relieve = |dirs: &[PathBuf]| dirs.iter().filter(|dir| background::relieve(dir)).count() > 0;
+    let relieved = programs.iter().any(is_tool) && relieve(data_dirs);
     let asked: Vec<&ProcInfo> =
         programs.iter().filter(|p| proc::ask_to_close(p.pid) || relieved && is_tool(p)).collect();
     let deadline = Instant::now() + patience;
@@ -260,7 +261,10 @@ mod tests {
         assert_eq!(fs::read(dir.join("readme.txt")).unwrap(), b"new");
         assert!(old.try_wait().unwrap().is_none(), "the old one still runs");
         // It has no window that could be closed.
-        assert_eq!(close(&[proc::info(old.id()).unwrap()], dir, Duration::from_secs(5)).len(), 1);
+        assert_eq!(
+            close(&[proc::info(old.id()).unwrap()], &[dir.to_path_buf()], Duration::from_secs(5)).len(),
+            1
+        );
         let kept = ["more", "notes.old-version", "readme.txt", "tool.exe"];
         assert_eq!(names(dir), [&kept[..], &["tool.exe.old-version1"]].concat());
 

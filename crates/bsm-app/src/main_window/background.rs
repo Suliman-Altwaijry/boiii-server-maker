@@ -21,6 +21,7 @@ use bsm_core::script_errors::ScriptError;
 use bsm_core::server::live::{self, Running};
 use bsm_core::server::{self, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
+use bsm_core::servers::{self, Known};
 use bsm_core::settings::Settings;
 use bsm_core::tray;
 use bsm_core::tunnel::{self, Found};
@@ -47,6 +48,10 @@ pub enum Message {
     ServerLog(Vec<Line>),
     /// What the server answered to a command.
     Answer(String),
+    /// The servers of this PC, if there is more than one.
+    Servers(Vec<Known>),
+    /// Another one was added: its window opens.
+    ServerAdded(String),
     /// A fresh look at the PC finished.
     Discovered(Discovery),
     /// The status poller's latest view of the server.
@@ -470,6 +475,27 @@ impl App {
         });
     }
 
+    /// How the other servers of this PC are, while there are any.
+    pub(crate) fn start_servers_look(&self, ctx: egui::Context) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let first = paths::first_data_dir();
+            let mut before = Vec::new();
+            loop {
+                let only_one = servers::names(&first).is_empty();
+                let looked = || if only_one { Vec::new() } else { servers::list(&first) };
+                if let Some(now) = crash::contained(looked).ok().filter(|now| *now != before) {
+                    before.clone_from(&now);
+                    if tx.send(Message::Servers(now)).is_err() {
+                        return; // the window is gone
+                    }
+                    ctx.request_repaint();
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+    }
+
     fn files_have_come(&mut self) {
         call_for_attention(self.window);
         // Somebody who read that the files are missing, and went to Steam, has
@@ -656,6 +682,11 @@ impl App {
                         self.toast("A script has a mistake. The Mods page says which one");
                     }
                     self.script_errors = errors;
+                }
+                Message::Servers(servers) => self.servers = servers,
+                Message::ServerAdded(name) => {
+                    self.new_server.clear();
+                    self.open_server(Some(&name));
                 }
                 Message::Addresses(addresses) => {
                     self.addresses = addresses;

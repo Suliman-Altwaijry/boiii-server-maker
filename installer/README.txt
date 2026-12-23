@@ -149,6 +149,12 @@ your settings, presets, scores, saved games, bans and script mods into one
 file, and "Restore a backup" takes them back. The game and the server files
 come from Steam. Your server's password is in the file: keep it to yourself.
 
+Several servers on one PC, for example one with mods and one without: write a
+name into "Several servers on this PC" on the Setup page and press "Add
+server". It begins with your settings and has its own port, scores, saved
+games and window; the list at the top left goes from one to the other. They
+can run at the same time and share the files of the game.
+
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions
 with plain Windows controls. Game rules and script mods you have chosen stay
@@ -466,6 +472,8 @@ bsm.exe does the same from a terminal:
     bsm automation open=18:00-23:30 open_days=mon-fri
     bsm changes undo 1
     bsm backup D:\
+    bsm servers add Modded       (another server on this PC)
+    bsm start --server Modded    (any command can be for that one)
     bsm play
     bsm restart     (a public server stays public)
     bsm stop

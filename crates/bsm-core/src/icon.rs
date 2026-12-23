@@ -6,7 +6,7 @@ use crate::hours::{self, Clock};
 use crate::server::{self, Env, Mended, State, Status};
 use crate::settings::Settings;
 use crate::tray::{self, Tray, Voice, Wish};
-use crate::{background, net, public, sent_invite, visits, APP_TITLE};
+use crate::{background, net, public, sent_invite, servers, visits, APP_TITLE};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -60,6 +60,7 @@ impl ServerIcon {
     }
 
     pub fn say(&mut self, state: &str) {
+        let state = &servers::named(state);
         match &self.tray {
             Some(tray) => tray.voice.say(state),
             None if self.closed => {}
@@ -88,7 +89,7 @@ impl ServerIcon {
     /// A notification, if the icon is there.
     pub fn tell(&self, title: &str, text: &str) {
         if let Some(tray) = &self.tray {
-            tray.voice.tell(title, text);
+            tray.voice.tell(&servers::named(title), text);
         }
     }
 

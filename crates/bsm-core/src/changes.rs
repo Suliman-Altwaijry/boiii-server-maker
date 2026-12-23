@@ -27,7 +27,7 @@ const GROUPS: [&str; 2] = ["rules", "presets"];
 const NOT_NOTED: [&str; 2] = ["continue_save", "guide_done"];
 
 /// What a person reads for a setting, in the words of the window.
-const NAMES: [(&str, &str); 63] = [
+const NAMES: [(&str, &str); 64] = [
     ("game_dir", "Folder of Black Ops III"),
     ("server_dir", "Folder of the server"),
     ("port", "UDP port"),
@@ -74,6 +74,7 @@ const NAMES: [(&str, &str); 63] = [
     ("announce_minutes", "Minutes between two messages"),
     ("script_mods", "Script mods"),
     ("phone", "Page for your phone"),
+    ("phone_port", "Port of the page for the phone"),
     ("rules.weapon_set", "Weapon set"),
     ("rules.set_upgraded", "Weapon set Pack-a-Punched"),
     ("rules.box_contents", "Mystery box"),

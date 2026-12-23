@@ -36,6 +36,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You choose who may open it. |
 | **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
+| **Several servers** | More than one at the same time on one PC, each with its own port, settings, scores and window. They share the files of the game. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. |
 | **Automation** | Daily restart, stop when empty, timed messages, a page for your phone, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |
@@ -146,14 +147,22 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe start --continue 1                        # go on from saved game 1
 .\bsm.exe log --follow                              # what the server says
 .\bsm.exe backup D:\                                # settings, scores, saved games, bans and mods in one file
+.\bsm.exe servers add Modded                        # another server on this PC, with its own port
+.\bsm.exe start --server Modded                     # any command can be for that one
 .\bsm.exe report                                    # what a bug report needs
 .\bsm.exe stop
 .\bsm.exe help                                      # everything else
 ```
 
+### Several servers on one PC
+
+Setup page, "Several servers on this PC": write a name and press **Add server**, or `bsm servers add NAME`. The new one begins with the settings, bans and script mods of the server you add it from, and is on its own from then on: port (the next free one, UDP `27018` at first), map, rules, scores, saved games, phone page, start with Windows. Each has a window of its own; the list at the top left of the window shows which ones run and opens the others. They can run at the same time, as far as the PC has the memory and the processor for it. The files of the game are shared where both folders are on the same drive.
+
+In a terminal, every command is for the first server, or for another one with `--server NAME`. **Go public** opens the port of the server it is pressed for. A tunnel leads to one port, so each server needs its own; the same goes for the Discord message, so a new server begins without both. A removed server leaves a backup of its settings, scores and saved games in the `backups` folder.
+
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there. BOIII's own crash reports are in `%LOCALAPPDATA%\boiii\minidumps`; at a start, all but the ten newest about the server are deleted.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`, those of further servers in `servers\NAME` there. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there. BOIII's own crash reports are in `%LOCALAPPDATA%\boiii\minidumps`; at a start, all but the ten newest about the server are deleted.
 
 Moving to a new PC, or installing Windows again? "Save a backup" on the Setup page (or `bsm backup`) puts the settings, presets, scores, saved games, bans and script mods into one `.zip`; "Restore a backup" (or `bsm restore FILE`) takes them back, and first saves what was there. The game and the server files come from Steam. The file has your server's password and the address of your Discord webhook in it, so do not send it to anybody.
 

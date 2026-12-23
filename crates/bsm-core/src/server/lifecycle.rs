@@ -93,6 +93,16 @@ pub enum State {
     Running,
 }
 
+impl State {
+    pub fn word(self) -> &'static str {
+        match self {
+            State::Stopped => "stopped",
+            State::Starting => "starting",
+            State::Running => "running",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Status {
     pub state: State,

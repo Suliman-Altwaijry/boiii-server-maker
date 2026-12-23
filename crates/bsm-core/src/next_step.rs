@@ -85,7 +85,7 @@ impl Here {
     fn of(env: &Env) -> Here {
         Here {
             ready: false,
-            server_files: env.has_server_files(),
+            server_files: env.has_server_files() || env.has_files_of_the_first(),
             zombies: server::has_zombies(&env.server_dir),
             stopped_early: env.steamcmd_stopped_early(),
         }

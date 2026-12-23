@@ -95,7 +95,7 @@ fn home() -> std::result::Result<Ipv4Addr, String> {
 /// in the phone.
 pub fn code(data_dir: &Path) -> Result<(Vec<Vec<bool>>, String)> {
     let home = home().map_err(Error::Other)?;
-    let link = format!("http://{home}:{PORT}/#{}", key(data_dir)?);
+    let link = format!("http://{home}:{}/#{}", Settings::load(data_dir).phone_port, key(data_dir)?);
     Ok((qr(&link), link))
 }
 
@@ -717,7 +717,7 @@ impl Phone {
     }
 
     fn keep_open(&mut self, env: &Env) -> std::result::Result<(), String> {
-        let address = SocketAddrV4::new(home()?, PORT);
+        let address = SocketAddrV4::new(home()?, env.settings.phone_port);
         let key = key(&env.data_dir).map_err(|e| e.to_string())?;
         if self.open.as_ref().is_some_and(|(page, desk)| page.address == address && desk.key == key) {
             return Ok(());
