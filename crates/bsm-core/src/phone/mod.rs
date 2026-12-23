@@ -475,7 +475,7 @@ impl Desk {
             "told": self.told.list(),
             "again": !running && papers.view.was_public,
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
-            "invite": running.then(|| invite(&env.settings, open.as_ref(), papers.view.port)),
+            "invite": running.then(|| invite(&server::live::met(&env), open.as_ref(), papers.view.port)),
             "job": papers.job,
             "news": { "number": papers.news.0, "text": papers.news.1, "bad": papers.news.2 },
         })

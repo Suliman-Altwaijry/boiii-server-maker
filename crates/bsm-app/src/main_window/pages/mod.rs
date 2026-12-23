@@ -484,7 +484,19 @@ impl App {
 
     /// The provider has given out another address, or the router at home.
     fn old_invite_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        let Some(old) = &self.old_invite else { return };
+        let Some(old) = &self.old_invite else {
+            if self.old_password {
+                let text =
+                    "The server has another password now, and the invite you sent lets nobody in. Send \
+                    the new one to those who may join.";
+                notice(ui, icons::MAIL, text, WARN, |ui| {
+                    if button(ui, icons::COPY, "Copy new invite").clicked() {
+                        actions.push(Action::CopyInvite);
+                    }
+                });
+            }
+            return;
+        };
         let (text, now) = match (self.open_to_internet(), bsm_core::net::preferred(&self.addresses)) {
             (Some(open), _) => (
                 "Your internet address has changed, and the invite you sent leads nowhere now. Send your \

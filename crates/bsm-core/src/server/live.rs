@@ -85,6 +85,34 @@ impl Running {
     }
 }
 
+impl Running {
+    /// The settings of `now` as somebody who joins meets them: what the server
+    /// has not taken over yet does not count.
+    pub fn met(&self, now: &Settings) -> Settings {
+        let old = &self.settings;
+        Settings {
+            server_name: old.server_name.clone(),
+            password: old.password.clone(),
+            max_players: old.max_players,
+            map: old.map.clone(),
+            rotation: old.rotation.clone(),
+            mod_id: old.mod_id.clone(),
+            menu: old.menu,
+            script_mods: old.script_mods.clone(),
+            ..now.clone()
+        }
+    }
+}
+
+/// The same for this moment. Without a server, the next one has all of them.
+pub fn met(env: &Env) -> Settings {
+    let runs = load_run(env).is_some_and(|run| managed_process(&run).is_some());
+    match running(env).filter(|_| runs) {
+        Some(running) => running.met(&env.settings),
+        None => env.settings.clone(),
+    }
+}
+
 /// "God mode, Weapon set and 2 more".
 pub fn in_words(titles: &[String]) -> String {
     match titles {
@@ -228,6 +256,36 @@ mod tests {
         assert!(old.can_use(&now).is_empty());
         assert_eq!(old.waiting(&now).len(), 5);
         assert!(all.can_use(&before).is_empty() && all.waiting(&before).is_empty());
+    }
+
+    #[test]
+    fn whoever_joins_meets_the_old_password() {
+        let before = Settings { password: "old".into(), map: "zm_zod".into(), ..Settings::default() };
+        let mut now = before.clone();
+        now.password = "new".into();
+        now.choose_map("zm_moon");
+        now.listed = !now.listed;
+        let met = runs(&before, true, true).met(&now);
+        assert_eq!((met.password.as_str(), met.map.as_str(), met.listed), ("old", "zm_zod", now.listed));
+
+        // The process of this test stands in for the server.
+        let folder = tempfile::tempdir().unwrap();
+        let env = Env::new(now.clone(), folder.path().to_path_buf(), Vec::new());
+        assert_eq!(super::met(&env).password, "new", "none runs");
+        let me = proc::info(std::process::id()).unwrap();
+        let run = |created: u64, exe: &std::path::Path| {
+            let run = serde_json::json!({
+                "pid": std::process::id(), "created": created, "exe": exe, "port": 27017, "map": "zm_zod", "log": ""
+            });
+            fs::write(env.run_file(), run.to_string()).unwrap();
+        };
+        fs::write(started_file(&env), serde_json::to_string(&before.at_start()).unwrap()).unwrap();
+        run(me.created, &me.exe);
+        assert_eq!(super::met(&env).password, "old");
+        // Of another program: other tests start this one once more, and that
+        // would be the server after an update of itself.
+        run(1, &folder.path().join("boiii.exe"));
+        assert_eq!(super::met(&env).password, "new", "it is gone, and the next one has the new password");
     }
 
     #[test]

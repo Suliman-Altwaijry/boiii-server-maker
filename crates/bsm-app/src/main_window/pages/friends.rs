@@ -139,7 +139,8 @@ impl App {
         ui.add_space(6.0);
         let port = self.server_port();
         let invite = self.invite();
-        let command_for = |a: &Addr| net::connect_command(&a.ip.to_string(), port, &self.settings.password);
+        let password = self.met().password;
+        let command_for = |a: &Addr| net::connect_command(&a.ip.to_string(), port, &password);
         let others: Vec<_> = self.addresses.iter().map(|a| (a, command_for(a))).collect();
         let others: Vec<_> = others.into_iter().filter(|(_, command)| *command != invite).collect();
         if !others.is_empty() {
@@ -162,7 +163,7 @@ impl App {
         muted(ui, CANNOT_JOIN_HINT);
         ui.add_space(4.0);
         let needed = self.needed_by_players();
-        for obstacle in joining::obstacles(&self.settings, self.server_port(), self.reach(), &needed) {
+        for obstacle in joining::obstacles(&self.met(), self.server_port(), self.reach(), &needed) {
             let seen = RichText::new(obstacle.seen).size(14.5).color(INK);
             egui::CollapsingHeader::new(seen)
                 .id_salt(obstacle.seen)

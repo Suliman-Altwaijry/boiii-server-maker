@@ -390,6 +390,9 @@ fn print_status(env: &Env) -> State {
             println!("Note: the last invite for your home had {old}. Send friends the new one: bsm join");
         }
     }
+    if st.state != State::Stopped && sent_invite::has_old_password(env) {
+        println!("Note: the last invite had another password. Send friends the new one: bsm join");
+    }
     if let Some(l) = &st.log {
         // BOIII prints little when headless; only point at the file if it has content.
         if st.state != State::Stopped && std::fs::metadata(l).map(|m| m.len() > 0).unwrap_or(false) {
@@ -432,7 +435,7 @@ fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> 
     };
     println!("\n{}\n{}", report.title(), netcheck::format_findings(&report.findings).replace("\r\n", "\n"));
     if let Some(address) = &report.address {
-        println!("\nInvite:  {}", net::connect_to(address, &env.settings.password));
+        println!("\nInvite:  {}", net::connect_to(address, &live::met(env).password));
     }
     // Many routers close the port again after an hour or two when nobody asks.
     println!();
@@ -517,7 +520,7 @@ fn server_output(logs: &Path, most: usize, follow: bool) -> std::io::Result<()> 
 }
 
 fn message_for_friends(env: &Env, port: u16) -> String {
-    let s = &env.settings;
+    let s = &live::met(env);
     let open = public::current(env).map(|open| open.address);
     let own = net::preferred(&net::addresses()).map(|a| format!("{}:{port}", a.ip));
     let address = s.tunnel_address().map(str::to_string).or(open).or(own);
@@ -1089,19 +1092,14 @@ fn run() -> Result<i32, Error> {
             let env = Env::discover(settings);
             let status = server::status(&env);
             let port = status.port;
+            let met = live::met(&env);
             if let Some(open) = public::current(&env).filter(|_| status.state != State::Stopped) {
-                println!(
-                    "OPEN TO THE INTERNET\n\n  {}\n",
-                    net::connect_to(&open.address, &env.settings.password)
-                );
-                sent_invite::note(&env.data_dir, &open.address);
+                println!("OPEN TO THE INTERNET\n\n  {}\n", net::connect_to(&open.address, &met.password));
+                sent_invite::note(&env.data_dir, &open.address, &met.password);
             } else if let Some(here) = net::preferred(&net::addresses()) {
-                sent_invite::note_at_home(&env.data_dir, here, port);
+                sent_invite::note_at_home(&env.data_dir, here, port, &met.password);
             }
-            println!(
-                "{}",
-                net::join_help(port, &env.settings.password, &net::addresses()).replace("\r\n", "\n")
-            );
+            println!("{}", net::join_help(port, &met.password, &net::addresses()).replace("\r\n", "\n"));
             println!("TO SEND TO FRIENDS\n\n{}", message_for_friends(&env, port).replace("\r\n", "\n"));
             let running = status.state != State::Stopped;
             let reach = Reach::of(&env.settings, running, running && public::current(&env).is_some());
@@ -1114,8 +1112,8 @@ fn run() -> Result<i32, Error> {
             if running && public::is_kept_from_players(&env) {
                 println!("Note: the Windows Firewall keeps everybody else out, also friends in your home. (bsm firewall)\n");
             }
-            let needed = env.content().needed_by_players(&env.settings);
-            println!("{}", joining::text(&joining::obstacles(&env.settings, port, reach, &needed)));
+            let needed = env.content().needed_by_players(&met);
+            println!("{}", joining::text(&joining::obstacles(&met, port, reach, &needed)));
             Ok(0)
         }
         "fetch-server" => {

@@ -263,6 +263,8 @@ struct App {
     mended: Option<Mended>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
+    /// The invite that friends have holds a password that was changed since.
+    old_password: bool,
     /// The Windows Firewall keeps everybody else out, as far as that was looked at.
     kept_out: bool,
     /// A look at the firewall is going on.
@@ -396,6 +398,7 @@ impl App {
             too_often: false,
             mended: None,
             old_invite: None,
+            old_password: false,
             kept_out: false,
             firewall_looked_at: Arc::default(),
             update: update::known(&data),
@@ -465,20 +468,29 @@ impl App {
         self.public.as_ref().filter(|_| self.running())
     }
 
+    /// The settings as somebody who joins now meets them.
+    fn met(&self) -> Settings {
+        match self.runs.as_ref().filter(|_| self.running()) {
+            Some(runs) => runs.met(&self.settings),
+            None => self.settings.clone(),
+        }
+    }
+
     fn needed_by_players(&self) -> Needed {
-        content::needed(&self.discovery.maps, &self.discovery.mods, &self.settings)
+        content::needed(&self.discovery.maps, &self.discovery.mods, &self.met())
     }
 
     /// The command a friend pastes into the game console.
     fn invite(&self) -> String {
         let port = self.server_port();
+        let password = self.met().password;
         let public = self.open_to_internet().map(|o| o.address.as_str());
         if let Some(address) = self.settings.tunnel_address().or(public) {
-            return net::connect_to(address, &self.settings.password);
+            return net::connect_to(address, &password);
         }
         let ip =
             net::preferred(&self.addresses).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
-        net::connect_command(&ip, port, &self.settings.password)
+        net::connect_command(&ip, port, &password)
     }
 
     fn reach(&self) -> Reach {
@@ -500,14 +512,16 @@ impl App {
 
     /// The invite is on the clipboard, on its way to the friends.
     fn invite_was_copied(&mut self, ctx: &egui::Context) {
-        if self.settings.tunnel_address().is_none() {
-            if let Some(open) = self.open_to_internet() {
-                sent_invite::note(&paths::data_dir(), &open.address);
-            } else if let Some(here) = net::preferred(&self.addresses) {
-                sent_invite::note_at_home(&paths::data_dir(), here, self.server_port());
-            }
+        let (data, password) = (paths::data_dir(), self.met().password);
+        if self.settings.tunnel_address().is_some() {
+            sent_invite::note_password(&data, &password);
+        } else if let Some(open) = self.open_to_internet() {
+            sent_invite::note(&data, &open.address, &password);
+        } else if let Some(here) = net::preferred(&self.addresses) {
+            sent_invite::note_at_home(&data, here, self.server_port(), &password);
         }
         self.old_invite = None;
+        self.old_password = false;
         self.look_at_firewall(ctx);
     }
 

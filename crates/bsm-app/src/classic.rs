@@ -520,17 +520,17 @@ impl App {
             let addrs = net::addresses();
             let ip = net::preferred(&addrs).map(|a| a.ip.to_string()).unwrap_or_else(|| "127.0.0.1".into());
             let port = self.last_port.get();
-            let password = self.password.text();
+            let password = self.password_now();
             let cmd = match self.internet_address() {
                 Some(address) => {
-                    sent_invite::note(&paths::data_dir(), &address);
-                    net::connect_to(&address, password.trim())
+                    sent_invite::note(&paths::data_dir(), &address, &password);
+                    net::connect_to(&address, &password)
                 }
                 None => {
                     if let Some(here) = net::preferred(&addrs) {
-                        sent_invite::note_at_home(&paths::data_dir(), here, port);
+                        sent_invite::note_at_home(&paths::data_dir(), here, port, &password);
                     }
-                    net::connect_command(&ip, port, password.trim())
+                    net::connect_command(&ip, port, &password)
                 }
             };
             nwg::Clipboard::set_data_text(&self.window, &cmd);
@@ -544,7 +544,7 @@ impl App {
             }
             self.look_at_firewall();
         } else if handle == &self.btn_join.handle {
-            let help = net::join_help(self.last_port.get(), self.password.text().trim(), &net::addresses());
+            let help = net::join_help(self.last_port.get(), &self.password_now(), &net::addresses());
             self.append_log(&help);
             nwg::modal_info_message(&self.window, "How friends join", &help);
             self.look_at_firewall();
@@ -588,6 +588,14 @@ impl App {
             *self.game_override.borrow_mut() = None;
             self.refresh();
         }
+    }
+
+    /// The password of the server that runs, or what is typed here for the next.
+    fn password_now(&self) -> String {
+        let data = paths::data_dir();
+        let password = self.password.text().trim().to_string();
+        let env = Env::new(Settings { password, ..Settings::load(&data) }, data, Vec::new());
+        server::live::met(&env).password
     }
 
     /// The address for players on the internet, while there is one.
@@ -652,7 +660,7 @@ impl App {
             let report = public::go(env, &plan, log)?;
             let mut text = netcheck::format_findings(&report.findings);
             if let Some(address) = &report.address {
-                let invite = net::connect_to(address, &env.settings.password);
+                let invite = net::connect_to(address, &server::live::met(env).password);
                 let _ = tx.send(Msg::Clipboard(invite.clone()));
                 text = format!("Invite (copied already):\r\n{invite}\r\n\r\n{text}");
             }

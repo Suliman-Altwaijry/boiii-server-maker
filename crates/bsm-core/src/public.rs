@@ -179,6 +179,7 @@ pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
         netcheck::firewall_for(&env.client_exe())
     };
     let status = server::status(env);
+    let met = server::live::met(env);
     Plan {
         port: status.port,
         firewall,
@@ -187,8 +188,8 @@ pub fn plan(env: &Env, change_firewall: bool, log: &dyn Fn(&str)) -> Plan {
         agreed_before: load(env).agreed,
         by_hand: settings.port_forwarded,
         listed: settings.listed,
-        has_password: !settings.password.is_empty(),
-        menu: settings.menu,
+        has_password: !met.password.is_empty(),
+        menu: met.menu,
         menu_for_everyone: settings.menu_is_for_everybody(),
         menu_by_name: !settings.menu_players.is_empty(),
     }
@@ -547,7 +548,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
                             the old one, and the server in their Favorites, lead nowhere now.";
                 findings.push((Level::Warn, text.into()));
             }
-            sent_invite::note(&env.data_dir, &address);
+            sent_invite::note(&env.data_dir, &address, &server::live::met(&env).password);
             saved.open = Some(open);
             store(&env, &saved)?;
             findings.extend(tell_the_list(&env));

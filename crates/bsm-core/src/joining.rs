@@ -60,7 +60,8 @@ pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<
         add(
             "Something about the password",
             "They paste the whole invite, from \"password\" on, and not only the part that starts with \
-             \"connect\". After you changed the password, restart the server and send the new invite."
+             \"connect\". A new password counts once the server has it: press \"Use now\" at the top of \
+             the window, and then send them the invite again."
                 .into(),
         );
     }

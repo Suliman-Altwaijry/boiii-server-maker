@@ -644,7 +644,7 @@ pub fn count_players(status: &Status) -> u32 {
 
 /// What Discord shows of the server.
 fn notice(env: &Env, status: &Status, open: Option<&Opening>, names: &[String], map: &str) -> Notice {
-    let s = &env.settings;
+    let s = &server::live::met(env);
     if status.state != State::Running {
         let opens = hours::next_opening(s, Clock::now()).filter(|_| status.state == State::Stopped);
         return Notice { server: s.server_name.clone(), opens, ..Notice::default() };

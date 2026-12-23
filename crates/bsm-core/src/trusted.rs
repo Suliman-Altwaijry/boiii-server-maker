@@ -88,7 +88,7 @@ impl Settings {
     }
 
     pub fn is_trusted(&self, id: &str) -> bool {
-        self.trusted.iter().any(|one| one.id == id)
+        self.trusted.iter().any(|one| number(&one.id) == number(id))
     }
 
     /// Lets somebody open the mod menu, and only those who were chosen. Their
@@ -115,7 +115,7 @@ impl Settings {
     /// The others keep it; with nobody left it is open to nobody.
     pub fn distrust(&mut self, id: &str) {
         self.menu_only = true;
-        self.trusted.retain(|one| one.id != id);
+        self.trusted.retain(|one| number(&one.id) != number(id));
     }
 }
 
@@ -254,6 +254,7 @@ mod tests {
         s.trust(Trusted { name: "Nova2".into(), ..nova() });
         assert_eq!(who(&s), "Nova2", "once, with the name of now");
         // The last one is taken off the list: then it is open to nobody.
+        assert!(s.is_trusted("011000010A2B3C4D") && !s.is_trusted(""), "however it is written");
         s.distrust("11000010a2b3c4d");
         s.sanitize();
         assert_eq!(who(&s), "nobody");

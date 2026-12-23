@@ -203,17 +203,19 @@ impl Hands {
 
 /// The command for friends, and who cannot use it.
 fn invite(env: &Env, port: u16) -> (String, Option<&'static str>) {
-    let command = |address: &str| net::connect_to(address, &env.settings.password);
+    let password = server::live::met(env).password;
+    let command = |address: &str| net::connect_to(address, &password);
     if let Some(tunnel) = env.settings.tunnel_address() {
+        sent_invite::note_password(&env.data_dir, &password);
         return (command(tunnel), None);
     }
     if let Some(open) = public::current(env) {
-        sent_invite::note(&env.data_dir, &open.address);
+        sent_invite::note(&env.data_dir, &open.address, &password);
         return (command(&open.address), None);
     }
     match net::preferred(&net::addresses()) {
         Some(here) => {
-            sent_invite::note_at_home(&env.data_dir, here, port);
+            sent_invite::note_at_home(&env.data_dir, here, port, &password);
             (command(&format!("{}:{port}", here.ip)), net::limit_of_invite(here.kind))
         }
         None => {

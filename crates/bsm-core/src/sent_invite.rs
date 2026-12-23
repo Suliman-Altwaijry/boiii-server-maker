@@ -2,34 +2,49 @@
 //! internet, and the one for the home network. Many providers give out a new
 //! internet address every day, and routers a new home address now and then.
 //! Whoever got the old invite cannot join then, and only the user can send
-//! them the new one.
+//! them the new one. The same goes for a password that was changed.
 
 use crate::fsutil;
 use crate::net::{Addr, AddrKind};
 use crate::public::Opening;
-use crate::server::Env;
+use crate::server::{live, Env};
+use sha2::{Digest, Sha256};
 use std::net::SocketAddrV4;
 use std::path::Path;
 
 const INTERNET: &str = "last-invite.txt";
 const HOME: &str = "last-home-invite.txt";
+/// Not the password itself: what was one before is nobody's business.
+const PASSWORD: &str = "last-invite-password.txt";
 
 /// Behind an address that can look like one at home.
 const IN_A_VPN: &str = " VPN";
 
 /// The user has the invite with this address now. Without the note nothing is
 /// lost but the hint, so an error is not told.
-pub fn note(data_dir: &Path, address: &str) {
+pub fn note(data_dir: &Path, address: &str, password: &str) {
     write(data_dir, INTERNET, address);
+    note_password(data_dir, password);
+}
+
+/// Enough for an invite through a tunnel, whose address stays the same.
+pub fn note_password(data_dir: &Path, password: &str) {
+    write(data_dir, PASSWORD, &fingerprint(password));
+}
+
+fn fingerprint(password: &str) -> String {
+    let all = Sha256::digest(format!("invite {password}"));
+    all[..8].iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The same for an address of this PC, while the server is not public.
-pub fn note_at_home(data_dir: &Path, address: &Addr, port: u16) {
+pub fn note_at_home(data_dir: &Path, address: &Addr, port: u16, password: &str) {
     let mut text = SocketAddrV4::new(address.ip, port).to_string();
     if matches!(address.kind, AddrKind::Vpn | AddrKind::Together(_)) {
         text.push_str(IN_A_VPN);
     }
     write(data_dir, HOME, &text);
+    note_password(data_dir, password);
 }
 
 fn write(data_dir: &Path, file: &str, address: &str) {
@@ -66,6 +81,13 @@ pub fn outdated_at_home(env: &Env, port: u16, here: &[Addr]) -> Option<String> {
     (moved || sent.port() != port).then(|| sent.to_string())
 }
 
+/// The running server has another password than the invite that friends have.
+/// Without one, the old invite works as well.
+pub fn has_old_password(env: &Env) -> bool {
+    let now = live::met(env).password;
+    !now.is_empty() && last(&env.data_dir, PASSWORD).is_some_and(|sent| sent != fingerprint(&now))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,7 +101,7 @@ mod tests {
         let at = |address: &str| Opening { address: address.into(), port: 27017, mapping: None, vpn: false };
         let (monday, tuesday) = (at("51.235.8.110:27017"), at("51.235.9.4:27017"));
         assert_eq!(outdated(&env, Some(&monday)), None, "nobody has an invite yet");
-        note(&env.data_dir, &monday.address);
+        note(&env.data_dir, &monday.address, "");
         assert_eq!(outdated(&env, Some(&monday)), None);
         assert_eq!(outdated(&env, None), None, "not public");
         assert_eq!(outdated(&env, Some(&tuesday)).as_deref(), Some("51.235.8.110:27017"));
@@ -90,8 +112,26 @@ mod tests {
         env.settings.use_playit = true;
         assert_eq!(outdated(&env, Some(&tuesday)), None, "friends use the tunnel");
         env.settings.use_playit = false;
-        note(&env.data_dir, &tuesday.address);
+        note(&env.data_dir, &tuesday.address, "");
         assert_eq!(outdated(&env, Some(&tuesday)), None);
+    }
+
+    #[test]
+    fn an_invite_with_another_password_is_outdated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let with = |password: &str| {
+            let settings = Settings { password: password.into(), ..Settings::default() };
+            Env::new(settings, tmp.path().to_path_buf(), Vec::new())
+        };
+        assert!(!has_old_password(&with("brains")), "nobody has an invite yet");
+        note(tmp.path(), "51.235.8.110:27017", "");
+        assert!(has_old_password(&with("brains")), "there was none before");
+        note_password(tmp.path(), "brains");
+        assert!(!has_old_password(&with("brains")));
+        assert!(has_old_password(&with("Brains")));
+        assert!(!has_old_password(&with("")), "whoever sends one gets in, too");
+        let kept = std::fs::read_to_string(tmp.path().join(PASSWORD)).unwrap();
+        assert!(!kept.contains("brains") && kept.len() == 16);
     }
 
     #[test]
@@ -107,7 +147,7 @@ mod tests {
         };
         assert_eq!(at_home(&env, 27017, &[&after]), None, "nobody has an invite yet");
 
-        note_at_home(&env.data_dir, &before, 27017);
+        note_at_home(&env.data_dir, &before, 27017, "");
         assert_eq!(at_home(&env, 27017, &[&cable, &before]), None, "one of two adapters");
         assert_eq!(at_home(&env, 27017, &[&after]).as_deref(), Some("192.168.1.20:27017"));
         assert_eq!(at_home(&env, 27017, &[]), None, "no network at the moment");
@@ -121,9 +161,9 @@ mod tests {
         env.settings.use_playit = true;
         assert_eq!(at_home(&env, 27017, &[&after]), None, "friends use the tunnel");
         env.settings.use_playit = false;
-        note_at_home(&env.data_dir, &vpn, 27017);
+        note_at_home(&env.data_dir, &vpn, 27017, "");
         assert_eq!(at_home(&env, 27017, &[&after]), None, "the VPN is only switched off");
-        note_at_home(&env.data_dir, &addr("10.147.17.5", AddrKind::Together(Together::ZeroTier)), 27017);
+        note_at_home(&env.data_dir, &addr("10.147.17.5", AddrKind::Together(Together::ZeroTier)), 27017, "");
         assert_eq!(at_home(&env, 27017, &[&after]), None, "its address looks like one at home");
         assert_eq!(at_home(&env, 27018, &[&after]).as_deref(), Some("10.147.17.5:27017"));
     }

@@ -279,7 +279,7 @@ impl App {
                 self.invite_was_copied(ctx);
             }
             Action::CopyMessage => {
-                let s = &self.settings;
+                let s = &self.met();
                 let map = self.discovery.map_title(&s.map);
                 let needed = self.needed_by_players();
                 let listed = joining::is_listed(s, self.reach());
@@ -708,7 +708,7 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
     log(&netcheck::format_findings(&report.findings));
     let mut text = String::new();
     if let Some(address) = &report.address {
-        let invite = net::connect_to(address, &env.settings.password);
+        let invite = net::connect_to(address, &server::live::met(env).password);
         let _ = tx.send(Message::Clipboard(invite.clone()));
         text = format!(
             "Send this to the people you want to play with. It is copied already:\n\n{invite}\n\n\

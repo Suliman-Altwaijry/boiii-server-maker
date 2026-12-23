@@ -105,6 +105,8 @@ impl Private {
         let s = &env.settings;
         let config = std::fs::read_to_string(env.zone_dir().join(server::CFG_NAME)).unwrap_or_default();
         let console = server::load_run(env).map(|r| r.console_password);
+        // Another one than in the settings, if it was changed since the start.
+        let running = server::started_with(env).map(|started| started.password);
         let home = std::env::var("USERPROFILE").unwrap_or_default();
         let mut texts = vec![
             (home.replace('\\', "/"), "%USERPROFILE%"),
@@ -115,6 +117,7 @@ impl Private {
             (s.steam_user.clone(), "<steam account>"),
             (s.discord_webhook.clone(), "<discord webhook>"),
             (s.password.clone(), "<password>"),
+            (running.unwrap_or_default(), "<password>"),
         ];
         // Something that short is part of ordinary words.
         texts.retain(|(text, _)| text.len() >= 4);
@@ -126,6 +129,7 @@ impl Private {
         if !self.password.is_empty() {
             text = replace(&text, &format!("password {}", self.password), "password <password>", true);
         }
+        text = hide_invites(&text);
         for (private, instead) in &self.texts {
             text = replace(&text, private, instead, false);
         }
@@ -134,6 +138,20 @@ impl Private {
         }
         hide_numbers(&hide_players(&text))
     }
+}
+
+/// The password in every invite, also one that is long out of use.
+fn hide_invites(text: &str) -> String {
+    let mut parts: Vec<String> = text.split("; connect ").map(String::from).collect();
+    let last = parts.len() - 1;
+    for part in &mut parts[..last] {
+        if let Some(at) = part.rfind("password ").map(|at| at + "password ".len()) {
+            if !part[at..].contains(char::is_whitespace) {
+                part.replace_range(at.., "<password>");
+            }
+        }
+    }
+    parts.join("; connect ")
 }
 
 /// Replaces `from`, in capitals or not. `word`: only where no letter or digit
@@ -261,7 +279,17 @@ mod tests {
         let long: String = (0..500).map(|n| format!("line {n}\n")).collect();
         std::fs::write(env.logs_dir().join("server-200.log"), long + "bad password hunter22").unwrap();
 
-        let log = vec!["Invite: password hunter22; connect 51.235.8.110:27044".to_string()];
+        // The server that runs still has another one, and there was one before.
+        let started = Settings { password: "oldhunter".into(), ..Settings::default() };
+        std::fs::write(tmp.path().join("started-with.json"), serde_json::to_string(&started).unwrap())
+            .unwrap();
+        let log = [
+            "Invite: password hunter22; connect 51.235.8.110:27044",
+            "The password oldhunter is too old",
+            "With this password password xyz; connect 192.168.8.28:27044",
+            "Copied: password abc; connect 192.168.8.28:27044   (other addresses)",
+        ]
+        .map(String::from);
         background::note(tmp.path(), "The address is now 51.235.8.110:27044");
         background::note(tmp.path(), "Moth joined the game.");
         let report = text(&env, &log);
@@ -278,6 +306,9 @@ mod tests {
         }
         for private in [
             "hunter22",
+            "oldhunter",
+            "password abc",
+            "xyz",
             "samsaccount",
             "Sams house",
             "Alex",

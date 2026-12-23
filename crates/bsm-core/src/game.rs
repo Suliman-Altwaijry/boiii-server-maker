@@ -83,7 +83,7 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
     let status = server::status(env);
     let server_port = status.port;
     let client_port = pick_client_port(server_port)?;
-    let connect = net::connect_command("127.0.0.1", server_port, &env.settings.password);
+    let connect = net::connect_command("127.0.0.1", server_port, &server::live::met(env).password);
     Ok(Plan { exe, game_dir, client_port, server_port, connect })
 }
 
