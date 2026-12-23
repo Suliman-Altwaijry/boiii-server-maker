@@ -827,6 +827,10 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 
     let info = proc::info(pid)
         .ok_or_else(|| Error::Other("The server process disappeared right after starting.".into()))?;
+    if env.settings.server_first {
+        // Who looks after it does the same, for a change or a new process.
+        proc::go_first(pid, true);
+    }
     let listens = live::Listens::at_start(env);
     let run = RunInfo {
         pid,

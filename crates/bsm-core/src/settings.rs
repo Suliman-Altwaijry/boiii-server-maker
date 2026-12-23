@@ -85,6 +85,9 @@ pub struct Settings {
     pub look_for_updates: bool,
     /// Show a notification when somebody joins while no window is open.
     pub tell_joins: bool,
+    /// The server gets the processor before other programs on this PC, such as
+    /// the game that the host plays.
+    pub server_first: bool,
     /// Restart the server once a day, at `restart_hour`, when nobody plays.
     pub daily_restart: bool,
     /// Hour of the day on this PC's clock, 0 to 23.
@@ -186,6 +189,7 @@ impl Settings {
             discord_call: d.discord_call,
             look_for_updates: d.look_for_updates,
             tell_joins: d.tell_joins,
+            server_first: d.server_first,
             daily_restart: d.daily_restart,
             restart_hour: d.restart_hour,
             stop_when_empty: d.stop_when_empty,
@@ -296,6 +300,7 @@ impl Default for Settings {
             discord_call: false,
             look_for_updates: true,
             tell_joins: true,
+            server_first: true,
             daily_restart: false,
             restart_hour: 5,
             stop_when_empty: 0,

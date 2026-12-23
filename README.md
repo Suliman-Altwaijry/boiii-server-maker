@@ -79,6 +79,7 @@ See the [complete user guide](installer/README.txt) for setup, controls, and tro
 
 - starts it again when it crashes or stops answering, and tells you so. With **Autosave every round** on, the players go on from the last round. If it keeps crashing, it runs without the mod menu, the game rules, the room for more than 4 players and the script mods until you press **Use it again**;
 - keeps the PC awake while it is public, or while somebody is playing;
+- lets the server go before the game you play on the same PC, so your friends do not lag when the processor is busy (**The server goes first** on the Automation page);
 - asks for the port again every 10 minutes, and as soon as the network is back (a router forgets it when it restarts);
 - says when your internet address has changed and friends need a new invite.
 

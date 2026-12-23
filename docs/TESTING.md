@@ -128,6 +128,7 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - Everything that shows in the game: five or more players on one server, the maps that are adapted for them (Kino der Toten, Shangri-La, Ascension, Der Eisendrache, Shadows of Evil, Zetsubou No Shima, Gorod Krovi, Revelations), weapon sets, roulette, gun game, the mystery box, chat commands, removing players who are away, and the new entries of the mod menu. The menu's older entries ran in a real server before; this version has only run in the simulator.
 - A real script mod by somebody else in a real server, a real server whose map was ended by a script, a real crash, the output of a real server in the log, a real update of BOIII while it runs as a server, and the switches for workshop maps.
 - A real tunnel such as playit.gg. The check that asks the server through it ran with a small program on the same PC that passes the packets on.
+- What "The server goes first" does for a real game next to a real server. It was measured with a small program that ticks like a server, next to others that fill two cores.
 - Waking a sleeping PC for the opening hours: Windows took the alarm, but no PC was put to sleep for it.
 - The message in a real Discord channel.
 - The page for the phone on a real phone (also its icon on the home screen), and Windows' question about its firewall rule.

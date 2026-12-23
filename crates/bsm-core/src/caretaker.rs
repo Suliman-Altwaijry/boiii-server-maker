@@ -80,6 +80,8 @@ pub struct Caretaker {
     lock: Option<File>,
     watchdog: Watchdog,
     awake: bool,
+    /// The process whose place among the others was set last, and to what.
+    first: Option<(u32, bool)>,
     renewal: Renewal,
     vpn: vpn::Watch,
     tunnel: tunnel::Watch,
@@ -174,6 +176,7 @@ impl Caretaker {
             proc::keep_awake(awake);
             self.awake = awake;
         }
+        self.let_it_go_first(env, status);
         if let (State::Running, Some(run), Some(map)) = (status.state, &run, status.info.get("mapname")) {
             if run.map != *map {
                 // Without the note, a crash would lead back to the first map.
@@ -251,6 +254,17 @@ impl Caretaker {
             self.discord.show(&env.data_dir, &env.settings.discord_webhook, notice, Instant::now(), log);
         }
         players
+    }
+
+    /// While the host plays on this PC, the game can fill the processor. Then
+    /// the server would wait for its turn, and all players would lag.
+    fn let_it_go_first(&mut self, env: &Env, status: &Status) {
+        let server = status.pid.filter(|_| status.managed).map(|pid| (pid, env.settings.server_first));
+        // Also for one that has updated itself, or runs since before.
+        if server.is_some_and(|(pid, first)| self.first != server && !proc::go_first(pid, first)) {
+            return; // It was just ending, for example. Tried again.
+        }
+        self.first = server;
     }
 
     /// Says when somebody has damaged the settings file. Not at the first look:

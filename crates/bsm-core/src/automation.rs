@@ -7,7 +7,7 @@ use std::ops::RangeInclusive;
 
 /// Name, value and what it does. The address of a webhook is a secret, so
 /// only its number is told.
-pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 11] {
+pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 12] {
     let on = |on: bool| if on { "on" } else { "off" }.to_string();
     let minutes = |n: u16| if n == 0 { on(false) } else { n.to_string() };
     let restart = if s.daily_restart { format!("{:02}:00", s.restart_hour) } else { on(false) };
@@ -24,6 +24,7 @@ pub fn values(s: &Settings) -> [(&'static str, String, &'static str); 11] {
         ("open_days", hours::days_text(s.open_days), "The days on which it opens then"),
         ("wake_pc", on(s.wake_pc), "Wake this PC from sleep to open it"),
         ("tell_joins", on(s.tell_joins), "A notification on this PC when somebody joins"),
+        ("server_first", on(s.server_first), "The server goes before other programs on this PC"),
         ("message_every", minutes(s.announce_minutes), "Minutes between two messages in the game"),
         ("messages", messages.join(" | "), "They take turns; a | is between two"),
         ("discord", webhook, "Address of the webhook that shows the server's state"),
@@ -67,6 +68,7 @@ pub fn set(s: &mut Settings, name: &str, value: &str) -> Result<()> {
         }
         "wake_pc" => s.wake_pc = switch()?,
         "tell_joins" => s.tell_joins = switch()?,
+        "server_first" => s.server_first = switch()?,
         "message_every" => s.announce_minutes = minutes(1..=240)?,
         "messages" if off => s.announcements.clear(),
         "messages" => s.announcements = value.split('|').map(str::trim).collect::<Vec<_>>().join("\n"),
@@ -122,6 +124,7 @@ mod tests {
             ("open_days", "fri-sun,mon", "Mon, Fri, Sat, Sun"),
             ("wake_pc", "on", "on"),
             ("tell_joins", "ON", "on"),
+            ("server_first", "off", "off"),
             ("message_every", "15", "15"),
             ("messages", "Be nice|  Friday at 8 ", "Be nice | Friday at 8"),
             ("discord", webhook.as_str(), "webhook 123456789012345678"),
@@ -153,7 +156,13 @@ mod tests {
         }
         set(&mut s, "open_days", "every day").unwrap();
         let (opens_at, closes_at) = (18 * 60, 90); // for the next time
-        let off = Settings { tell_joins: false, restart_hour: 0, wake_pc: false, ..Settings::default() };
+        let off = Settings {
+            tell_joins: false,
+            server_first: false,
+            restart_hour: 0,
+            wake_pc: false,
+            ..Settings::default()
+        };
         assert_eq!(s, Settings { opens_at, closes_at, ..off });
     }
 

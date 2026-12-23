@@ -27,7 +27,7 @@ const GROUPS: [&str; 2] = ["rules", "presets"];
 const NOT_NOTED: [&str; 2] = ["continue_save", "guide_done"];
 
 /// What a person reads for a setting, in the words of the window.
-const NAMES: [(&str, &str); 61] = [
+const NAMES: [(&str, &str); 62] = [
     ("game_dir", "Folder of Black Ops III"),
     ("server_dir", "Folder of the server"),
     ("port", "UDP port"),
@@ -60,6 +60,7 @@ const NAMES: [(&str, &str); 61] = [
     ("discord_call", "Call the others in Discord"),
     ("look_for_updates", "Look for new versions"),
     ("tell_joins", "Tell me when somebody joins"),
+    ("server_first", "The server goes first"),
     ("daily_restart", "Restart every day"),
     ("restart_hour", "Hour of the daily restart"),
     ("stop_when_empty", "Minutes without players until the server stops"),

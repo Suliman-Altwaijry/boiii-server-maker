@@ -13,7 +13,7 @@ use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
-    phone, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd,
+    phone, proc, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd,
     trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
@@ -715,7 +715,13 @@ fn run() -> Result<i32, Error> {
             }
             settings.save(&data)?;
             println!("Saved. A running server needs no restart for it.");
-            let runs = server::load_run(&Env::new(settings.clone(), data.clone(), Vec::new())).is_some();
+            let env = Env::new(settings.clone(), data.clone(), Vec::new());
+            let status = server::status(&env);
+            if let Some(pid) = status.pid.filter(|_| status.managed) {
+                // Perhaps nobody looks after it.
+                proc::go_first(pid, settings.server_first);
+            }
+            let runs = server::load_run(&env).is_some();
             if let Some(outlook) = hours::outlook(&settings, runs, Clock::now()) {
                 println!("Opening hours: {outlook}");
             }

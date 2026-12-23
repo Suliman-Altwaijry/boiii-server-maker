@@ -47,6 +47,9 @@ const CALL_HINT: &str = "A short message of its own when the server was empty, s
 
 const INVITE_HINT: &str = "Everybody in that channel then sees your address and the server password.";
 
+const FIRST_HINT: &str = "When the game you play here, or another program, keeps this PC busy, the server \
+    still gets its turn at once, so your friends do not lag. It takes effect right away.";
+
 /// Every half hour, and the time that was set some other way.
 fn time_of_day(ui: &mut egui::Ui, enabled: bool, minutes: &mut u16, name: &str) {
     let text = hours::time_text(*minutes);
@@ -226,6 +229,7 @@ impl App {
         if self.settings.tell_joins && self.notifications_off {
             icon_label(ui, icons::WARNING, NOTIFICATIONS_OFF, 14.0, WARN);
         }
+        switch_row(ui, &mut self.settings.server_first, "The server goes first", FIRST_HINT);
     }
 
     fn messages_card(&mut self, ui: &mut egui::Ui) {

@@ -235,6 +235,8 @@ Restart every day   At the hour you choose, as soon as nobody is playing.
 Stop when empty     After the minutes you choose. Closes the router's port.
 Tell me when        A notification from the icon near the clock, unless
 somebody joins      you look at the window. Windows must have them on.
+The server goes     When the game you play here keeps the PC busy, the server
+first               still gets its turn at once, so your friends do not lag.
 Messages            One per line; they take turns while somebody plays.
 Your phone          A page for your phone, while the PC shows the game: who is
                     playing, a message, remove a player, another map, restart,

@@ -6,8 +6,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-    WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    GetExitCodeProcess, GetPriorityClass, GetProcessTimes, OpenProcess, QueryFullProcessImageNameW,
+    SetPriorityClass, TerminateProcess, WaitForSingleObject, ABOVE_NORMAL_PRIORITY_CLASS,
+    NORMAL_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
 };
 
 const SYNCHRONIZE: u32 = 0x0010_0000;
@@ -100,6 +101,31 @@ pub fn memory(pid: u32) -> Option<u64> {
         let ok = GetProcessMemoryInfo(h, &mut counters, size);
         CloseHandle(h);
         (ok != 0).then_some(counters.WorkingSetSize as u64)
+    }
+}
+
+/// Whether this process gets the processor before the programs of the user, or
+/// with them again. Leaves one alone that somebody has given another priority.
+/// False if Windows does not let us.
+pub fn go_first(pid: u32, first: bool) -> bool {
+    let (from, to) = if first {
+        (NORMAL_PRIORITY_CLASS, ABOVE_NORMAL_PRIORITY_CLASS)
+    } else {
+        (ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS)
+    };
+    // SAFETY: plain calls; the handle is closed.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION, 0, pid);
+        if h.is_null() {
+            return false;
+        }
+        let done = match GetPriorityClass(h) {
+            0 => false,
+            now if now == from => SetPriorityClass(h, to) != 0,
+            _ => true,
+        };
+        CloseHandle(h);
+        done
     }
 }
 
@@ -303,6 +329,8 @@ pub fn terminate(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS;
 
     #[test]
     fn windows_takes_an_alarm() {
@@ -345,6 +373,16 @@ mod tests {
             .unwrap();
         let ci = info(child.id()).expect("child visible");
         assert!(ci.created >= me.created);
+
+        let priority = || unsafe { GetPriorityClass(child.as_raw_handle()) };
+        unsafe { SetPriorityClass(child.as_raw_handle(), NORMAL_PRIORITY_CLASS) };
+        assert!(go_first(child.id(), true));
+        assert_eq!(priority(), ABOVE_NORMAL_PRIORITY_CLASS);
+        assert!(go_first(child.id(), true) && go_first(child.id(), false));
+        assert_eq!(priority(), NORMAL_PRIORITY_CLASS);
+        // Somebody has chosen it in the Task Manager.
+        unsafe { SetPriorityClass(child.as_raw_handle(), IDLE_PRIORITY_CLASS) };
+        assert!(go_first(child.id(), true) && priority() == IDLE_PRIORITY_CLASS);
         assert!(terminate(child.id()));
         let _ = child.wait();
         assert!(info(child.id()).is_none());
