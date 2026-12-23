@@ -272,6 +272,8 @@ restarting the server on the next one a few seconds after the game ends
 (the game itself crashes when it leaves a workshop map). Players are
 dropped at the change and rejoin with the same invite.
 From a terminal, "bsm next" does the same change by hand.
+Every start and restart begins with the first map. You can change the
+rotation while the server runs: it goes on behind the map being played.
 
 Mod menu
 --------

@@ -129,16 +129,52 @@ pub(super) fn first_that_starts(
     Err(failed)
 }
 
-/// Number of maps in a rotation that this program drives. None if the game
+/// The maps of a rotation that this program drives, by name. None if the game
 /// rotates by itself or there is no rotation.
-pub(super) fn rotation_length(env: &Env) -> Result<Option<usize>> {
-    Ok(tool_rotation(env)?.map(|maps| maps.len()))
-}
-
-/// The maps of a rotation that this program drives, by name.
-fn tool_rotation(env: &Env) -> Result<Option<Vec<String>>> {
+pub(super) fn tool_rotation(env: &Env) -> Result<Option<Vec<String>>> {
     let sel = content::select_list(&env.content(), &env.settings.play_list(), &env.settings.mod_id)?;
     Ok(tool_rotates(&sel).then(|| sel.all_maps().map(|m| m.name.clone()).collect()))
+}
+
+/// Whoever starts the server gets the first map of the rotation. Only a new
+/// map, or a crash, goes on from where it was.
+pub(super) fn begin_with_the_first(env: &Env) {
+    let _ = fs::remove_file(rotation_file(env));
+}
+
+/// The place of the map that is `on` in the rotation `maps`, which may be
+/// another one than `before`, with which the server started: there, the map
+/// was at `noted`. Err if it was taken out: the place of the map after it.
+fn place(maps: &[String], before: &[String], noted: usize, on: &str) -> std::result::Result<usize, usize> {
+    let find = |all: &[String], map: &str| {
+        // The same map can be in a rotation more than once.
+        let same = Some(noted % all.len().max(1)).filter(|at| all.get(*at).is_some_and(|m| m == map));
+        same.or_else(|| all.iter().position(|m| m == map))
+    };
+    if let Some(at) = find(maps, on) {
+        return Ok(at);
+    }
+    let was = find(before, on).ok_or(0usize)?;
+    let after = before.iter().cycle().skip(was + 1).take(before.len());
+    Err(after.filter_map(|map| maps.iter().position(|m| m == map)).next().unwrap_or(0))
+}
+
+/// Goes by the map that is `on`, not by its number: the rotation may have been
+/// changed since the server started. `next`: the map after it is to come.
+pub(super) fn find_place(env: &Env, maps: &[String], on: &str, next: bool, log: &dyn Fn(&str)) {
+    let before = started_with(env).map(|started| started.play_list()).unwrap_or_default();
+    let noted = rotation_index(env);
+    let at = match place(maps, &before, noted, on) {
+        Err(after) if next => (after + maps.len() - 1) % maps.len(),
+        Ok(at) | Err(at) => at,
+    };
+    if at == noted {
+        return;
+    }
+    // The server is down, or about to be: whatever is wrong, it has to go on.
+    if let Err(e) = set_rotation_index(env, at) {
+        log(&format!("The rotation may go on with another map: {e}"));
+    }
 }
 
 /// If the players voted for a map, the rotation goes on there.
@@ -168,6 +204,9 @@ pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
     let _one = one_at_a_time(env);
     let before = load_run(env);
     stop_now(env, log)?;
+    if let Some(before) = &before {
+        find_place(env, &maps, &before.map, true, log);
+    }
     follow_the_vote(env, &maps, log);
     let started = start_next_map(env, maps.len(), log);
     match (&started, &before) {
@@ -178,4 +217,29 @@ pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
         _ => {}
     }
     started.map(|()| true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place;
+
+    #[test]
+    fn a_rotation_that_was_changed_goes_on_behind_the_map_that_is_on() {
+        let of = |maps: &str| maps.chars().map(String::from).collect::<Vec<_>>();
+        let place = |maps: &str, before: &str, noted, on: &str| place(&of(maps), &of(before), noted, on);
+        assert_eq!(place("abcd", "abcd", 2, "c"), Ok(2));
+        assert_eq!(place("bcd", "abcd", 2, "c"), Ok(1), "one before it was taken out");
+        assert_eq!(place("dcba", "abcd", 0, "a"), Ok(3), "in another order");
+        assert_eq!(place("abacd", "abac", 2, "a"), Ok(2), "it is there twice");
+        assert_eq!(place("abacd", "abac", 7, "c"), Ok(3), "the number is too high");
+        // Taken out: the one after it is next.
+        assert_eq!(place("acd", "abcd", 1, "b"), Err(1));
+        assert_eq!(place("ad", "abcd", 1, "b"), Err(1));
+        assert_eq!(place("abc", "abcd", 3, "d"), Err(0));
+        // Another rotation begins with its first map.
+        assert_eq!(place("xyz", "abcd", 2, "c"), Err(0));
+        assert_eq!(place("xyz", "", 2, "c"), Err(0));
+        // One of a vote, which was in no rotation.
+        assert_eq!(place("abc", "abc", 1, "v"), Err(0));
+    }
 }

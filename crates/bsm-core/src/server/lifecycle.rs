@@ -533,6 +533,10 @@ pub(super) fn one_at_a_time(env: &Env) -> Turn {
 /// a while to load; poll [`status`] until it reports `Running`.
 pub fn start(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     let _one = one_at_a_time(env);
+    let now = status(env);
+    if now.state == State::Stopped || now.stopped_by.is_some() {
+        begin_with_the_first(env);
+    }
     start_now(env, log)
 }
 
@@ -664,10 +668,12 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
         }
         log(&format!("Ended the old server process {}.", old.pid));
     }
-    if again {
-        if let Some(maps) = rotation_length(env)? {
+    let rotation = tool_rotation(env)?;
+    if let Some(maps) = &rotation {
+        find_place(env, maps, &run.map, again, log);
+        if again {
             log("Going on with the next map of the rotation.");
-            start_next_map(env, maps, log)?;
+            start_next_map(env, maps.len(), log)?;
             goes_on_for(env, run);
             return Ok(true);
         }
@@ -676,7 +682,10 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
     env.first_map =
         started_with(&env).and_then(|started| map_after_crash(&run.map, again, &env.settings, &started));
     if !again && env.settings.continue_save.is_empty() && !menu_is_out(&env) {
-        let map = env.first_map.clone().or_else(|| env.settings.at_start().play_list().into_iter().next());
+        let map = match &rotation {
+            Some(maps) => maps.get(rotation_index(&env) % maps.len()).cloned(),
+            None => env.first_map.clone().or_else(|| env.settings.at_start().play_list().into_iter().next()),
+        };
         if let Some(save) = autosave_of_this_game(&env, &map.unwrap_or_default()) {
             env.settings.continue_save = save.slot;
         }
@@ -917,6 +926,7 @@ pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
     let _one = one_at_a_time(env);
     let before = load_run(env);
     stop_now(env, log)?;
+    begin_with_the_first(env);
     let started = start_now(env, log);
     if let (Err(_), Some(before)) = (&started, &before) {
         save_run(env, before)?;
@@ -928,6 +938,7 @@ pub fn restart(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
 /// `boiii.exe` are touched. Returns how many were stopped.
 pub fn stop(env: &Env, log: &dyn Fn(&str)) -> Result<u32> {
     let _one = one_at_a_time(env);
+    begin_with_the_first(env);
     stop_now(env, log)
 }
 

@@ -763,9 +763,40 @@ fn a_map_change_that_fails_is_tried_again() {
     assert_eq!((tried("Map 1 of 2"), tried("Map 2 of 2")), (2, 1));
     assert_eq!(load_run(&env).as_ref(), Some(&run));
 
+    // The rotation was turned around while the second map was on: it stays on
+    // after a crash, and the other one comes next.
+    let started = Settings { rotation: vec!["zm_zod".into(), "zm_town".into()], ..plain() };
+    fs::write(started_file(&env), serde_json::to_string(&started.at_start()).unwrap()).unwrap();
+    let run = RunInfo { map: "zm_town".into(), ..run };
+    save_run(&env, &run).unwrap();
+    let turned = Settings { rotation: vec!["zm_town".into(), "zm_zod".into(), "zm_zod".into()], ..plain() };
+    let env = env_of(&f, turned);
+    let first =
+        || lines.borrow().iter().find(|l| l.contains(" in the rotation.")).map(|l| l[..10].to_string());
+    for (again, map) in [(false, "Map 1 of 3"), (true, "Map 2 of 3")] {
+        set_rotation_index(&env, 1).unwrap();
+        lines.borrow_mut().clear();
+        assert!(restart_crashed(&env, &run, again, &log).is_err());
+        assert_eq!(first().as_deref(), Some(map));
+    }
+    set_rotation_index(&env, 1).unwrap();
+    lines.borrow_mut().clear();
+    assert!(next_map(&env, &log).is_err());
+    assert_eq!(first().as_deref(), Some("Map 2 of 3"));
+
+    // Whoever starts or restarts the server gets the first map.
+    for start_it in [|env: &Env, log: &dyn Fn(&str)| start(env, log).map(drop), restart] {
+        set_rotation_index(&env, 2).unwrap();
+        lines.borrow_mut().clear();
+        assert!(start_it(&env, &log).is_err());
+        assert_eq!(first().as_deref(), Some("Map 1 of 3"));
+    }
+
     // Stopped on purpose: nothing is tried any more.
+    set_rotation_index(&env, 2).unwrap();
     stop(&env, &log).unwrap();
     assert!(!restart_crashed(&env, &run, true, &log).unwrap());
+    assert_eq!(rotation_index(&env), 0, "Setup prepares the first map, too");
 }
 
 #[test]

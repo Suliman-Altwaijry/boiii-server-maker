@@ -110,6 +110,7 @@
 
 **Fixed**
 
+- **A rotation with a Workshop map starts where it should.** The window says that the server starts on the first map, but it went on with the number of the map from the last time, even in a new rotation. Now every start and restart begins with the first map, also when you pick that map on the phone page. And a map that you add, move or take out while the server runs no longer makes it skip another one or play one twice: it goes on behind the map that is being played.
 - **The closing time still counts after a restart.** When the server started again without a broken script, or a rotation with Workshop maps moved on to the next map after closing time, it was taken for one that somebody had just started, and stayed open all night. Now it closes once nobody is playing, as it should.
 - **After a crash on a map the players had just voted for**, the server promised to go on from a round of the map before, which the game cannot load there. It begins a new game now and says so.
 - **A Windows account with letters like Ш or ع.** BOIII cannot read a folder name with letters that are not in the PC's language for older programs, for example `C:\Users\Максим` on an English Windows, and the server folder is below that folder. The server ended at once, with nothing but an error number. BOIII is now started through a link with a plain name (in `C:\ProgramData\BoiiiServerMaker`), the game from "Play" and steamcmd too. Script mods with such file names no longer end the server either, and a script that you put there by hand is named.
