@@ -9,8 +9,8 @@ use bsm_core::joining::{self, Reach};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
-    autostart, crash, left_out, net, netcheck, newer, paths, public, rcon, rules, scores, script_mods,
-    sent_invite, server_log, steamcmd, update, visits, Error,
+    automation, autostart, crash, discord, left_out, net, netcheck, newer, paths, public, rcon, rules,
+    scores, script_mods, sent_invite, server_log, steamcmd, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -52,6 +52,10 @@ Boiii Server Maker - command line
   bsm mods                   List the workshop mods found on this PC
   bsm rules [NAME=VALUE ...] Show or change the house rules: weapon sets, mystery box,
                              chat commands and others, e.g. bsm rules weapon_set=smg
+  bsm automation [NAME=VALUE ...]
+                             Show or change what happens by itself: a daily restart,
+                             stopping when nobody plays, messages in the game and
+                             Discord, e.g. bsm automation restart=5 stop_when_empty=60
   bsm scripts                List the script mods. All that are on run together, and
                              players need no download
   bsm scripts add FILE       Take in a .gsc file, a folder or a .zip, and switch it on
@@ -252,11 +256,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
 }
 
 fn on_off(name: &str, v: &str) -> Result<bool, String> {
-    match v.to_lowercase().as_str() {
-        "on" | "1" | "true" | "yes" => Ok(true),
-        "off" | "0" | "false" | "no" => Ok(false),
-        _ => Err(format!("{name} needs on or off")),
-    }
+    rules::on_or_off(v).ok_or_else(|| format!("{name} needs on or off"))
 }
 
 const NO_NOTES: &str =
@@ -524,6 +524,39 @@ fn run() -> Result<i32, Error> {
             if !args.positional.is_empty() {
                 println!("\nSaved. A running server follows after a restart.");
             }
+            Ok(0)
+        }
+        "automation" => {
+            for change in &args.positional {
+                let (name, value) = change.split_once('=').ok_or_else(|| {
+                    Error::other("Write it like this: bsm automation restart=5 stop_when_empty=60")
+                })?;
+                automation::set(&mut settings, name.trim(), value)?;
+            }
+            for (name, value, help) in automation::values(&settings) {
+                let value = if value.is_empty() { "-" } else { &value };
+                println!("{name:<16} {help:<55} {value}");
+            }
+            println!();
+            for what in automation::missing(&settings) {
+                println!("{what}");
+            }
+            if args.positional.is_empty() {
+                return Ok(0);
+            }
+            settings.save(&data)?;
+            println!("Saved. A running server needs no restart for it.");
+            if args.positional.iter().any(|change| change.trim_start().starts_with("discord="))
+                && !settings.discord_webhook.is_empty()
+            {
+                match discord::check(&settings.discord_webhook) {
+                    Ok(name) => println!("Discord knows this webhook: {name}"),
+                    Err(e) => println!("Note: {e}"),
+                }
+            }
+            println!(
+                "It is done while the window is open, after bsm public, and with bsm watch --background."
+            );
             Ok(0)
         }
         "scripts" => {

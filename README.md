@@ -104,7 +104,7 @@ A Workshop mod is different: the game loads one at a time, and two cannot be mer
 
 ### Discord
 
-On the **Automation** page, paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. **Call the others when somebody starts playing** (off by default) adds a short message when the first player comes to an empty server, at most once an hour; the one before is deleted. The address stays in your settings on this PC and is left out of problem reports.
+On the **Automation** page (or with `bsm automation discord=...`), paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. **Call the others when somebody starts playing** (off by default) adds a short message when the first player comes to an empty server, at most once an hour; the one before is deleted. The address stays in your settings on this PC and is left out of problem reports.
 
 ### Command line
 
@@ -123,6 +123,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe players                                   # who is in the game
 .\bsm.exe rules weapon_set=gungame counter=on       # game rules
 .\bsm.exe scripts add C:\Downloads\mymod.zip        # add a script mod
+.\bsm.exe automation restart=5 stop_when_empty=60    # daily restart, stop when nobody plays
 .\bsm.exe start --continue 1                        # go on from saved game 1
 .\bsm.exe log --follow                              # what the server says
 .\bsm.exe report                                    # what a bug report needs

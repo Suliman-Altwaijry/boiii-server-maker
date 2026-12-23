@@ -58,7 +58,7 @@ pub fn normalize(text: &str) -> Option<String> {
 }
 
 /// The number in a webhook's address. It is no secret, the part behind it is.
-fn webhook_id(webhook: &str) -> &str {
+pub(crate) fn webhook_id(webhook: &str) -> &str {
     webhook.split(API).nth(1).and_then(|t| t.split('/').next()).unwrap_or("")
 }
 

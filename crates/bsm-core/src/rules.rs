@@ -149,10 +149,9 @@ impl Rules {
         };
         let value = value.trim();
         *place = match place {
-            Value::Bool(_) => match value.to_lowercase().as_str() {
-                "on" | "1" | "true" | "yes" => true.into(),
-                "off" | "0" | "false" | "no" => false.into(),
-                _ => return Err(Error::Other(format!("{name} is on or off."))),
+            Value::Bool(_) => match on_or_off(value) {
+                Some(on) => on.into(),
+                None => return Err(Error::Other(format!("{name} is on or off."))),
             },
             Value::Number(_) => match value.parse::<u16>() {
                 Ok(number) => number.into(),
@@ -245,6 +244,15 @@ impl Rules {
             out.push(format!("away players removed after {} min", self.afk_minutes));
         }
         out
+    }
+}
+
+/// What somebody means who types `on`, `no` or `1`.
+pub fn on_or_off(value: &str) -> Option<bool> {
+    match value.to_lowercase().as_str() {
+        "on" | "1" | "true" | "yes" => Some(true),
+        "off" | "0" | "false" | "no" => Some(false),
+        _ => None,
     }
 }
 

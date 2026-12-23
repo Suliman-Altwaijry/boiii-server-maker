@@ -133,7 +133,8 @@ button for it.
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions
 with plain Windows controls. Game rules and script mods you have chosen stay
-on there; "bsm rules" and "bsm scripts" change them.
+on there; "bsm rules" and "bsm scripts" change them. "bsm automation" is the
+Automation page.
 
 Shortcut: "BoiiiServerMaker.exe --do start" opens the window and starts the
 server straight away. "--do public" goes public.
@@ -394,6 +395,7 @@ bsm.exe does the same from a terminal:
     bsm say Restart in five minutes
     bsm rules weapon_set=gungame counter=on
     bsm scripts add mymod.zip
+    bsm automation restart=5 stop_when_empty=60
     bsm play
     bsm stop
     bsm join
