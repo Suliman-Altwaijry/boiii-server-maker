@@ -358,11 +358,13 @@ Your own settings, logs and player data are left alone.
 New versions of this program
 ----------------------------
 Once a day the window asks GitHub for the number of the newest version. If
-yours is older, a button below the menu opens the page with it. Nothing is
-installed by itself: run the new installer. It finds the folder that the old
-version is in; choose another one to move the program. Your settings stay, and
-a server that is running goes on. For the portable version, stop the server,
-close the window and unpack the new zip over the old files.
+yours is older, a button below the menu says so. Press it to install the new
+version (also: bsm update install); nothing is installed without you. The app
+closes for a moment and opens again. Your settings stay, and a server that is
+running goes on. The file comes from the release page of this project and is
+run only if its checksum is the one that GitHub names.
+For the portable version the button opens the page: stop the server, close the
+window and unpack the new zip over the old files.
 Setup > New versions of this app has the switch, and "Look now".
 
 New versions of BOIII
@@ -477,10 +479,9 @@ Nothing in it depends on where it is.
 
 Updating
 --------
-When a newer version is out, a button below the menu says so and installs it
-(also: bsm update install). A portable copy opens the page of the release.
-
-By hand: run the new BoiiiServerMakerSetup.exe. The program may stay open: setup closes
+Press the button that says a newer version is out: see "New versions of this
+program" above. Or run the new BoiiiServerMakerSetup.exe yourself; there you
+can also choose another folder, to move the program. The program may stay open: setup closes
 it and opens the new version. A server that is running keeps running, and your
 settings, server folder and scores are kept. If a file cannot be replaced, the
 old version stays complete.
