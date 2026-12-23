@@ -136,10 +136,13 @@ pub enum Install {
 impl Install {
     /// The dedicated server tool.
     pub fn of_the_server(libraries: &[PathBuf]) -> Install {
-        // First, because the files of an unfinished install can be there already.
-        if unfinished_app(libraries, APP_BO3_SERVER).is_some() {
+        let found = find_steam_server(libraries);
+        // The files of an unfinished install can be there already. Another
+        // library can have a complete one.
+        let in_there = |dir: &PathBuf| found.as_ref().is_none_or(|found| norm(found).starts_with(&norm(dir)));
+        if unfinished_app(libraries, APP_BO3_SERVER).as_ref().is_some_and(in_there) {
             Install::Installing
-        } else if find_steam_server(libraries).is_some() {
+        } else if found.is_some() {
             Install::Installed
         } else {
             Install::NotThere

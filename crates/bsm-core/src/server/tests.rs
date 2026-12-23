@@ -97,7 +97,7 @@ fn a_setup_that_was_cut_off_is_finished_by_the_next_one() {
     fs::write(env.zone_dir().join("core_common.ff"), &cut).unwrap();
     assert!(!env.has_server_files());
 
-    server_files_at_hand(&env).expect("Steam has them");
+    files_at_hand(&env).expect("Steam has them");
     run_setup(&env, no_download(), &|_| {}).unwrap();
     assert!(env.has_server_files());
     assert_eq!(fs::read(env.zone_dir().join("zm_zod.ff")).unwrap(), big);
@@ -124,8 +124,8 @@ fn an_unfinished_steam_install_is_waited_for() {
     fs::write(&manifest, downloading).unwrap();
     let env = env_of(&f, Settings::default());
     let error = run_setup(&env, no_download(), &|_| {}).unwrap_err().to_string();
-    assert!(error.contains("Steam has not finished"), "{error}");
-    assert_eq!(server_files_at_hand(&env).unwrap_err().to_string(), error);
+    assert!(error.contains("Steam is getting the server files"), "{error}");
+    assert_eq!(files_at_hand(&env).unwrap_err().to_string(), error);
     assert!(format_checks(&checks(&env)).contains("Steam has not finished"));
     assert!(!env.has_server_files());
 
@@ -1114,10 +1114,9 @@ fn missing_server_files_is_reported_as_such() {
     let f = fake(true, false, true);
     let env = env_of(&f, Settings::default());
     match run_setup(&env, no_download(), &|_| {}) {
-        Err(Error::NeedServerFiles(_)) => {}
-        other => panic!("expected NeedServerFiles, got {other:?}"),
+        Err(Error::NeedFiles(Step::ServerFiles | Step::Steamcmd)) => {}
+        other => panic!("expected the server files, got {other:?}"),
     }
-    assert!(matches!(server_files_at_hand(&env), Err(Error::NeedServerFiles(_))));
     assert!(checks(&env).iter().any(|c| c.name == "Server files" && c.state == CheckState::Missing));
 }
 
@@ -1138,9 +1137,10 @@ fn missing_game_is_reported() {
     let env = env_of(&f, Settings::default());
     assert!(env.game_dir.is_none());
     match run_setup(&env, no_download(), &|_| {}) {
-        Err(Error::NeedGame(_)) => {}
-        other => panic!("expected NeedGame, got {other:?}"),
+        Err(Error::NeedFiles(Step::Game | Step::Steam)) => {}
+        other => panic!("expected the game, got {other:?}"),
     }
+    assert!(!env.has_server_files(), "nothing is copied for a server that cannot start");
 }
 
 #[test]
@@ -1247,7 +1247,7 @@ fn status_is_stopped_and_stop_is_harmless_when_nothing_runs() {
     assert_eq!(st.summary(), "Server: stopped");
     assert_eq!(stop(&env, &|_| {}).unwrap(), 0);
     // Not set up yet: start refuses with a clear message.
-    assert!(start(&env, &|_| {}).unwrap_err().to_string().contains("Run Setup"));
+    assert!(start(&env, &|_| {}).unwrap_err().to_string().contains("Run setup"));
 }
 
 #[test]
@@ -1716,7 +1716,7 @@ fn a_client_that_an_antivirus_program_took_is_not_called_a_missing_setup() {
     fs::write(env.server_dir.join(SERVER_EXE), "MZ").unwrap();
     // Never there: that is a setup which was not run.
     assert!(!client_is_gone(&env));
-    assert!(matches!(start_now(&env, &|_| {}), Err(Error::Other(_))));
+    assert!(matches!(start_now(&env, &|_| {}), Err(Error::NeedFiles(_))));
 
     fs::write(env.client_exe(), "MZ").unwrap();
     ensure_client(&env, SetupOptions::default(), &|_| {}).unwrap();

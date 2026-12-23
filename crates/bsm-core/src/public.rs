@@ -15,6 +15,7 @@ use crate::fsutil;
 use crate::left_out;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall, Level};
+use crate::next_step::files_at_hand;
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
 use crate::sent_invite;
 use crate::server::{self, Env, SetupOptions, State, Status};
@@ -506,10 +507,8 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         server::stop(&env, log)?;
     }
     let running = before.state != State::Stopped && before.stopped_by.is_none();
-    let can_set_up = env.has_server_files() || env.steam_server_dir.is_some();
-    if !running && !can_set_up {
-        // Ends here, with an error that says how to get the files.
-        server::run_setup(&env, SetupOptions::default(), log)?;
+    if !running {
+        files_at_hand(&env)?;
     }
     // Early, while the user is still at the PC: setup can take a while.
     let mut findings: Vec<_> = open_firewall(&env, plan, log).into_iter().collect();

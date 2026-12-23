@@ -1,6 +1,7 @@
 //! What a new PC still needs before a server can run: only the first thing,
 //! so that nobody has to find out the order from a list.
 
+use crate::error::{Error, Result};
 use crate::server::{self, Check, CheckState, Env};
 use crate::steam::{self, Install};
 use std::path::{Path, PathBuf};
@@ -80,18 +81,46 @@ struct Here {
     stopped_early: bool,
 }
 
+impl Here {
+    fn of(env: &Env) -> Here {
+        Here {
+            ready: false,
+            server_files: env.has_server_files(),
+            zombies: server::has_zombies(&env.server_dir),
+            stopped_early: env.steamcmd_stopped_early(),
+        }
+    }
+}
+
+/// An error with the next step if setup cannot get everything into place,
+/// because something is nowhere on this PC, or not completely.
+pub fn files_at_hand(env: &Env) -> Result<()> {
+    let here = Here::of(env);
+    if here.server_files && here.zombies {
+        return Ok(());
+    }
+    match Step::to_get(Look::at(&env.libraries, env.game_dir.as_deref()), here) {
+        Some(step) => Err(Error::NeedFiles(step)),
+        None => Ok(()),
+    }
+}
+
 impl Step {
     /// What was found, and the first step; none if a server can start.
     pub fn first(env: &Env, checks: &[Check]) -> (Look, Option<Step>) {
         let needed = |c: &&Check| matches!(c.name, "Server files" | "BOIII client" | "Zombies files");
         let look = Look::at(&env.libraries, env.game_dir.as_deref());
-        let here = Here {
-            ready: checks.iter().filter(needed).all(|c| c.state == CheckState::Ok),
-            server_files: env.has_server_files(),
-            zombies: server::has_zombies(&env.server_dir),
-            stopped_early: env.steamcmd_stopped_early(),
-        };
-        (look, Step::after(look, here))
+        let ready = checks.iter().filter(needed).all(|c| c.state == CheckState::Ok);
+        (look, Step::after(look, Here { ready, ..Here::of(env) }))
+    }
+
+    /// The step that setup cannot do by itself, because its files are nowhere on this PC.
+    fn to_get(mut look: Look, here: Here) -> Option<Step> {
+        // They can be copied, whatever else Steam is still doing with the game.
+        if look.zombies {
+            look.game = Install::Installed;
+        }
+        Step::after(look, here).filter(|step| *step != Step::Setup)
     }
 
     fn after(look: Look, here: Here) -> Option<Step> {
@@ -149,9 +178,20 @@ impl Step {
             }
             Step::ServerFilesCome => "About 5 GB. After that, setup does the rest.",
             Step::Setup => {
-                "Setup copies the files to where the server needs them, and gets the BOIII client from its own \
-                 release page."
+                "Run setup: it copies the files to where the server needs them, and gets the BOIII client from its \
+                 own release page."
             }
+        }
+    }
+
+    /// The way to it from a terminal, if there is one.
+    pub fn command(self) -> Option<String> {
+        match self {
+            Step::Game => Some(format!("start steam://install/{}", steam::APP_BO3)),
+            Step::ServerFiles => Some(format!("start steam://install/{}", steam::APP_BO3_SERVER)),
+            Step::Steamcmd => Some("bsm fetch-server --steam-user YOUR_STEAM_LOGIN".into()),
+            Step::Setup => Some("bsm setup".into()),
+            _ => None,
         }
     }
 
@@ -204,6 +244,18 @@ mod tests {
         assert_eq!(Step::after(Look { client: true, ..pc }, stopped), Some(Step::Steamcmd));
         let steam_has_them = Look { client: true, tool: Installed, ..pc };
         assert_eq!(Step::after(steam_has_them, stopped), Some(Step::Setup), "no need to download them again");
+    }
+
+    #[test]
+    fn a_start_is_only_held_up_by_what_is_nowhere() {
+        let pc = Look { client: true, game: Installing, zombies: false, tool: Installed };
+        assert_eq!(Step::to_get(pc, Here::default()), Some(Step::GameComes));
+        // Steam can be busy with other parts of the game.
+        assert_eq!(Step::to_get(Look { zombies: true, ..pc }, Here::default()), None);
+        let both = Look { zombies: true, tool: Installing, ..pc };
+        assert_eq!(Step::to_get(both, Here::default()), Some(Step::ServerFilesCome));
+        let here = Here { server_files: true, zombies: true, ..Default::default() };
+        assert_eq!(Step::to_get(Look::default(), here), None, "a server that has all needs neither");
     }
 
     #[test]

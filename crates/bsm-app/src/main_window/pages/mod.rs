@@ -537,6 +537,23 @@ impl App {
         });
     }
 
+    fn updated_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(before) = &self.updated_from else { return };
+        let mut text = format!("This is version {} now, before it was {before}.", bsm_core::VERSION);
+        // The files of the game mode are written when it starts.
+        if self.running() {
+            text.push_str(" The server that is running gets the news with its next restart.");
+        }
+        notice(ui, icons::DONE, &text, GOOD, |ui| {
+            if button(ui, icons::OPEN, "What is new").clicked() {
+                actions.push(Action::UpdateRead(true));
+            }
+            if button(ui, icons::DONE, "OK").clicked() {
+                actions.push(Action::UpdateRead(false));
+            }
+        });
+    }
+
     /// Friends do not know why they were dropped, and wait for a word.
     fn mended_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let Some(mended) = &self.mended else { return };
@@ -600,6 +617,7 @@ impl App {
             return self.culprit_notice(ui, culprit, actions);
         }
         self.trouble_notice(ui, actions);
+        self.updated_notice(ui, actions);
         if !self.left_out.is_empty() {
             self.left_out_notice(ui, actions);
         }

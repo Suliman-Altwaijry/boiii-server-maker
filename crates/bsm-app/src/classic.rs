@@ -10,6 +10,7 @@ extern crate native_windows_gui as nwg;
 use bsm_core::background::{self, TakeOver};
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
+use bsm_core::next_step::Step;
 use bsm_core::server::{self, Env, Seen, SetupOptions, State};
 use bsm_core::settings::Settings;
 use bsm_core::{
@@ -435,11 +436,11 @@ impl App {
         if handle == &self.btn_setup.handle {
             self.run_job("Setup", |env, log, tx| {
                 match server::run_setup(env, SetupOptions::default(), log) {
-                    Err(Error::NeedServerFiles(m)) => {
+                    Err(e @ Error::NeedFiles(Step::ServerFiles | Step::Steamcmd)) => {
                         let _ = tx.send(Msg::Info(
                             "Server files needed".into(),
                             format!(
-                                "{m}\r\n\r\nUse one of the two buttons below the checklist:\r\n\r\n\
+                                "{e}\r\n\r\nUse one of the two buttons below the checklist:\r\n\r\n\
                              - \"Install server through Steam\": easiest when Steam is installed on this PC. \
                              When Steam has finished, press \"Run setup\" again.\r\n\
                              - \"Download with steamcmd\": works without the Steam client."

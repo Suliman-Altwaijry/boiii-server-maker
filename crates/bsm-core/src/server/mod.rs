@@ -16,6 +16,7 @@ use crate::fsutil::{self, size_text};
 use crate::game_crash::{self, GameCrash};
 use crate::game_error::{self, GameError};
 use crate::left_out::{self, Cause, LeftOut, Part};
+use crate::next_step::{files_at_hand, Step};
 use crate::paths::norm;
 use crate::rcon::Rcon;
 use crate::script_errors::{self, ScriptError};

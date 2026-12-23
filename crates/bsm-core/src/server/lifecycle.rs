@@ -731,7 +731,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         return Err(antivirus::gone(&env.client_exe()));
     }
     if !env.has_server_files() || !env.client_exe().is_file() {
-        return Err(Error::Other("The server is not set up yet. Run Setup first.".into()));
+        files_at_hand(env)?;
+        return Err(Error::NeedFiles(Step::Setup));
     }
     note_client(env);
     let env = &use_free_port(env, log)?;

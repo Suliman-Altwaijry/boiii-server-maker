@@ -32,6 +32,8 @@ struct Known {
     /// Seconds since 1970.
     asked: u64,
     version: String,
+    /// The version of this program whose window was open the last time.
+    ran: String,
 }
 
 /// The page with the newest version. Always the one this program was built
@@ -67,6 +69,26 @@ fn note(data_dir: &Path) -> PathBuf {
 fn load(data_dir: &Path) -> Known {
     let known = fsutil::read(&note(data_dir)).ok().and_then(|text| serde_json::from_slice(&text).ok());
     known.unwrap_or_default()
+}
+
+fn store(data_dir: &Path, known: &Known) -> Result<()> {
+    fsutil::write_whole(&note(data_dir), &serde_json::to_string_pretty(known)?)
+}
+
+/// Notes that this version runs. Gives the older one that ran before it, once.
+pub fn has_come_from(data_dir: &Path) -> Option<String> {
+    let known = load(data_dir);
+    if known.ran == crate::VERSION {
+        return None;
+    }
+    let before = known.ran.clone();
+    let _ = store(data_dir, &Known { ran: crate::VERSION.into(), ..known });
+    is_newer(crate::VERSION, &before).then_some(before)
+}
+
+/// The page that says what is new in this version.
+pub fn page_of_this() -> String {
+    format!("{HOME}/releases/tag/v{}", crate::VERSION)
 }
 
 /// The newer version that was found earlier, if this program is still older.
@@ -109,8 +131,8 @@ struct Asset {
 
 fn look_at(address: &str, data_dir: &Path) -> Result<Option<String>> {
     let (_, version) = ask(address, data_dir)?;
-    let known = Known { asked: now(), version };
-    fsutil::write_whole(&note(data_dir), &serde_json::to_string_pretty(&known)?)?;
+    let known = Known { asked: now(), version, ..load(data_dir) };
+    store(data_dir, &known)?;
     Ok(Some(known.version).filter(|version| is_newer(version, crate::VERSION)))
 }
 
@@ -229,6 +251,22 @@ mod tests {
     }
 
     #[test]
+    fn an_update_is_told_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(has_come_from(tmp.path()), None, "a new PC has nothing to compare with");
+        let ran = |version: &str| {
+            store(tmp.path(), &Known { asked: 7, ran: version.into(), ..Default::default() }).unwrap()
+        };
+        ran("0.9.0");
+        assert_eq!(has_come_from(tmp.path()).as_deref(), Some("0.9.0"));
+        assert_eq!(has_come_from(tmp.path()), None);
+        assert_eq!(load(tmp.path()).asked, 7, "the rest of the note stays");
+        ran("999.0.0");
+        assert_eq!(has_come_from(tmp.path()), None, "somebody went back to an older one");
+        assert_eq!(load(tmp.path()).ran, crate::VERSION);
+    }
+
+    #[test]
     fn versions_are_compared_as_numbers() {
         assert!(
             is_newer("v0.52.0", "0.51.0") && is_newer("0.100.0", "0.51.9") && is_newer("1.0.0", "0.51.0")
@@ -254,7 +292,7 @@ mod tests {
 
         // Yesterday's answer, and one from the future of a wrong clock.
         for asked in [now() - DAY, now() + DAY] {
-            let known = Known { asked, version: "999.0.1".into() };
+            let known = Known { asked, version: "999.0.1".into(), ..Default::default() };
             std::fs::write(note(data), serde_json::to_string(&known).unwrap()).unwrap();
             assert!(is_due(data));
         }

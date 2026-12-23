@@ -10,6 +10,7 @@ use crate::{App, Dialog, Tab};
 use bsm_core::changes::Change;
 use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
+use bsm_core::next_step::files_at_hand;
 use bsm_core::rcon::{self, Player};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::server_log::{Line, Tone};
@@ -27,6 +28,10 @@ const REPORT_COPIED: &str = "The report is on the clipboard. Paste it into your 
 
 const FILES_HERE: &str = "Everything that was missing is on this PC now. Go on?\n\n\
     The first start puts the files in place, which can take a few minutes.";
+
+const THE_WAY: &str =
+    "The Setup page shows how, one step after the other. Leave this window open: it notices \
+    when a step is done, and asks you to go on when everything is here.";
 
 const NO_STEAM: &str = "\"Install through Steam\" needs the Steam program, and it was not found on this PC. \
     Install it from store.steampowered.com, or use \"Download with steamcmd\" below: that works without it.";
@@ -120,6 +125,8 @@ pub enum Action {
     LookForUpdate,
     /// Fetch the newest version and install it, or show its page.
     GetUpdate,
+    /// The notice after an update has been read; with its page or without.
+    UpdateRead(bool),
     /// The page of a Workshop item, by its id.
     OpenWorkshop(String),
     GoTo(Tab),
@@ -392,6 +399,12 @@ impl App {
             }
             Action::Open(path) => open_in_explorer(&path),
             Action::OpenUrl(url) => open_url(&url),
+            Action::UpdateRead(page) => {
+                self.updated_from = None;
+                if page {
+                    open_url(&update::page_of_this());
+                }
+            }
             Action::GetUpdate if !self.installed => open_url(&update::page()),
             Action::GetUpdate => {
                 let Some(version) = self.update.clone() else { return };
@@ -683,22 +696,18 @@ fn ensure_setup(
     log: &dyn Fn(&str),
     tx: &Sender<Message>,
 ) -> Result<bool, Error> {
-    Ok(or_get_server_files(server::run_setup(env, options, log), tx)?.is_some())
+    Ok(or_next_step(server::run_setup(env, options, log), tx)?.is_some())
 }
 
-/// Turns "the server files are missing" into instructions on the Setup page (None).
-fn or_get_server_files<T>(result: Result<T, Error>, tx: &Sender<Message>) -> Result<Option<T>, Error> {
+/// Turns "something is missing" into the next step on the Setup page (None).
+fn or_next_step<T>(result: Result<T, Error>, tx: &Sender<Message>) -> Result<Option<T>, Error> {
     match result {
         Ok(done) => Ok(Some(done)),
-        Err(Error::NeedServerFiles(why)) => {
+        Err(Error::NeedFiles(step)) => {
             let _ = tx.send(Message::GoTo(Tab::Setup));
             let _ = tx.send(Message::Info(
-                "Server files needed".into(),
-                format!(
-                    "{why}\n\nOn the Setup page use \"Install through Steam\" (easiest) and leave this window \
-                     open: it tells you when Steam has finished, and goes on from there. Without the Steam \
-                     client use \"Download with steamcmd\"."
-                ),
+                "Something is still missing".into(),
+                format!("Next step: {}.\n\n{}\n\n{THE_WAY}", step.title(), step.text()),
             ));
             Ok(None)
         }
@@ -735,7 +744,7 @@ fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
 
 fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
     // First, because without them there is nothing to agree to.
-    if or_get_server_files(server::server_files_at_hand(env), tx)?.is_none() {
+    if or_next_step(files_at_hand(env), tx)?.is_none() {
         return Ok(());
     }
     let plan = public::plan(env, true, log);
@@ -745,7 +754,7 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
             return Ok(());
         }
     }
-    let done = or_get_server_files(public::go(env, &plan, log), tx)?;
+    let done = or_next_step(public::go(env, &plan, log), tx)?;
     let Some(report) = done else { return Ok(()) };
 
     log(report.title());

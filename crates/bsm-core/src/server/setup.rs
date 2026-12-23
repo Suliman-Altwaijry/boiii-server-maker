@@ -114,34 +114,6 @@ pub(crate) fn need_room(folder: &Path, needed: u64, free: Option<u64>) -> Result
     }
 }
 
-/// An error if setup cannot get the server files into place, because they are
-/// nowhere on this PC, or not completely.
-pub fn server_files_at_hand(env: &Env) -> Result<()> {
-    if env.has_server_files() {
-        return Ok(());
-    }
-    if let Some(unfinished) = steam::unfinished_app(&env.libraries, steam::APP_BO3_SERVER) {
-        let in_there = |src: &PathBuf| norm(src).starts_with(&norm(&unfinished));
-        if env.steam_server_dir.as_ref().is_none_or(in_there) {
-            return Err(Error::Other(
-                "Steam has not finished installing the dedicated server yet. Look at Downloads in Steam, wait until it is done, then try again."
-                    .into(),
-            ));
-        }
-    }
-    if env.steam_server_dir.is_some() {
-        return Ok(());
-    }
-    Err(Error::NeedServerFiles(if env.steamcmd_stopped_early() {
-        "The download of the server files with steamcmd did not finish. Press \"Download with steamcmd\" again: it goes on where it stopped."
-            .into()
-    } else {
-        "The dedicated server files (Steam tool \"Call of Duty: Black Ops III - Unranked Dedicated Server\", \
-         app 545990) are not on this PC."
-            .into()
-    }))
-}
-
 /// Step 1: the dedicated server files.
 pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()> {
     if let Some(g) = &env.game_dir {
@@ -153,7 +125,6 @@ pub fn ensure_server_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) ->
         log(&format!("Server files present: {}", env.server_dir.display()));
         return Ok(());
     }
-    server_files_at_hand(env)?;
     let Some(src) = &env.steam_server_dir else {
         log("Repair: the Steam install of the dedicated server is not on this PC, so the server's own files cannot be compared with it. The Zombies files are still compared with the game.");
         return Ok(());
@@ -335,12 +306,11 @@ pub fn copy_zombies_files(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> 
     }
     let missing = missing_required(&zone);
     if !missing.is_empty() {
-        let msg = format!("Zombies files missing in the server folder: {}.", missing.join(", "));
-        return Err(match env.game_dir {
-            Some(_) if steam::unfinished_app(&env.libraries, steam::APP_BO3).is_some() => Error::Other(format!("{msg} Steam has not finished installing Black Ops III yet. Look at Downloads in Steam, wait until it is done, then try again.")),
-            Some(_) => Error::Other(format!("{msg} Verify the Black Ops III files in Steam (Properties > Installed Files) and make sure Zombies is installed.")),
-            None => Error::NeedGame(format!("{msg} Black Ops III was not found on this PC: install it in Steam or choose its folder.")),
-        });
+        return Err(Error::Other(format!(
+            "Zombies files missing in the server folder: {}. Verify the Black Ops III files in Steam (Properties > \
+             Installed Files) and make sure Zombies is installed.",
+            missing.join(", ")
+        )));
     }
     Ok(())
 }
@@ -456,6 +426,8 @@ pub fn run_setup(env: &Env, opts: SetupOptions, log: &dyn Fn(&str)) -> Result<()
             "Stop the server first, then repair: files in use cannot be replaced safely.".into(),
         ));
     }
+    // Before anything is copied: that can take minutes.
+    files_at_hand(env)?;
     ensure_server_files(env, opts, log)?;
     ensure_client(env, opts, log)?;
     copy_zombies_files(env, opts, log)?;

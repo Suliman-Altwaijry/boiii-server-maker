@@ -261,6 +261,8 @@ struct App {
     too_often: bool,
     /// The server crashed and was started again, until the user has read it.
     mended: Option<Mended>,
+    /// The version before the last update, until the user has read about it.
+    updated_from: Option<String>,
     /// The address that friends have, when the server is at another one now.
     old_invite: Option<String>,
     /// The invite that friends have holds a password that was changed since.
@@ -402,6 +404,7 @@ impl App {
             departures: Vec::new(),
             too_often: false,
             mended: None,
+            updated_from: update::has_come_from(&paths::data_dir()),
             old_invite: None,
             old_password: false,
             strangers: false,

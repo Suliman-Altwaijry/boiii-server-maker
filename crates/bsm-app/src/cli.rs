@@ -7,11 +7,10 @@ use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
 use bsm_core::hours::Clock;
 use bsm_core::joining::{self, Reach};
-use bsm_core::next_step::Step;
+use bsm_core::next_step::{files_at_hand, Step};
 use bsm_core::server::live::{self, in_words};
 use bsm_core::server::{self, Env, SetupOptions, State};
 use bsm_core::settings::Settings;
-use bsm_core::steam::APP_BO3_SERVER;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
     phone, public, rcon, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd, trusted,
@@ -26,7 +25,7 @@ Boiii Server Maker - command line
 
   bsm status                 Show what was found on this PC and whether the server runs
   bsm setup [options]        Prepare the server (files, BOIII client, Zombies files, config)
-  bsm start [options]        Start the server (add --wait 180 to wait until it answers)
+  bsm start [options]        Set up what is missing and start (add --wait 180 to wait until it answers)
   bsm public [options]       Start the server and open it to the internet: firewall,
                              router port and the invite in one step. Asks first.
                              It is looked after in the background until bsm stop;
@@ -364,11 +363,8 @@ fn print_status(env: &Env) -> State {
     println!("{}", server::format_checks(&checks));
     if let (_, Some(step)) = Step::first(env, &checks) {
         println!("Next step: {}. {}", step.title(), step.text());
-        match step {
-            Step::Setup => println!("  bsm setup"),
-            Step::ServerFiles => println!("  Install it in Steam: steam://install/{APP_BO3_SERVER}"),
-            Step::Steamcmd => println!("  bsm fetch-server --steam-user YOUR_STEAM_LOGIN"),
-            _ => {}
+        if let Some(command) = step.command() {
+            println!("  {command}");
         }
         println!();
     }
@@ -430,17 +426,19 @@ fn print_status(env: &Env) -> State {
     st.state
 }
 
-/// "The server files are missing" with the ways to get them; other errors stay errors.
+/// "Something is missing" with the way to get it; other errors stay errors.
 fn missing_files(e: Error) -> Result<i32, Error> {
-    let Error::NeedServerFiles(why) = e else { return Err(e) };
-    eprintln!("{why}");
-    eprintln!("\nEither install it in Steam (steam://install/545990), or run:\n  bsm fetch-server --steam-user YOUR_STEAM_LOGIN");
+    let Error::NeedFiles(step) = e else { return Err(e) };
+    eprintln!("{e}");
+    if let Some(command) = step.command() {
+        eprintln!("\n  {command}");
+    }
     Ok(2)
 }
 
 /// Exit codes: 0 open to the internet, 2 cancelled or files missing, 3 running but not reachable.
 fn go_public(env: &Env, yes: bool, change_firewall: bool) -> Result<i32, Error> {
-    if let Err(e) = server::server_files_at_hand(env) {
+    if let Err(e) = files_at_hand(env) {
         return missing_files(e);
     }
     let plan = public::plan(env, change_firewall, &log);
@@ -812,7 +810,7 @@ fn run() -> Result<i32, Error> {
         "phone" => phone_page(settings, &data, args.positional.first().map(String::as_str)),
         "firewall" => {
             let env = Env::discover(settings);
-            if let Err(e) = server::server_files_at_hand(&env) {
+            if let Err(e) = files_at_hand(&env) {
                 return missing_files(e);
             }
             match public::let_players_in(&env, &log)? {
@@ -842,6 +840,12 @@ fn run() -> Result<i32, Error> {
                 public::restart(&env, &log)?;
                 server::status(&env).port
             } else {
+                if server::status(&env).state == State::Stopped {
+                    // Quick when everything is in place, and the only step on a new PC.
+                    if let Err(e) = server::run_setup(&env, SetupOptions::default(), &log) {
+                        return missing_files(e);
+                    }
+                }
                 public::close(&env, &log);
                 server::start(&env, &log)?.port
             };
