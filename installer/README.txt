@@ -218,7 +218,9 @@ Discord             One message in a channel that always shows whether the
 Saving a game
 -------------
 In the game, open the mod menu > Save / Load and save to slot 1, 2 or 3.
-Or switch on "Autosave every round" on the Host page (slot "auto").
+Or switch on "Autosave every round" on the Host page. A new game does not
+overwrite the autosave of the one before: those of the last three games stay
+as "Earlier game", if they got beyond round 4.
 A save keeps the round, the power, and each player's points, weapons
 (with ammo, Pack-a-Punch and attachments) and perks. Doors, buildables,
 gobblegums and easter-egg progress are not saved.

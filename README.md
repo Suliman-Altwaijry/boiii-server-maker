@@ -35,7 +35,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 | **Maps** | Pick installed official Zombies maps and subscribed Workshop maps from a gallery with pictures. Play several in rotation, and save map, mod and rules as presets. |
 | **Players** | See who is in the game, who left and why, kick or ban somebody, and send everybody a message. |
 | **In-game menu** | Weapons, camos, perks, GobbleGums, points, power-ups, movement, zombies, rounds and player actions. You can limit it to certain player names. |
-| **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. |
+| **Save and continue** | Three save slots, and an autosave every round (off until you switch it on): after a crash or a restart of the PC, the players go on from their last round. A new game does not overwrite the one before: the autosaves of the last three games are kept. |
 | **Scoreboard** | Finished games, and a ranking of the players of all of them. |
 | **Automation** | Daily restart, stop when empty, timed messages, and one Discord message that always shows the state of the server. |
 | **Help when it fails** | Names the script, map, file or program that is in the way, and offers the way out. **Copy problem report** collects what a bug report needs, without passwords and addresses. |

@@ -92,7 +92,8 @@ Options (saved for next time):
   --forwarded on|off   You opened the port in your router yourself
   --autosave on|off  Save the game at the start of every round (slot auto), and go
                      on from there after a crash or a restart of the PC
-  --continue SLOT    (start) Continue from saved game 1, 2, 3 or auto
+  --continue SLOT    (start) Continue from saved game 1, 2, 3, auto, or old1 to old3
+                     (the autosaves of the games before)
   --menu on|off      In-game mod menu (hold AIM and press MELEE)
   --menu-players L   Names allowed to open the menu, comma separated; \"all\" = everyone
   --god on|off       God mode for every player
@@ -196,7 +197,7 @@ fn parse(settings: &mut Settings) -> Result<Args, String> {
             "--continue" => {
                 let v = value("--continue")?;
                 if !bsm_core::saves::valid_slot(&v) {
-                    return Err("--continue takes 1, 2, 3 or auto".into());
+                    return Err("--continue takes 1, 2, 3, auto, old1, old2 or old3 (see: bsm saves)".into());
                 }
                 settings.continue_save = v;
             }
@@ -822,8 +823,10 @@ fn run() -> Result<i32, Error> {
                     if s.power { "   power on" } else { "" }
                 );
                 for p in &s.players {
+                    let weapons = if p.weapons.len() == 1 { "weapon" } else { "weapons" };
+                    let perks = if p.perks == 1 { "perk" } else { "perks" };
                     println!(
-                        "      {:<20} {} points, {} weapons, {} perks",
+                        "      {:<20} {} points, {} {weapons}, {} {perks}",
                         p.name,
                         p.points,
                         p.weapons.len(),

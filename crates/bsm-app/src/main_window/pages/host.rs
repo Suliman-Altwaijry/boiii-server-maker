@@ -26,7 +26,7 @@ const SAVES_HINT: &str = "Save from the mod menu in the game (Save / Load, slots
     ammo, and perks. Doors, buildables and easter-egg progress are not saved.";
 
 const AUTOSAVE_HINT: &str = "After a crash or a restart of the PC, the players go on from their last round. \
-    Saves to the slot \"auto\".";
+    The last autosaves of the three games before are kept too, if they got beyond round 4.";
 
 const START_HINT: &str =
     "After you sign in, the server is started again in the background, public if it was \
@@ -341,7 +341,10 @@ impl App {
         switch_row(ui, &mut self.settings.autosave, "Autosave every round", AUTOSAVE_HINT);
         if !self.settings.continue_save.is_empty() {
             ui.horizontal(|ui| {
-                let text = format!("The next start continues from slot {}.", self.settings.continue_save);
+                let slot = &self.settings.continue_save;
+                let round = self.saves.iter().find(|save| save.slot == *slot).map(|save| save.round);
+                let round = round.map(|round| format!(", round {round}")).unwrap_or_default();
+                let text = format!("The next start continues from: {}{round}.", saves::slot_name(slot));
                 icon_label(ui, icons::CONTINUE, &text, 15.0, GOOD);
                 if ui.small_button("New game instead").clicked() {
                     self.settings.continue_save.clear();
@@ -360,10 +363,7 @@ impl App {
     fn save_row(&self, ui: &mut egui::Ui, save: &Save, actions: &mut Vec<Action>) {
         inset(ui, |ui| {
             ui.horizontal(|ui| {
-                let slot = match save.slot.as_str() {
-                    "auto" => "Autosave".to_string(),
-                    number => format!("Slot {number}"),
-                };
+                let slot = saves::slot_name(&save.slot);
                 ui.label(RichText::new(&slot).strong().color(ACCENT));
                 ui.label(RichText::new(format!("Round {}", save.round)).size(17.0).strong());
                 ui.label(self.discovery.map_title(&save.map));
@@ -372,13 +372,15 @@ impl App {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let delete = icon_button(ui, true, icons::DELETE, "Delete this saved game");
-                    if named(delete, &format!("Delete the saved game: {slot}")).clicked() {
+                    if named(delete, &format!("Delete the saved game: {slot}, round {}", save.round))
+                        .clicked()
+                    {
                         actions.push(Action::DeleteSave(save.slot.clone()));
                     }
                     let chosen = self.settings.continue_save == save.slot;
                     let label = if chosen { "Chosen" } else { "Continue" };
                     let take = button_if(ui, !chosen, icons::CONTINUE, label);
-                    if named(take, &format!("{label}: {slot}")).clicked() {
+                    if named(take, &format!("{label}: {slot}, round {}", save.round)).clicked() {
                         actions.push(Action::ContinueSave(save.slot.clone()));
                     }
                     muted(ui, &saves::age_text(save.when));

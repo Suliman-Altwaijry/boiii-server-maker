@@ -1020,6 +1020,13 @@ bsm_build(menu_id)
             self bsm_add("Load slot 2: " + bsm_slot_text("2"), "load", "2");
             self bsm_add("Load slot 3: " + bsm_slot_text("3"), "load", "3");
             self bsm_add("Load autosave: " + bsm_slot_text("auto"), "load", "auto");
+            foreach (slot in array("old1", "old2", "old3"))
+            {
+                if (fileexists(bsm_save_path(slot)))
+                {
+                    self bsm_add("Load earlier game: " + bsm_slot_text(slot), "load", slot);
+                }
+            }
             self bsm_add("Autosave every round: " + bsm_on_off(level.bsm_autosave), "autosave", 0);
             break;
 
@@ -2153,6 +2160,7 @@ bsm_anchor_clean(player)
 //   map;zm_zod
 //   round;12
 //   power;1
+//   when;1798000000
 //   player;<points>;<perk,perk,...|->;<weapon:clip:stock,...|->;<name>
 //
 // Doors, quest and easter-egg progress are not saved.
@@ -2182,6 +2190,7 @@ bsm_save_game(slot)
     data = data + "map;" + level.script + "\n";
     data = data + "round;" + level.round_number + "\n";
     data = data + "power;" + power + "\n";
+    data = data + "when;" + GetUTC() + "\n";
     players = GetPlayers();
     foreach (player in players)
     {
@@ -2343,6 +2352,11 @@ bsm_load_game(slot, who)
             zm::set_round_number(save.round);
         }
     }
+    if (slot == "auto")
+    {
+        // This game goes on with it, so it is no other game's autosave.
+        level.bsm_autosave_is_ours = true;
+    }
     SetDvar("bsm_loaded_save", slot + ";" + save.round);
     bsm_tell_all("Saved game loaded: round " + save.round);
     return true;
@@ -2380,7 +2394,33 @@ bsm_autosave_watch()
         last = level.round_number;
         if (level.bsm_autosave && last > 1 && GetPlayers().size > 0)
         {
+            bsm_keep_older_autosave();
             bsm_save_game("auto");
+        }
+    }
+}
+
+// The first autosave of a game would overwrite the one of the game before. So
+// that one moves to "old1", and the ones before it to "old2" and "old3".
+bsm_keep_older_autosave()
+{
+    if (isdefined(level.bsm_autosave_is_ours))
+    {
+        return;
+    }
+    level.bsm_autosave_is_ours = true;
+    save = bsm_read_save("auto");
+    // A game that was hardly played would only push out a long one.
+    if (!isdefined(save) || save.round < 5 + GetDvarInt("bsm_start_round"))
+    {
+        return;
+    }
+    slots = array("old3", "old2", "old1", "auto");
+    for (i = 1; i < slots.size; i++)
+    {
+        if (fileexists(bsm_save_path(slots[i])))
+        {
+            writefile(bsm_save_path(slots[i - 1]), readfile(bsm_save_path(slots[i])));
         }
     }
 }

@@ -511,7 +511,8 @@ impl App {
         self.settings.rotation.clear();
         self.settings.map = save.map.clone();
         let next_step = if self.running() { "Restart the server" } else { "Start the server" };
-        self.toast(format!("{next_step} to continue at round {} on {}", save.round, save.map));
+        let map = self.discovery.map_title(&save.map);
+        self.toast(format!("{next_step} to continue at round {} on {map}", save.round));
     }
 
     fn delete_save(&mut self, slot: &str) {
@@ -522,7 +523,7 @@ impl App {
                 if self.settings.continue_save == slot {
                     self.settings.continue_save.clear();
                 }
-                self.toast(format!("Save slot {slot} deleted"));
+                self.toast(format!("Deleted: {}", saves::slot_name(slot)));
             }
             Err(e) => self.toast(e.to_string()),
         }

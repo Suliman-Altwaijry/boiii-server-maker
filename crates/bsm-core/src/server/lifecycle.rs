@@ -782,10 +782,8 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     if !env.settings.continue_save.is_empty() && menu_is_out(env) {
         log("The saved game is not loaded: that takes the mod menu's script, which is left out.");
     } else if !env.settings.continue_save.is_empty() {
-        log(&format!(
-            "Continuing from saved game slot {} once the first player is in.",
-            env.settings.continue_save
-        ));
+        let slot = crate::saves::slot_name(&env.settings.continue_save);
+        log(&format!("Continuing from the saved game \"{slot}\" once the first player is in."));
         let mut saved = Settings::load(&env.data_dir);
         saved.continue_save.clear();
         let _ = saved.save(&env.data_dir);

@@ -6,8 +6,13 @@
 //! map;zm_zod
 //! round;12
 //! power;1
+//! when;<seconds since 1970>
 //! player;<points>;<perk,perk,...|->;<weapon:clip:stock,...|->;<name>
 //! ```
+//!
+//! Slots 1 to 3 are the players' own. `auto` is written at the start of every
+//! round. When another game writes its first one, the script moves the `auto`
+//! of the game before to `old1`, that one to `old2`, and so on.
 //!
 //! This module only reads, lists and deletes them; loading happens inside the
 //! game (the host app tells the script which slot to continue from).
@@ -17,7 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SLOTS: [&str; 4] = ["1", "2", "3", "auto"];
+pub const SLOTS: [&str; 7] = ["1", "2", "3", "auto", "old1", "old2", "old3"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedPlayer {
@@ -34,7 +39,7 @@ pub struct Save {
     pub round: u32,
     pub power: bool,
     pub players: Vec<SavedPlayer>,
-    /// When the file was last written (seconds since 1970; 0 if unknown).
+    /// When the game was saved (seconds since 1970; 0 if unknown).
     pub when: u64,
 }
 
@@ -48,6 +53,15 @@ pub fn file(server_dir: &Path, slot: &str) -> PathBuf {
 
 pub fn valid_slot(slot: &str) -> bool {
     SLOTS.contains(&slot)
+}
+
+/// What a person reads for a slot.
+pub fn slot_name(slot: &str) -> String {
+    match slot {
+        "auto" => "Autosave".into(),
+        "old1" | "old2" | "old3" => "Earlier game".into(),
+        number => format!("Slot {number}"),
+    }
 }
 
 /// Reads one save file's text. None if it is not a save.
@@ -70,6 +84,7 @@ pub fn parse(slot: &str, text: &str) -> Option<Save> {
             ["map", map, ..] => save.map = map.to_string(),
             ["round", round, ..] => save.round = round.parse().unwrap_or(1),
             ["power", power, ..] => save.power = *power == "1",
+            ["when", when, ..] => save.when = when.parse().unwrap_or(0),
             ["player", points, perks, weapons, name @ ..] if !name.is_empty() => {
                 let list = |s: &str| -> Vec<String> {
                     if s == "-" {
@@ -94,7 +109,7 @@ pub fn parse(slot: &str, text: &str) -> Option<Save> {
     (!save.map.is_empty()).then_some(save)
 }
 
-/// All saves in the server folder, slot 1, 2, 3, then the autosave.
+/// All saves in the server folder, in the order of [`SLOTS`].
 pub fn list(server_dir: &Path) -> Vec<Save> {
     SLOTS
         .iter()
@@ -102,12 +117,17 @@ pub fn list(server_dir: &Path) -> Vec<Save> {
             let path = file(server_dir, slot);
             let text = fs::read_to_string(&path).ok()?;
             let mut save = parse(slot, &text)?;
-            save.when = fs::metadata(&path)
+            let written = fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .ok()
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+                .map_or(0, |d| d.as_secs());
+            // The script has copied an earlier game: the file is younger than
+            // the save. Everywhere else the clock of the file is the better one.
+            let copied = slot.starts_with("old") && (1..written).contains(&save.when);
+            if !copied {
+                save.when = written;
+            }
             Some(save)
         })
         .collect()
@@ -184,5 +204,25 @@ mod tests {
         assert!(dir(server).join("save_evil.txt").exists());
         assert_eq!(list(server).len(), 1);
         assert_eq!(age_text(0), "-");
+    }
+
+    #[test]
+    fn an_earlier_game_has_the_time_it_was_saved_at() {
+        let tmp = tempfile::tempdir().unwrap();
+        let server = tmp.path();
+        fs::create_dir_all(dir(server)).unwrap();
+        let at = |when: &str| SAVE.replace("power;1\n", &format!("power;1\nwhen;{when}\n"));
+        fs::write(file(server, "old1"), at("1750000000")).unwrap();
+        // The clock was wrong, and a save of an older version of the script.
+        fs::write(file(server, "old2"), at("99999999999")).unwrap();
+        fs::write(file(server, "old3"), SAVE).unwrap();
+        fs::write(file(server, "auto"), at("1750000000")).unwrap();
+        let saves = list(server);
+        assert_eq!(
+            saves.iter().map(|s| (s.slot.as_str(), s.when == 1750000000)).collect::<Vec<_>>(),
+            [("auto", false), ("old1", true), ("old2", false), ("old3", false)]
+        );
+        assert!(saves.iter().all(|s| s.round == 12 && s.players.len() == 2));
+        assert_eq!(["2", "auto", "old2"].map(slot_name), ["Slot 2", "Autosave", "Earlier game"]);
     }
 }
