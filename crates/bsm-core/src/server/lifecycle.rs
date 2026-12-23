@@ -700,6 +700,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
 
     put_big_logs_aside(env, BIG_LOG);
     remove_plugin_logs(&env.server_dir);
+    crate::game_crash::remove_old_reports(log);
     // Games already in the log are over; only new ones change the rotation's map.
     remember_last_game(env)?;
     same_game_again(env);

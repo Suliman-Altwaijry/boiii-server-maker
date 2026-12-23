@@ -13,16 +13,19 @@ const PAGE_HINT: &str = "This works while this window is open, and in the backgr
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";
 const JOINS_HINT: &str =
-    "While this window is closed and the server keeps running: a notification from the icon \
+    "While this window is closed, minimized or behind others: a notification from the icon \
     near the clock.";
 const NOTIFICATIONS_OFF: &str =
-    "Notifications are switched off in Windows, so none will come. You find them in \
-    Windows' Settings > System > Notifications.";
+    "Notifications are switched off in Windows, so none will come. Only this window's button \
+    in the taskbar flashes. You find them in Windows' Settings > System > Notifications.";
 const MESSAGES_HINT: &str = "One message per line. They take turns while somebody is playing.";
 
 const DISCORD_HINT: &str = "Shows in a channel whether the server is online, the map and who is playing. \
     It is one message that is kept up to date, so nobody gets pinged. In Discord: Edit Channel, \
     Integrations, Webhooks, New Webhook, Copy Webhook URL.";
+
+const CALL_HINT: &str = "A short message of its own when the server was empty, such as \"Nova is playing \
+    Shadows of Evil. There is room for 3 more.\" At most once an hour; the one before is deleted.";
 
 const INVITE_HINT: &str = "Everybody in that channel then sees your address and the server password.";
 
@@ -130,6 +133,8 @@ impl App {
         ui.add_space(4.0);
         ui.add_enabled_ui(valid, |ui| {
             switch_row(ui, &mut self.settings.discord_invite, "Also show how to join", INVITE_HINT);
+            let call = &mut self.settings.discord_call;
+            switch_row(ui, call, "Call the others when somebody starts playing", CALL_HINT);
         });
     }
 }

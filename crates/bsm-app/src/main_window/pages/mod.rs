@@ -549,6 +549,14 @@ impl App {
                 }
             });
         }
+        if let Some(little) = &self.little_room {
+            notice(ui, icons::WARNING, little, WARN, |ui| {
+                let hint = "Opens Windows' Settings > System > Storage.";
+                if button(ui, icons::OPEN, "See what is big").on_hover_text(hint).clicked() {
+                    actions.push(Action::OpenUrl("ms-settings:storagesense".into()));
+                }
+            });
+        }
         if let Some(culprit) = self.culprit() {
             return self.culprit_notice(ui, culprit, actions);
         }

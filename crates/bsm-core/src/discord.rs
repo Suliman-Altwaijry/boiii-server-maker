@@ -1,5 +1,6 @@
 //! The server's state in a Discord channel: one message that is kept up to
-//! date, sent through a webhook the user made for that channel.
+//! date, sent through a webhook the user made for that channel. If the user
+//! wants it, a second one calls the others when somebody starts playing.
 //!
 //! Nothing is sent unless the user has entered a webhook, and never to
 //! anything but Discord. How to join (address and password) is only in it if
@@ -25,6 +26,8 @@ const BETWEEN: Duration = Duration::from_secs(15);
 /// The message says when the server was last looked at. It is written again after
 /// that long, so that nobody trusts one from a PC that was switched off.
 const REFRESH: Duration = Duration::from_secs(10 * 60);
+/// The others are called once in that time, in seconds.
+const BETWEEN_CALLS: u64 = 60 * 60;
 /// After errors, doubled each time up to the second one.
 const PAUSE: Duration = Duration::from_secs(60);
 const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
@@ -119,6 +122,20 @@ fn body(notice: &Notice, now: u64) -> Value {
         // Whatever a player is called, nobody gets a ping.
         "allowed_mentions": {"parse": []},
     })
+}
+
+/// `**Nova** is playing **Shadows of Evil** on Friday Night Zombies. There is
+/// room for 3 more.` None if nobody else can come.
+fn call_text(notice: &Notice, who: &[String]) -> Option<String> {
+    let free = notice.room.checked_sub(notice.players).filter(|free| *free > 0)?;
+    let who: Vec<String> = who.iter().map(|name| format!("**{}**", plain(name))).collect();
+    let are = if who.len() == 1 { "is" } else { "are" };
+    let map = if notice.map.is_empty() { String::new() } else { format!(" **{}**", plain(&notice.map)) };
+    Some(format!(
+        "{} {are} playing{map} on {}. There is room for {free} more.",
+        crate::visits::names(&who),
+        plain(&notice.server)
+    ))
 }
 
 /// JSON with nothing but ASCII in it.
@@ -221,6 +238,24 @@ pub fn check(webhook: &str) -> Result<String> {
 struct Saved {
     webhook: String,
     message: String,
+    /// The one that called the others, and when, in seconds since 1970.
+    call: String,
+    called: u64,
+}
+
+/// The number of the message that was written.
+fn number_in(answer: &str) -> String {
+    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
+    answer["id"].as_str().unwrap_or("").to_string()
+}
+
+/// It becomes a part of an address.
+fn is_number(id: &str) -> bool {
+    !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn file(data_dir: &Path) -> PathBuf {
@@ -230,11 +265,12 @@ fn file(data_dir: &Path) -> PathBuf {
 /// Changes our message, or writes it if there is none. `url` is where the
 /// webhook with this `id` is reached.
 fn publish(data_dir: &Path, id: &str, url: &str, notice: &Notice) -> Result<()> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let text = body(notice, now);
-    let saved: Saved = fsutil::load_json(&file(data_dir));
-    let number = saved.message.chars().all(|c| c.is_ascii_digit());
-    if saved.webhook == id && !saved.message.is_empty() && number {
+    let text = body(notice, now());
+    let mut saved: Saved = fsutil::load_json(&file(data_dir));
+    if saved.webhook != id {
+        saved = Saved { webhook: id.to_string(), ..Saved::default() };
+    }
+    if is_number(&saved.message) {
         match request("PATCH", &format!("{url}/messages/{}", saved.message), Some(&text))? {
             (200..=299, _) => return Ok(()),
             // Somebody deleted it.
@@ -248,13 +284,34 @@ fn publish(data_dir: &Path, id: &str, url: &str, notice: &Notice) -> Result<()> 
     }
     match request("POST", &format!("{url}?wait=true"), Some(&text))? {
         (200..=299, answer) => {
-            let answer: Value = serde_json::from_str(&answer).unwrap_or_default();
-            let message = answer["id"].as_str().unwrap_or("").to_string();
-            let saved = Saved { webhook: id.to_string(), message };
+            saved.message = number_in(&answer);
             fsutil::write_whole(&file(data_dir), &serde_json::to_string_pretty(&saved)?)
         }
         (status, _) => Err(Error::Other(explain(status))),
     }
+}
+
+/// Tells the channel that `who` has started to play, after [`publish`]. The
+/// message before that said so goes: there are never two.
+fn call(data_dir: &Path, url: &str, notice: &Notice, who: &[String], now: u64) -> Result<()> {
+    let mut saved: Saved = fsutil::load_json(&file(data_dir));
+    let Some(text) = call_text(notice, who).filter(|_| now.abs_diff(saved.called) >= BETWEEN_CALLS) else {
+        return Ok(());
+    };
+    // Whatever a player is called, nobody gets a ping.
+    let body = json!({"content": text, "allowed_mentions": {"parse": []}});
+    let answer = match request("POST", &format!("{url}?wait=true"), Some(&body))? {
+        (200..=299, answer) => answer,
+        (status, _) => return Err(Error::Other(explain(status))),
+    };
+    if is_number(&saved.call) {
+        // Perhaps somebody has deleted it already.
+        let _ = request("DELETE", &format!("{url}/messages/{}", saved.call), None);
+    }
+    (saved.call, saved.called) = (number_in(&answer), now);
+    // It is out, so an error here must not send it again.
+    let _ = fsutil::write_whole(&file(data_dir), &serde_json::to_string_pretty(&saved)?);
+    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -262,6 +319,8 @@ struct Shared {
     /// What the message says now, and in which channel.
     shown: Option<(String, Notice)>,
     shown_at: Option<Instant>,
+    /// Who has started to play, until the channel knows.
+    call: Vec<String>,
     busy: bool,
     next: Option<Instant>,
     failures: u32,
@@ -280,6 +339,11 @@ impl Discord {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Calls the others at the next [`Self::show`].
+    pub fn call(&self, who: &[String]) {
+        self.shared().call = who.to_vec();
+    }
+
     /// Shows `notice` in the channel, if it says something new.
     pub fn show(&self, data_dir: &Path, webhook: &str, notice: Notice, now: Instant, log: &dyn Fn(&str)) {
         for line in std::mem::take(&mut self.shared().news) {
@@ -289,12 +353,15 @@ impl Discord {
             return;
         }
         let wanted = (webhook.to_string(), notice);
-        {
+        let who = {
             let mut shared = self.shared();
+            if wanted.1.players == 0 {
+                shared.call.clear();
+            }
             let waiting = shared.next.is_some_and(|next| now < next);
             let old = shared.shown_at.is_none_or(|at| now.saturating_duration_since(at) >= REFRESH);
             let known = shared.shown.as_ref() == Some(&wanted) && !(wanted.1.online && old);
-            if shared.busy || waiting || known {
+            if shared.busy || waiting || known && shared.call.is_empty() {
                 return;
             }
             // A server that was never shown needs no message that it is off.
@@ -302,12 +369,24 @@ impl Discord {
                 return;
             }
             shared.busy = true;
-        }
+            std::mem::take(&mut shared.call)
+        };
         let (me, data_dir) = (self.clone(), data_dir.to_path_buf());
         std::thread::spawn(move || {
             let (id, url) = (webhook_id(&wanted.0), target(&wanted.0));
-            let sent = crate::crash::contained(|| publish(&data_dir, id, &url, &wanted.1)).and_then(|r| r);
-            me.shared().sent(wanted, sent, Instant::now());
+            let send = || {
+                publish(&data_dir, id, &url, &wanted.1)?;
+                if who.is_empty() {
+                    return Ok(());
+                }
+                call(&data_dir, &url, &wanted.1, &who, self::now())
+            };
+            let sent = crate::crash::contained(send).and_then(|r| r);
+            let mut shared = me.shared();
+            if sent.is_err() && shared.call.is_empty() {
+                shared.call = who;
+            }
+            shared.sent(wanted, sent, Instant::now());
         });
     }
 }
@@ -461,6 +540,45 @@ mod tests {
         let sent: Value = serde_json::from_str(asked[0].split_once("\r\n\r\n").unwrap().1).unwrap();
         assert_eq!(sent["embeds"][0]["title"], plain(&notice.server));
         assert!(fsutil::load_json::<Saved>(&file(tmp.path())).message == "5552");
+    }
+
+    #[test]
+    fn the_others_are_called_once_an_hour() {
+        let tmp = tempfile::tempdir().unwrap();
+        let notice = Notice {
+            online: true,
+            server: "Friday *Night*".into(),
+            map: "Shadows of Evil".into(),
+            players: 1,
+            room: 4,
+            ..Notice::default()
+        };
+        let (nova, both) = (["Nova".to_string()], ["@everyone".to_string(), "Moth".to_string()]);
+        let made = |id: &str| format!(r#"{{"id":"{id}"}}"#);
+        let (first, second, third) = (made("71"), made("72"), made("73"));
+        let (url, asked) = stand_in(&[(200, &first), (200, &second), (200, &third), (204, "")]);
+        publish(tmp.path(), "77", &url, &notice).unwrap();
+        let start = 1_800_000_000;
+        call(tmp.path(), &url, &notice, &nova, start).unwrap();
+        call(tmp.path(), &url, &notice, &both, start + BETWEEN_CALLS - 1).unwrap();
+        let full = Notice { players: 4, ..notice.clone() };
+        call(tmp.path(), &url, &full, &both, start + BETWEEN_CALLS).unwrap();
+        call(tmp.path(), &url, &Notice { players: 2, ..notice }, &both, start + BETWEEN_CALLS).unwrap();
+
+        let asked = asked.join().unwrap();
+        let sent =
+            |i: usize| -> Value { serde_json::from_str(asked[i].split_once("\r\n\r\n").unwrap().1).unwrap() };
+        assert_eq!(
+            sent(1)["content"],
+            r"**Nova** is playing **Shadows of Evil** on Friday \*Night\*. There is room for 3 more."
+        );
+        let text = sent(2)["content"].as_str().unwrap().to_string();
+        assert!(text.starts_with(r"**\@everyone** and **Moth** are playing"), "{text}");
+        assert_eq!(sent(2)["allowed_mentions"]["parse"], json!([]));
+        assert!(asked[3].starts_with("DELETE /api/webhooks/1/x/messages/72 "), "{}", asked[3]);
+        // The message with the state is still the same one.
+        let saved: Saved = fsutil::load_json(&file(tmp.path()));
+        assert_eq!((saved.message.as_str(), saved.call.as_str()), ("71", "73"));
     }
 
     #[test]

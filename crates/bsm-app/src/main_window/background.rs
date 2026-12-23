@@ -5,25 +5,29 @@
 //! applies at the start of the next frame.
 
 use crate::actions::ask;
-use crate::shell::{call_for_attention, open_url};
+use crate::shell::{call_for_attention, mention, open_url};
 use crate::{App, Dialog, Discovery, Tab, Vitals};
 use bsm_core::background::TakeOver;
 use bsm_core::caretaker::{self, Caretaker, Players};
 use bsm_core::departures::Departure;
+use bsm_core::icon::needs_the_host;
 use bsm_core::left_out::{self, LeftOut};
 use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
-use bsm_core::server::{self, CheckState, Env, Mended, Seen, Status};
+use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
+use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
+    antivirus, crash, net, paths, proc, room, saves, scores, script_mods, sent_invite, update, Error,
+    APP_TITLE,
 };
 use eframe::egui;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -99,6 +103,8 @@ pub enum Message {
     SettingsFile,
     /// What is wrong with it, if it cannot be read.
     Damage(Option<String>),
+    /// What to say about a drive that is nearly full.
+    Room(Option<String>),
     /// Switch to this tab.
     GoTo(Tab),
     /// The running job is over.
@@ -178,9 +184,11 @@ impl App {
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
+        let mut last_little = None;
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
+        let (icon, window) = (self.icon.clone(), self.window as isize);
         let mut look = move || {
             let data = paths::data_dir();
             let env = Env::new(Settings::load(&data), data, Vec::new());
@@ -207,7 +215,11 @@ impl App {
                 let _ = tx.send(Message::OldInvite(old_invite.clone()));
                 last_old_invite = old_invite;
             }
+            let errors = RefCell::new(Vec::new());
             let log = |line: &str| {
+                if let Some(error) = needs_the_host(line) {
+                    errors.borrow_mut().push(error.to_string());
+                }
                 let _ = tx.send(Message::Log(line.to_string()));
             };
             take_over.look(&mut care, &env.data_dir, &log);
@@ -230,6 +242,11 @@ impl App {
                 told_damage = damage.clone();
             }
             last_damage = damage;
+            let little = room::little(&env).filter(|_| env.has_server_files());
+            if little != last_little {
+                let _ = tx.send(Message::Room(little.clone()));
+                last_little = little;
+            }
 
             let vitals = status.pid.filter(|_| status.managed).and_then(proc::info).and_then(|process| {
                 let started = proc::since_1970(process.created);
@@ -261,6 +278,18 @@ impl App {
             if !joined.is_empty() {
                 let _ = tx.send(Message::Joined(visits::names(&joined)));
             }
+            // One in charge is enough: a second window has no icon.
+            let mut icon = icon.lock().unwrap_or_else(|e| e.into_inner());
+            let runs = status.state != State::Stopped || icon.is_there();
+            if runs && care.in_charge(&env.data_dir) && server::load_run(&env).is_some() {
+                let seen = tray::is_in_front(window);
+                if icon.look(&env, &status, &joined, &errors.take(), seen) {
+                    mention(window as _);
+                }
+            } else {
+                icon.hide();
+            }
+            drop(icon);
             let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
             if left != last_left {
                 let _ = tx.send(Message::Departures(left.0.clone(), left.1));
@@ -581,6 +610,7 @@ impl App {
                 }
                 Message::SettingsFile => self.follow_file(),
                 Message::Damage(damage) => self.damage = damage,
+                Message::Room(little) => self.little_room = little,
                 Message::GoTo(tab) => self.tab = tab,
                 Message::Close => {
                     self.close_anyway = true;

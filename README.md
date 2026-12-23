@@ -16,7 +16,7 @@ A desktop app for the BOIII client. Pick a map, press **Go public**, and send yo
 
 | Game rules | Script mods | Scoreboard |
 | --- | --- | --- |
-| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games](docs/images/scores.png)](docs/images/scores.png) |
+| [![Game rules page with weapon sets such as Lucky dip, Roulette and Gun game](docs/images/rules.png)](docs/images/rules.png) | [![Mods page with three script mods switched on together](docs/images/mods.png)](docs/images/mods.png) | [![Scores page with the best finished games, and buttons for the players and for who was here](docs/images/scores.png)](docs/images/scores.png) |
 
 <sub>Pictures of the real window with a test server and made-up players.</sub>
 
@@ -104,7 +104,7 @@ A Workshop mod is different: the game loads one at a time, and two cannot be mer
 
 ### Discord
 
-On the **Automation** page, paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. The address stays in your settings on this PC and is left out of problem reports.
+On the **Automation** page, paste the address of a webhook (Discord: Edit Channel > Integrations > Webhooks). The app writes one message into that channel and keeps it up to date: online or offline, map, players. How to join is only shown if you switch it on, since it includes the password. **Call the others when somebody starts playing** (off by default) adds a short message when the first player comes to an empty server, at most once an hour; the one before is deleted. The address stays in your settings on this PC and is left out of problem reports.
 
 ### Command line
 
@@ -132,7 +132,7 @@ Run these commands from the installed application folder in PowerShell:
 
 ### Data and portable mode
 
-Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there.
+Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there. BOIII's own crash reports are in `%LOCALAPPDATA%\boiii\minidumps`; at a start, all but the ten newest about the server are deleted.
 
 You can edit `settings.json` there by hand, also while the window is open. If it cannot be read afterwards, the app says in which line, and goes on with the settings from before.
 
@@ -154,8 +154,9 @@ SteamCMD sign-in takes place in its own window. The app requests the account nam
 - **"Your internet address has changed":** many providers give out a new one every day or when the router restarts. The invite you sent leads nowhere then, and neither does the server in your friends' Favorites. Press **Copy new invite** and send it again. A tunnel (Friends page) keeps its address, and with **Also show how to join** on the Automation page, Discord always shows the current one.
 - **"The server is at another address in your home now":** the router has given this PC another address. Press **Copy new invite**. To keep it from happening again, give this PC a fixed address in the router's settings (often called DHCP reservation).
 - **Was anybody on my server?** Scores page, "Who was here", or `bsm visitors`: who played in the last 30 days, when and for how long. The window and the part in the background write it down, to `visits.json` in the data folder of this PC and nowhere else.
-- **The icon near the clock:** While the server runs and no window is open, the program's icon sits near the clock (Windows may put it behind the small arrow there; drag it out to see it all the time). Its tooltip names the map and how many are playing. Click it to open the window; its menu copies the invite or stops the server. A notification says when somebody joins (Automation page, "Tell me when somebody joins"), when the server crashed and is back, and when it needs you.
+- **The icon near the clock:** While the server runs, the program's icon sits near the clock, with or without a window (Windows may put it behind the small arrow there; drag it out to see it all the time). Its tooltip names the map and how many are playing. Click it to open the window; its menu copies the invite or stops the server. A notification says when somebody joins (Automation page, "Tell me when somebody joins"), when the server crashed and is back, and when it needs you.
 - **New versions of BOIII:** BOIII updates itself, but only when it starts. Your friends' copies do that every day, a server that runs for weeks does not, and after some updates the two cannot play together ("Invalid protocol"). So while a server runs, this app looks at BOIII's list of files every six hours, the one that BOIII itself reads at every start. When there is a new version it says so, and starts the server again as soon as nobody is playing.
+- **Is the drive full?** Below 1 GB of free space on the drive of the server or of this program's data, the window, `bsm status` and the icon near the clock say so, before the game can no longer save its round.
 - **New versions of this app:** the window asks GitHub once a day for the number of the newest release and shows a button when yours is older. GitHub sees your internet address, as every website does. Switch it off on the Setup page under **New versions of this app**; **Look now** there, or `bsm update`, asks at once.
 - **Antivirus programs:** some take `boiii.exe` for something bad, because it changes the game while that runs, and block or remove it. The app says so and opens Windows Security for you. Whether you trust the file is your decision; the app downloads it only from [BOIII's release page](https://github.com/Ezz-lol/boiii-free/releases/latest). It does not change your antivirus program, and that can stay on.
 - **Folder names in any language:** BOIII itself cannot read letters that are not in the PC's language for older programs. If your Windows account or the server folder has some, the server, "Play" and steamcmd are started through a link with a plain name in `C:\ProgramData\BoiiiServerMaker`. If BOIII ends at once when you open it yourself, try "Play".

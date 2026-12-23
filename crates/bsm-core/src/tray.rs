@@ -1,6 +1,6 @@
 //! An icon near the clock, with a menu and notifications. For the part of
-//! this program that has no window: whoever closed that can see that the
-//! server runs, and get at it.
+//! this program that has no window, and for a window that is behind others:
+//! the user can see that the server runs, and get at it.
 
 use crate::window_icon;
 use crate::APP_TITLE;
@@ -329,6 +329,24 @@ pub fn notifications_are_off() -> bool {
     let key = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\PushNotifications");
     key.and_then(|key| key.get_value::<u32, _>("ToastEnabled")).is_ok_and(|on| on == 0)
+}
+
+/// The user looks at this window (its `HWND` as a number).
+pub fn is_in_front(window: isize) -> bool {
+    // SAFETY: only asks for a number.
+    window != 0 && unsafe { GetForegroundWindow() as isize } == window
+}
+
+/// Shows a window that is minimized or behind others.
+pub fn bring_to_front(window: isize) {
+    let window = window as HWND;
+    // SAFETY: Windows checks the handle.
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindowAsync(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window);
+    }
 }
 
 /// Asks a question in a small window of its own.
