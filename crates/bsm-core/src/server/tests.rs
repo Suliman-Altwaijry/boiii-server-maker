@@ -580,30 +580,32 @@ fn a_crashed_game_goes_on_only_from_its_own_autosave() {
         let time = UNIX_EPOCH + Duration::from_secs(seconds);
         fs::File::options().write(true).open(&slot).unwrap().set_modified(time).unwrap();
     };
-    assert_eq!(autosave_of_this_game(&env), None, "nothing is known about the game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "nothing is known about the game");
 
     remember_last_game(&env).unwrap(); // the server starts, or a game ends
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     saved_at(now - 60);
-    assert_eq!(autosave_of_this_game(&env), None, "from the game before");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "from the game before");
     saved_at(now + 60);
-    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12));
+    assert_eq!(autosave_of_this_game(&env, "zm_zod").map(|s| s.round), Some(12));
+
+    assert_eq!(autosave_of_this_game(&env, "zm_tomb"), None, "voted for since, and nothing is saved there");
 
     // It goes on from there, and the PC restarts before anybody is back.
     saved_at(now - 60);
     let again = env_of(&f, Settings { continue_save: "auto".into(), ..env.settings.clone() });
     remember_last_game(&again).unwrap();
     same_game_again(&again);
-    assert_eq!(autosave_of_this_game(&env).map(|s| s.round), Some(12), "still the same game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod").map(|s| s.round), Some(12), "still the same game");
     remember_last_game(&env).unwrap();
     same_game_again(&env);
-    assert_eq!(autosave_of_this_game(&env), None, "a new game");
+    assert_eq!(autosave_of_this_game(&env, "zm_zod"), None, "a new game");
 
     saved_at(now + 60);
     let in_the_game = env_of(&f, Settings { autosave: false, scoreboard: true, ..Settings::default() });
-    assert!(autosave_of_this_game(&in_the_game).is_some(), "switched on in the menu of the game");
+    assert!(autosave_of_this_game(&in_the_game, "zm_zod").is_some(), "switched on in the menu of the game");
     let off = env_of(&f, Settings { autosave: false, scoreboard: false, ..Settings::default() });
-    assert_eq!(autosave_of_this_game(&off), None, "nobody knows whether the game is over");
+    assert_eq!(autosave_of_this_game(&off, "zm_zod"), None, "nobody knows whether the game is over");
 }
 
 #[test]
@@ -676,6 +678,15 @@ fn a_crash_is_known_until_somebody_has_read_about_it() {
     assert!(mended().unwrap().explain().contains("crashed 2 times"));
     note_announced(&env, true).unwrap_err(); // there is no config here
     assert_eq!(mended().unwrap().times, 2, "other notes leave it alone");
+
+    // It counts from the first one: opening hours that are over end it all the same.
+    let since = || load_run(&env).unwrap().since;
+    lifecycle::goes_on_for(&env, &run(3, None));
+    assert_eq!(since(), None, "it is the same one");
+    lifecycle::goes_on_for(&env, &run(2, None));
+    assert_eq!(since(), Some(2));
+    lifecycle::goes_on_for(&env, &RunInfo { since: Some(1), ..run(2, None) });
+    assert_eq!((since(), mended().unwrap().times), (Some(1), 2));
 
     mended_is_read(&env).unwrap();
     assert_eq!((mended(), load_run(&env).unwrap().created), (None, 3));

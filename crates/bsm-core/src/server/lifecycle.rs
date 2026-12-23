@@ -23,7 +23,8 @@ pub struct RunInfo {
     /// It was started because the one before it crashed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mended: Option<Mended>,
-    /// After a crash: when the first of them was started, like `created`.
+    /// It goes on for one that crashed, or whose game was over: when the first
+    /// of them was started, like `created`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
 }
@@ -538,9 +539,18 @@ pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<
         Some(run) => {
             let times = crashed.mended.map_or(0, |mended| mended.times).saturating_add(1);
             let mended = Some(Mended { frozen, at: autopilot::now(), times, round: run.round });
-            save_run(env, &RunInfo { mended, since: Some(crashed.since.unwrap_or(crashed.created)), ..run })
+            save_run(env, &RunInfo { mended, ..run })
         }
         None => Ok(()),
+    }
+}
+
+/// Notes that the server which runs now goes on for the one `before`: it
+/// closes when that one would have. Without the note it only stays open.
+pub(super) fn goes_on_for(env: &Env, before: &RunInfo) {
+    if let Some(run) = load_run(env).filter(|run| !run.is(before)) {
+        let since = Some(before.since.unwrap_or(before.created));
+        let _ = save_run(env, &RunInfo { since, ..run });
     }
 }
 
@@ -634,18 +644,23 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
     if again {
         if let Some(maps) = rotation_length(env)? {
             log("Going on with the next map of the rotation.");
-            return start_next_map(env, maps, log).map(|()| true);
+            start_next_map(env, maps, log)?;
+            goes_on_for(env, run);
+            return Ok(true);
         }
     }
     let mut env = env.clone();
     env.first_map =
         started_with(&env).and_then(|started| map_after_crash(&run.map, again, &env.settings, &started));
     if !again && env.settings.continue_save.is_empty() && !menu_is_out(&env) {
-        if let Some(save) = autosave_of_this_game(&env) {
+        let map = env.first_map.clone().or_else(|| env.settings.at_start().play_list().into_iter().next());
+        if let Some(save) = autosave_of_this_game(&env, &map.unwrap_or_default()) {
             env.settings.continue_save = save.slot;
         }
     }
-    start_now(&env, log).map(|_| true)
+    start_now(&env, log)?;
+    goes_on_for(&env, run);
+    Ok(true)
 }
 
 /// How long a new server is watched before others look after it.

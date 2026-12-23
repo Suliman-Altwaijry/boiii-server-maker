@@ -67,14 +67,19 @@ pub fn game_ended(env: &Env) -> bool {
 /// one of a game that had ended already. None if that cannot be told, which
 /// takes the server's reports of finished games. Whether the settings ask for
 /// autosaves does not matter: the menu in the game can switch them on too.
-pub(super) fn autosave_of_this_game(env: &Env) -> Option<crate::saves::Save> {
+///
+/// `map` is the one that starts now. After a vote, the last save can be of the
+/// map before, and the game does not load that.
+pub(super) fn autosave_of_this_game(env: &Env, map: &str) -> Option<crate::saves::Save> {
     if !env.settings.reports_finished_games() {
         return None;
     }
     // Written at every server start and at every end of a game.
     let noted = fs::metadata(last_game_file(env)).and_then(|m| m.modified()).ok()?;
     let noted = noted.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    crate::saves::list(&env.server_dir).into_iter().find(|s| s.slot == "auto" && s.when > noted)
+    crate::saves::list(&env.server_dir)
+        .into_iter()
+        .find(|s| s.slot == "auto" && s.when > noted && s.map == map)
 }
 
 /// A server that starts with the autosave plays the same game again. So the
@@ -165,10 +170,12 @@ pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
     stop_now(env, log)?;
     follow_the_vote(env, &maps, log);
     let started = start_next_map(env, maps.len(), log);
-    if let (Err(_), Some(before)) = (&started, &before) {
+    match (&started, &before) {
+        (Ok(()), Some(before)) => goes_on_for(env, before),
         // As after a crash: nobody stopped this server on purpose, so whoever
         // looks after it tries again in a moment.
-        save_run(env, before)?;
+        (Err(_), Some(before)) => save_run(env, before)?,
+        _ => {}
     }
     started.map(|()| true)
 }
