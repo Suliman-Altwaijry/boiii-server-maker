@@ -76,7 +76,7 @@ mod tests {
     fn an_invite_is_outdated_until_the_new_one_is_copied() {
         let tmp = tempfile::tempdir().unwrap();
         let mut env = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
-        let at = |address: &str| Opening { address: address.into(), port: 27017, mapping: None };
+        let at = |address: &str| Opening { address: address.into(), port: 27017, mapping: None, vpn: false };
         let (monday, tuesday) = (at("51.235.8.110:27017"), at("51.235.9.4:27017"));
         assert_eq!(outdated(&env, Some(&monday)), None, "nobody has an invite yet");
         note(&env.data_dir, &monday.address);
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(at_home(&env, 27017, &[&vpn]), None);
         assert!(at_home(&env, 27018, &[&before]).is_some(), "the server is on another port");
         // The invite for the internet is a matter of its own.
-        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None };
+        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None, vpn: false };
         assert_eq!(outdated(&env, Some(&open)), None);
 
         env.settings.playit_address = "abc.playit.gg:1234".into();

@@ -62,6 +62,7 @@ pub mod tray;
 pub mod update;
 pub mod vdf;
 pub mod visits;
+mod vpn;
 pub mod window_icon;
 
 pub use error::{Error, Result};

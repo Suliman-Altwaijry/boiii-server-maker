@@ -119,8 +119,13 @@ pub fn let_in(log: &dyn Fn(&str)) -> Result<Answer> {
     let Some(first) = programs.first() else { return Err(Error::other("The program was not found.")) };
     match netcheck::firewall_for_page(first) {
         Firewall::Allowed(_) | Firewall::Off => return Ok(Answer::Added),
+        // Another firewall may be in its place. Windows asks by itself, if it has to.
         Firewall::Unknown(why) => {
-            return Err(Error::Other(format!("The Windows Firewall could not be read ({why}).")))
+            log(&format!(
+                "The Windows Firewall could not be read ({why}). If your phone does not get the page, allow this \
+                 program there."
+            ));
+            return Ok(Answer::Added);
         }
         Firewall::NoRule | Firewall::Blocked => {}
     }

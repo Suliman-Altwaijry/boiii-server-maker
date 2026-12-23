@@ -233,12 +233,17 @@ function sure(text, ...answers) {
   });
 }
 
+// True if the PC has done it.
 async function wish(wish, done) {
   try {
     await ask(wish);
-    note(done || "", false);
-    await look();
-  } catch (e) { note(e.message, true); }
+  } catch (e) {
+    note(e.message, true);
+    return false;
+  }
+  note(done || "", false);
+  look().catch(() => {});
+  return true;
 }
 
 function draw(all) {
@@ -348,7 +353,7 @@ function rule(r) {
   }
   control.onchange = async () => {
     try {
-      fill(await ask({ do: "rule", name: r.name, value: on ? (control.checked ? "on" : "off") : control.value }));
+      fill(await ask({ do: "rule", name: r.name, value: on ? (control.checked ? "on" : "off") : control.value }), control);
       await look();
     } catch (e) {
       note(e.message, true);
@@ -359,9 +364,12 @@ function rule(r) {
   row.append(title, control);
   return row;
 }
-function fill(all) {
+// "changed" was just set. What somebody types elsewhere meanwhile stays.
+function fill(all, changed) {
   if (!$("rules").children.length) { $("rules").replaceChildren(...all.rules.map(rule)); }
   for (const r of all.rules) {
+    const typing = document.activeElement === controls[r.name] && controls[r.name] !== changed;
+    if (typing && controls[r.name].type !== "checkbox") { continue; }
     if (typeof r.value === "boolean") { controls[r.name].checked = r.value; } else { controls[r.name].value = r.value; }
   }
   const none = controls.weapon_set.value === "";
@@ -375,7 +383,7 @@ const somebody = () => now.players && now.players.length ? " The game of everybo
 $("say").onsubmit = e => {
   e.preventDefault();
   const text = $("text").value.trim();
-  if (text) { wish({ do: "say", text }, "Sent: " + text).then(() => $("text").value = ""); }
+  if (text) { wish({ do: "say", text }, "Sent: " + text).then(sent => { if (sent) { $("text").value = ""; } }); }
 };
 $("start").onclick = () => wish({ do: "start" });
 $("note-read").onclick = () => note("");

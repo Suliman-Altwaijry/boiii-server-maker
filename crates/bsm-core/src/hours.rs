@@ -5,7 +5,7 @@
 //! Whoever starts or stops the server by hand has the last word until the next
 //! opening or closing time.
 
-use crate::autopilot;
+use crate::autopilot::{self, Offset};
 use crate::fsutil;
 use crate::proc::WakeTimer;
 use crate::server::State;
@@ -30,22 +30,30 @@ const NETWORK: Duration = Duration::from_secs(120);
 #[derive(Debug, Clone, Copy)]
 pub struct Clock {
     pub time: i64,
-    pub offset: i64,
+    pub offset: Offset,
 }
 
 impl Clock {
     pub fn now() -> Clock {
-        Clock { time: autopilot::now() as i64, offset: autopilot::clock_offset() }
+        Clock { time: autopilot::now() as i64, offset: autopilot::clock_offset }
     }
 
     /// Days since 1970 on this PC's calendar.
     fn day_of(&self, time: i64) -> i64 {
-        (time + self.offset).div_euclid(DAY)
+        (time + (self.offset)(time)).div_euclid(DAY)
+    }
+
+    /// When this PC's clock shows so many minutes since the midnight that such
+    /// a day begins with. There may be summer time then and not now.
+    fn at(&self, day: i64, minutes: i64) -> i64 {
+        let local = day * DAY + minutes * 60;
+        let about = local - (self.offset)(local);
+        local - (self.offset)(about)
     }
 
     /// `today at 18:00`, `tomorrow at 18:00` or `on Friday at 18:00`.
     fn words(&self, time: i64) -> String {
-        let minutes = (time + self.offset).rem_euclid(DAY) / 60;
+        let minutes = (time + (self.offset)(time)).rem_euclid(DAY) / 60;
         let day = match self.day_of(time) - self.day_of(self.time) {
             0 => "today".to_string(),
             1 => "tomorrow".to_string(),
@@ -89,10 +97,10 @@ impl Hours {
     /// If it closes at an earlier time of day than it opens, that is on the
     /// next day; at the same time, a whole day later.
     fn span(&self, day: i64, clock: Clock) -> Option<Span> {
-        let minutes = i64::from(self.closes) - i64::from(self.opens);
-        let minutes = if minutes > 0 { minutes } else { minutes + i64::from(MINUTES_OF_A_DAY) };
-        let from = day * DAY + i64::from(self.opens) * 60 - clock.offset;
-        (self.days >> weekday(day) & 1 == 1).then_some(Span { from, until: from + minutes * 60 })
+        let closes_on = if self.closes > self.opens { day } else { day + 1 };
+        let from = clock.at(day, self.opens.into());
+        let until = clock.at(closes_on, self.closes.into());
+        (self.days >> weekday(day) & 1 == 1).then_some(Span { from, until })
     }
 
     /// The one that began last.
@@ -389,7 +397,7 @@ mod tests {
     const TUESDAY: i64 = 20_809 * DAY;
 
     fn at(hours: i64) -> Clock {
-        Clock { time: TUESDAY + hours * HOUR, offset: 0 }
+        Clock { time: TUESDAY + hours * HOUR, offset: |_| 0 }
     }
 
     fn evenings(days: &str) -> Settings {
@@ -427,7 +435,7 @@ mod tests {
         assert_eq!(hours.next(at(26)).unwrap().from, TUESDAY + (3 * 24 + 18) * HOUR, "Friday");
         assert_eq!(hours.last(at(17)).unwrap().from, TUESDAY + (18 - 4 * 24) * HOUR, "last Friday");
         // In Riyadh 18:00 is three hours earlier.
-        let riyadh = Clock { offset: 3 * HOUR, ..at(15) };
+        let riyadh = Clock { offset: |_| 3 * HOUR, ..at(15) };
         assert!(hours.now(riyadh).is_some() && hours.now(at(15)).is_none());
 
         // The same time twice: a whole day.
@@ -480,15 +488,21 @@ mod tests {
         data: tempfile::TempDir,
         opener: Opener,
         start: Instant,
+        offset: Offset,
     }
 
     impl Trial {
         fn new() -> Trial {
-            Trial { data: tempfile::tempdir().unwrap(), opener: Opener::default(), start: Instant::now() }
+            Trial {
+                data: tempfile::tempdir().unwrap(),
+                opener: Opener::default(),
+                start: Instant::now(),
+                offset: |_| 0,
+            }
         }
 
         fn look(&mut self, s: &Settings, state: State, public: bool, minute: i64) -> Wanted {
-            let clock = Clock { time: TUESDAY + minute * 60, offset: 0 };
+            let clock = Clock { time: TUESDAY + minute * 60, offset: self.offset };
             let started = state != State::Stopped;
             let seen = Look { settings: s, state, public, cared_for: false, started, network: true };
             let now = self.start + Duration::from_secs(minute as u64 * 60);
@@ -496,7 +510,7 @@ mod tests {
         }
 
         fn opened(&mut self, worked: bool, minute: i64) {
-            let clock = Clock { time: TUESDAY + minute * 60, offset: 0 };
+            let clock = Clock { time: TUESDAY + minute * 60, offset: self.offset };
             let now = self.start + Duration::from_secs(minute as u64 * 60);
             self.opener.opened(self.data.path(), worked, clock, now);
         }
@@ -526,6 +540,41 @@ mod tests {
         let later = Settings { opens_at: 19 * 60, ..s.clone() };
         assert_eq!(t.look(&later, Stopped, false, (48 + 21) * 60 + 1), Nothing);
         assert_eq!(t.look(&Settings::default(), Stopped, false, (72 + 21) * 60), Nothing);
+    }
+
+    /// Two hours ahead of UTC until Wednesday, 01:00 UTC; from then on one.
+    fn end_of_summer(time: i64) -> i64 {
+        if time < TUESDAY + 25 * HOUR {
+            2 * HOUR
+        } else {
+            HOUR
+        }
+    }
+
+    #[test]
+    fn the_end_of_summer_time_moves_no_other_day() {
+        let clock = |hours: i64| Clock { offset: end_of_summer, ..at(hours) };
+        let s = evenings("every day");
+        let hours = Hours::of(&s).unwrap();
+        // From Tuesday evening, the next opening is 25 hours after this one.
+        assert_eq!(hours.last(clock(17)).unwrap().from, TUESDAY + 16 * HOUR);
+        assert_eq!(hours.next(clock(17)).unwrap().from, TUESDAY + 41 * HOUR);
+        assert_eq!(opens(&s, clock(17)).unwrap(), "tomorrow at 18:00");
+        // The same evening, seen from after the change.
+        let late = Settings { closes_at: 5 * 60, ..s.clone() };
+        let hours = Hours::of(&late).unwrap();
+        let evening = Span { from: TUESDAY + 16 * HOUR, until: TUESDAY + 28 * HOUR };
+        assert_eq!((hours.now(clock(17)), hours.now(clock(26))), (Some(evening), Some(evening)));
+        assert_eq!(hours.now(clock(28)), None);
+
+        // Stopped by hand at 23:00: it stays closed when the clock goes back.
+        let mut t = Trial { offset: end_of_summer, ..Trial::new() };
+        let late = Settings { wake_pc: false, ..late };
+        assert_eq!(t.look(&late, State::Running, false, 20 * 60), Wanted::Nothing);
+        for hour in [21, 24, 25, 26, 27] {
+            assert_eq!(t.look(&late, State::Stopped, false, hour * 60), Wanted::Nothing, "{hour}");
+        }
+        assert_eq!(t.look(&late, State::Stopped, false, 41 * 60), Wanted::Open);
     }
 
     #[test]
@@ -626,7 +675,7 @@ mod tests {
         let s = Settings { wake_pc: false, ..evenings("every day") };
         let mut t = Trial::new();
         t.look(&s, State::Stopped, false, 12 * 60);
-        let clock = Clock { time: TUESDAY + 18 * HOUR, offset: 0 };
+        let clock = Clock { time: TUESDAY + 18 * HOUR, offset: |_| 0 };
         let seen = Look {
             settings: &s,
             state: State::Stopped,

@@ -48,7 +48,7 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 
 **More players, game rules, script mods, automation and the new window, tested 22 December 2026 without the game**
 
-- 306 tests, among them: what is written into the server folder for each choice and that it goes away again, script mods from files, folders and archives (also harmful ones), mods that change the same thing or need a file that is not there, the kinds of mistakes BOIII reports (written after its source code, not copied from a real server), the daily restart, stop when empty, timed messages, and the Discord message.
+- 308 tests, among them: what is written into the server folder for each choice and that it goes away again, script mods from files, folders and archives (also harmful ones), mods that change the same thing or need a file that is not there, the kinds of mistakes BOIII reports (written after its source code, not copied from a real server), the daily restart, stop when empty, timed messages, and the Discord message.
 - The scripts (menu, rules, more players with its two for single maps) go through the lexer and parser from BOIII's source code without an error. Every function of the game they call is in the decompiled game scripts, except two for weapon spread that ran in a real server before.
 - The scripts then ran in a simulator that plays them together with the decompiled scripts of the game (time, players, weapons and buttons are imitated, the graphics and the engine are not): 4, 5 and 8 players with leaving and joining again, the adapted parts of Kino der Toten, Ascension and Shangri-La, every weapon set and rule, every chat command, every entry of the mod menu, saving and loading also with damaged files, and 30 games in which 8 players press buttons at random with the rules switched on. The faults it found are corrected; at the end none of the scripts made an error.
 - The scripts for single maps replace functions of the original maps by name; name and number of parameters were compared with the decompiled game scripts. With the stand-in server they appear with 8 players and are gone with 4.
@@ -119,7 +119,8 @@ A small program in place of `boiii.exe` and a UPnP router written for the test, 
 - Waking a sleeping PC for the opening hours: Windows took the alarm, but no PC was put to sleep for it.
 - The message in a real Discord channel.
 - The page for the phone on a real phone (also its icon on the home screen), and Windows' question about its firewall rule.
-- A VPN on this PC: which adapters belong to one was only tested as a unit, with the names their drivers use.
+- A VPN on this PC: which adapters belong to one, and the notice when one is switched on while the server is public, were only tested as units, with the names their drivers use.
+- The page for the phone after this PC has lost its Wi-Fi and got it back, and the night in which a clock is really set back; that one was calculated with a made-up clock.
 - The window with a basic display driver, in a virtual machine or over Remote Desktop. DirectX 12 should draw it there; on the test PC it ran on a real graphics card.
 - Dropping files on the window with the mouse. The import behind it was tried with `bsm scripts add`.
 

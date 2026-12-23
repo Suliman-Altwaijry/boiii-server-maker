@@ -65,9 +65,17 @@ pub struct Opening {
     pub port: u16,
     /// None when no port had to be opened (a tunnel, or forwarded by hand).
     pub mapping: Option<Mapping>,
+    /// This PC went to the internet through a VPN then, and it works that way.
+    #[serde(default)]
+    pub vpn: bool,
 }
 
 impl Opening {
+    /// False for a tunnel, which has a name and leads past every VPN.
+    pub fn is_direct(&self) -> bool {
+        self.address.parse::<SocketAddrV4>().is_ok()
+    }
+
     /// False for what the router said while it was not known yet whether
     /// players can get in: its address may be one only the provider can reach.
     fn can_be_reached(&self) -> bool {
@@ -118,8 +126,9 @@ pub fn current(env: &Env) -> Option<Opening> {
 /// the server. It would show the address of this PC: of no use while others
 /// cannot reach it there, and what somebody with a tunnel may want to hide.
 pub fn is_announced(env: &Env) -> bool {
-    let direct = |open: Opening| open.address.parse::<SocketAddrV4>().is_ok();
-    env.settings.listed && env.settings.tunnel_address().is_none() && current(env).is_some_and(direct)
+    env.settings.listed
+        && env.settings.tunnel_address().is_none()
+        && current(env).is_some_and(|open| open.is_direct())
 }
 
 /// Tells the running server the same, and the list at once. By itself the
@@ -332,7 +341,7 @@ impl Facts {
     fn verdict(&self) -> Verdict {
         const OTHER_WAYS: &str =
             "Use a tunnel instead (Friends page, for example playit.gg, free), or Radmin VPN, Hamachi or ZeroTier with \
-             friends you know: both work without the router.";
+             friends you know: none of them needs the router.";
         let Some((ip, port)) = self.candidate() else {
             return Verdict::Closed(
                 "Your public internet address could not be found. Is this PC online? Friends in your home \
@@ -487,7 +496,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
     }
 
     if let Some(tunnel) = &plan.tunnel {
-        saved.open = Some(Opening { address: tunnel.clone(), port, mapping: None });
+        saved.open = Some(Opening { address: tunnel.clone(), port, mapping: None, vpn: false });
         store(&env, &saved)?;
         let status = load_map(&env, &mut findings, log)?;
         findings.extend(cut_off(&env, status.port));
@@ -527,7 +536,7 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
             let address = format!("{ip}:{external}");
             // Reachable although the router says nothing now: it may still have the port from before.
             let mapping = mapping.or_else(|| saved.open.take()?.mapping.filter(|m| m.still_ours(now())));
-            let open = Opening { address: address.clone(), port, mapping };
+            let open = Opening { address: address.clone(), port, mapping, vpn: facts.vpn.is_some() };
             if sent_invite::outdated(&env, Some(&open)).is_some() {
                 let text =
                     "Your internet address is not the same as the last time. Friends need this new invite: \
@@ -638,7 +647,7 @@ fn open_router(
                 Mapping { external: open.external, opened_at: now(), lease: open.lease, way: router.way() };
             let outside = router.outside_address();
             let address = format!("{}:{}", outside.unwrap_or(Ipv4Addr::UNSPECIFIED), open.external);
-            saved.open = Some(Opening { address, port, mapping: Some(mapping.clone()) });
+            saved.open = Some(Opening { address, port, mapping: Some(mapping.clone()), vpn: false });
             if let Err(e) = store(env, &saved) {
                 log(&format!("Could not note the open port: {e}"));
             }
@@ -693,10 +702,15 @@ pub fn keep_open(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), Strin
             let router = Router::find_by(mapping.way).ok_or("The router does not answer")?;
             renew(&router, &open, mapping, status.port, now())?
         }
-        None => match moved_to(&open, status.port, || netcheck::public_ip(&env.data_dir.join("tmp"))) {
-            Some(moved) => moved,
-            None => return Ok(()),
-        },
+        None => {
+            // A VPN that came later has an address of its own, where nobody gets in.
+            let in_the_way = !open.vpn && net::vpn_in_the_way().is_some();
+            let ask = || netcheck::public_ip(&env.data_dir.join("tmp")).filter(|_| !in_the_way);
+            match moved_to(&open, status.port, ask) {
+                Some(moved) => moved,
+                None => return Ok(()),
+            }
+        }
     };
     if renewed.address != open.address {
         log(&format!("The public address of the server is now {}. Send a new invite.", renewed.address));
@@ -717,7 +731,7 @@ pub fn keep_open(env: &Env, log: &dyn Fn(&str)) -> std::result::Result<(), Strin
 fn moved_to(open: &Opening, port: u16, public_ip: impl FnOnce() -> Option<Ipv4Addr>) -> Option<Opening> {
     let before: SocketAddrV4 = open.address.parse().ok()?;
     let ip = public_ip().filter(|ip| is_internet_address(*ip)).unwrap_or(*before.ip());
-    let now = Opening { address: format!("{ip}:{port}"), port, mapping: None };
+    let now = Opening { address: format!("{ip}:{port}"), port, ..open.clone() };
     (now != *open).then_some(now)
 }
 
@@ -748,6 +762,7 @@ fn renew(
             lease: got.lease,
             way: router.way(),
         }),
+        vpn: open.vpn,
     })
 }
 
@@ -938,7 +953,7 @@ mod tests {
         assert!(ask.contains("Nothing on your router") && !ask.contains("is asked to send"), "{ask}");
 
         // Closing it is not up to this program then.
-        let own = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None };
+        let own = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None, vpn: false };
         assert!(still_open(Some(&own)).unwrap().contains("in your router yourself is STILL OPEN"));
         let tunnel = Opening { address: "x.joinmc.link:1".into(), ..own.clone() };
         assert!(still_open(Some(&tunnel)).unwrap().contains("tunnel is STILL OPEN"));
@@ -946,7 +961,8 @@ mod tests {
         assert_eq!(still_open(Some(&Opening { mapping: Some(mapping), ..own })), None);
 
         // The provider gave the router another address.
-        let open = |address: &str| Opening { address: address.into(), port: 27017, mapping: None };
+        let open =
+            |address: &str| Opening { address: address.into(), port: 27017, mapping: None, vpn: false };
         let other = Ipv4Addr::new(51, 235, 9, 7);
         let before = open("51.235.8.110:27017");
         assert_eq!(moved_to(&before, 27017, || Some(other)), Some(open("51.235.9.7:27017")));
@@ -1015,7 +1031,7 @@ mod tests {
         assert_eq!((current(&env), load(&env).agreed), (None, false));
 
         // Forwarded by hand, so closing has nothing to ask the router.
-        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None };
+        let open = Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: None, vpn: false };
         store(&env, &Saved { agreed: true, open: Some(open.clone()) }).unwrap();
         assert_eq!(current(&env), Some(open));
         close(&env, &|_| {});
@@ -1038,7 +1054,12 @@ mod tests {
         let fake = FakeRouter::start(Behaviour { outside: PUBLIC.to_string(), ..Default::default() });
         let router = fake.find();
         let mapping = Mapping { external: 27019, opened_at: 0, lease: 0, way: Way::Upnp };
-        let open = Opening { address: "9.9.9.9:27019".into(), port: 27017, mapping: Some(mapping.clone()) };
+        let open = Opening {
+            address: "9.9.9.9:27019".into(),
+            port: 27017,
+            mapping: Some(mapping.clone()),
+            vpn: false,
+        };
 
         // The router restarted and forgot the port; the provider gave out a new address.
         let renewed = renew(&router, &open, &mapping, 27017, 500).unwrap();
@@ -1077,7 +1098,7 @@ mod tests {
             ("192.168.0.2:27017", false),
         ] {
             let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0, way: Way::Upnp });
-            let open = Some(Opening { address: address.into(), port: 27017, mapping });
+            let open = Some(Opening { address: address.into(), port: 27017, mapping, vpn: false });
             store(&env, &Saved { agreed: true, open: open.clone() }).unwrap();
             assert_eq!(current(&env).is_some(), shown, "{address}");
             assert_eq!(load(&env).open, open, "still known, so that Stop closes the port");

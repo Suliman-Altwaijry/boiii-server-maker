@@ -27,7 +27,7 @@ pub struct Seen {
     pub came_up: u64,
     /// The time now, in seconds since 1970, and what this PC's clock adds to it.
     pub time: u64,
-    pub offset: i64,
+    pub offset: Offset,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,7 +118,7 @@ impl Autopilot {
 fn restart_is_due(hour: u8, seen: &Seen) -> bool {
     let started = seen.started as i64;
     let time = seen.time as i64;
-    started > 0 && time - started >= YOUNGEST && started < last_time_at(hour, time, seen.offset)
+    started > 0 && time - started >= YOUNGEST && started < last_time_at(hour, time, (seen.offset)(time))
 }
 
 /// The last moment at which this PC's clock showed that hour.
@@ -139,18 +139,18 @@ pub fn now() -> u64 {
 
 /// What this PC's calendar and clock show, as `2026-12-22 21:07`.
 pub fn stamp() -> String {
-    let (now, offset) = (now(), clock_offset());
-    format!("{} {}", date(now, offset), time_of_day(now, offset))
+    let now = now();
+    format!("{} {}", date(now, clock_offset), time_of_day(now, clock_offset))
 }
 
 /// When that was, for a sentence: `at 21:07`, `yesterday at 21:07` or
 /// `on 2026-12-20 at 21:07`.
 pub fn moment(when: u64) -> String {
-    moment_from(when, now(), clock_offset())
+    moment_from(when, now(), clock_offset)
 }
 
-fn moment_from(when: u64, now: u64, offset: i64) -> String {
-    let day = |utc: u64| (utc as i64 + offset).div_euclid(DAY);
+fn moment_from(when: u64, now: u64, offset: Offset) -> String {
+    let day = |utc: u64| (utc as i64 + offset(utc as i64)).div_euclid(DAY);
     let time = time_of_day(when, offset);
     match day(now) - day(when) {
         0 => format!("at {time}"),
@@ -159,33 +159,44 @@ fn moment_from(when: u64, now: u64, offset: i64) -> String {
     }
 }
 
-fn date(utc: u64, offset: i64) -> String {
-    date_text(utc.saturating_add_signed(offset))
+fn date(utc: u64, offset: Offset) -> String {
+    date_text(utc.saturating_add_signed(offset(utc as i64)))
 }
 
-fn time_of_day(utc: u64, offset: i64) -> String {
-    let minutes = (utc as i64 + offset).rem_euclid(24 * 3600) / 60;
+fn time_of_day(utc: u64, offset: Offset) -> String {
+    let minutes = (utc as i64 + offset(utc as i64)).rem_euclid(24 * 3600) / 60;
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
-/// How many seconds this PC's clock is ahead of UTC.
-pub fn clock_offset() -> i64 {
+/// Gives for a time how many seconds a PC's clock is ahead of UTC then.
+pub type Offset = fn(i64) -> i64;
+
+/// That of this PC. In summer it can be another one than in winter.
+pub fn clock_offset(time: i64) -> i64 {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
-    use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
-    use windows_sys::Win32::System::Time::SystemTimeToFileTime;
-    unsafe {
+    use windows_sys::Win32::System::Time::{
+        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx,
+    };
+    // Windows counts in steps of 100 nanoseconds since 1601.
+    const SINCE_1601: i64 = 11_644_473_600;
+    const STEPS: i64 = 10_000_000;
+    let steps = time.saturating_add(SINCE_1601).saturating_mul(STEPS).max(0) as u64;
+    let file = FILETIME { dwLowDateTime: steps as u32, dwHighDateTime: (steps >> 32) as u32 };
+    // SAFETY: plain values, which the calls only read and fill.
+    let local = unsafe {
         let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
-        GetSystemTime(&mut utc);
-        GetLocalTime(&mut local);
-        let seconds = |time: &SYSTEMTIME| {
-            let mut file: FILETIME = std::mem::zeroed();
-            SystemTimeToFileTime(time, &mut file);
-            (((u64::from(file.dwHighDateTime) << 32) | u64::from(file.dwLowDateTime)) / 10_000_000) as i64
-        };
-        // Asked one after the other: whole minutes are what is meant.
-        let difference = seconds(&local) - seconds(&utc);
-        (difference + 30).div_euclid(60) * 60
-    }
+        let mut back: FILETIME = std::mem::zeroed();
+        let worked = FileTimeToSystemTime(&file, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &utc, &mut local) != 0
+            && SystemTimeToFileTime(&local, &mut back) != 0;
+        if !worked {
+            return 0;
+        }
+        (u64::from(back.dwHighDateTime) << 32) | u64::from(back.dwLowDateTime)
+    };
+    // Whole minutes are what is meant.
+    let difference = (local as i64 - steps as i64) / STEPS;
+    (difference + 30).div_euclid(60) * 60
 }
 
 #[cfg(test)]
@@ -204,21 +215,22 @@ mod tests {
             started: started as u64,
             came_up: started as u64,
             time: time as u64,
-            offset: 0,
+            offset: |_| 0,
         }
     }
 
     #[test]
     fn when_something_happened() {
-        let at = |when: i64, now: i64, offset: i64| moment_from(when as u64, now as u64, offset * HOUR);
+        let at = |when: i64, now: i64, offset: Offset| moment_from(when as u64, now as u64, offset);
+        let (utc, riyadh): (Offset, Offset) = (|_| 0, |_| 3 * HOUR);
         let evening = MIDNIGHT + 21 * HOUR + 7 * 60;
-        assert_eq!(at(evening, evening + HOUR, 0), "at 21:07");
-        assert_eq!(at(evening, evening + 4 * HOUR, 0), "yesterday at 21:07");
-        assert_eq!(at(evening, evening + 40 * HOUR, 0), "on 2026-12-22 at 21:07");
+        assert_eq!(at(evening, evening + HOUR, utc), "at 21:07");
+        assert_eq!(at(evening, evening + 4 * HOUR, utc), "yesterday at 21:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, utc), "on 2026-12-22 at 21:07");
         // In Riyadh a new day has begun by then.
-        assert_eq!(at(evening, evening + HOUR, 3), "at 00:07");
-        assert_eq!(at(evening, evening + 40 * HOUR, 3), "yesterday at 00:07");
-        assert_eq!(at(evening, evening + 70 * HOUR, 3), "on 2026-12-23 at 00:07");
+        assert_eq!(at(evening, evening + HOUR, riyadh), "at 00:07");
+        assert_eq!(at(evening, evening + 40 * HOUR, riyadh), "yesterday at 00:07");
+        assert_eq!(at(evening, evening + 70 * HOUR, riyadh), "on 2026-12-23 at 00:07");
         assert_eq!(stamp().len(), "2026-12-22 21:07".len());
     }
 
@@ -230,8 +242,10 @@ mod tests {
         // Riyadh is three hours ahead, New York five behind.
         assert_eq!(last_time_at(5, MIDNIGHT + 3 * HOUR, 3 * HOUR), MIDNIGHT + 2 * HOUR);
         assert_eq!(last_time_at(5, MIDNIGHT + 9 * HOUR, -5 * HOUR), MIDNIGHT + 10 * HOUR - DAY);
-        let offset = clock_offset();
-        assert!(offset % 60 == 0 && offset.abs() <= 15 * HOUR, "{offset}");
+        for time in [0, now() as i64, now() as i64 + 180 * DAY, -1, i64::MAX] {
+            let offset = clock_offset(time);
+            assert!(offset % 60 == 0 && offset.abs() <= 15 * HOUR, "{offset}");
+        }
     }
 
     #[test]
@@ -274,9 +288,9 @@ mod tests {
 
     #[test]
     fn the_time_of_day() {
-        assert_eq!(time_of_day(MIDNIGHT as u64 + 60 * 60 * 5 + 7 * 60 + 59, 0), "05:07");
-        assert_eq!(time_of_day(MIDNIGHT as u64, 3 * 3600), "03:00");
-        assert_eq!(time_of_day(MIDNIGHT as u64, -90 * 60), "22:30");
+        assert_eq!(time_of_day(MIDNIGHT as u64 + 60 * 60 * 5 + 7 * 60 + 59, |_| 0), "05:07");
+        assert_eq!(time_of_day(MIDNIGHT as u64, |_| 3 * HOUR), "03:00");
+        assert_eq!(time_of_day(MIDNIGHT as u64, |_| -90 * 60), "22:30");
     }
 
     #[test]

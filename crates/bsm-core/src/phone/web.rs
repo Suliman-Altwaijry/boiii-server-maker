@@ -3,10 +3,12 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, WSAPOLLFD};
 
 const LONGEST_HEAD: usize = 8 * 1024;
 const LONGEST_BODY: usize = 4 * 1024;
@@ -20,6 +22,9 @@ const EACH: usize = 8;
 
 /// Time for a whole request, and for a whole reply.
 const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Between two looks at whether the page is to close, in milliseconds.
+const BREATH: i32 = 500;
 
 #[derive(Debug, Default)]
 pub struct Request {
@@ -76,6 +81,7 @@ impl Page {
     /// Listens at this address of the PC only, not at all it has.
     pub fn open(address: SocketAddrV4, answer: Arc<Answer>) -> std::io::Result<Page> {
         let listener = TcpListener::bind(address)?;
+        listener.set_nonblocking(true)?;
         let address = SocketAddrV4::new(*address.ip(), listener.local_addr()?.port());
         let closing = Arc::new(AtomicBool::new(false));
         let closed = closing.clone();
@@ -89,9 +95,8 @@ impl Page {
 impl Drop for Page {
     fn drop(&mut self) {
         self.closing.store(true, Ordering::SeqCst);
-        // It waits for somebody to come.
-        let came = TcpStream::connect_timeout(&self.address.into(), Duration::from_secs(1)).is_ok();
-        if let Some(thread) = self.thread.take().filter(|_| came) {
+        // Until then the port is taken, and the page could not open again.
+        if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
@@ -129,14 +134,25 @@ impl Drop for Guest {
     }
 }
 
+/// Waits for a moment. The PC may have lost this address, with its network: a
+/// listener that waits for good would never hear that the page is to close.
+fn somebody_comes(listener: &TcpListener) -> bool {
+    let mut one = WSAPOLLFD { fd: listener.as_raw_socket() as _, events: POLLRDNORM, revents: 0 };
+    // SAFETY: one entry, and the listener is open.
+    unsafe { WSAPoll(&mut one, 1, BREATH) > 0 }
+}
+
 fn serve(listener: &TcpListener, address: SocketAddrV4, closing: &AtomicBool, answer: &Arc<Answer>) {
     let guests = Guests::default();
-    loop {
-        let accepted = listener.accept();
-        if closing.load(Ordering::SeqCst) {
-            return;
+    while !closing.load(Ordering::SeqCst) {
+        if !somebody_comes(listener) {
+            continue;
         }
-        let Ok((stream, from)) = accepted else {
+        let came = listener.accept().and_then(|(stream, from)| {
+            stream.set_nonblocking(false)?;
+            Ok((stream, from))
+        });
+        let Ok((stream, from)) = came else {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };

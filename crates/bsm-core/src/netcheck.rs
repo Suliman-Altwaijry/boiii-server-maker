@@ -338,7 +338,7 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
             if let Some(address) = &r.open {
                 out.push((Level::Good, format!("The server is public: players connect to {address}.")));
             } else if shared {
-                out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use Radmin VPN or a tunnel.".into()));
+                out.push((Level::Warn, "That is a shared provider address (carrier-grade NAT). Port forwarding cannot work; use a tunnel (Friends page), or Radmin VPN, Hamachi or ZeroTier.".into()));
             } else {
                 out.push((
                     Level::Info,

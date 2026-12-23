@@ -18,7 +18,7 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room};
+use crate::{boiii_version, content, crash, departures, fsutil, net, proc, room, vpn};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -79,6 +79,7 @@ pub struct Caretaker {
     watchdog: Watchdog,
     awake: bool,
     renewal: Renewal,
+    vpn: vpn::Watch,
     /// The last try to change whether BOIII's server list is told.
     list_tried: Option<Instant>,
     players: PlayerWatch,
@@ -426,7 +427,7 @@ impl Caretaker {
             // Not known: then it does not close by itself.
             came_up: run.as_ref().map_or(u64::MAX, RunInfo::came_up),
             time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-            offset: autopilot::clock_offset(),
+            offset: autopilot::clock_offset,
         };
         let done = match self.pilot.look(&env.settings, &seen, Instant::now()) {
             None => return false,
@@ -593,6 +594,12 @@ impl Caretaker {
     }
 
     fn keep_port_open(&mut self, env: &Env, status: &Status, open: Option<&Opening>, log: &dyn Fn(&str)) {
+        let here = net::default_local_ip();
+        let direct =
+            open.filter(|_| status.state != State::Stopped && env.settings.tunnel_address().is_none());
+        if let Some(news) = self.vpn.look(direct, here, net::vpn_in_the_way) {
+            log(&news);
+        }
         let Some(open) = open else {
             self.renewal = Renewal::default();
             return;
@@ -600,7 +607,6 @@ impl Caretaker {
         if status.state == State::Stopped {
             return;
         }
-        let here = net::default_local_ip();
         if !self.renewal.is_due(open, status.port, here, Instant::now()) {
             return;
         }
@@ -873,7 +879,7 @@ mod tests {
             stopped_by: None,
             warnings: Vec::new(),
         };
-        let open = Opening { address: "203.0.113.7:27017".into(), port: 27017, mapping: None };
+        let open = Opening { address: "203.0.113.7:27017".into(), port: 27017, mapping: None, vpn: false };
         let run = run(1);
         let mut care = Caretaker::default();
         let look = |care: &mut Caretaker, env: &Env, state, players, open, run| {

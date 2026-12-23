@@ -556,8 +556,11 @@ pub(super) fn goes_on_for(env: &Env, before: &RunInfo) {
 
 /// Notes that the server has gone to another map, by its rotation or a vote.
 pub(crate) fn note_map(env: &Env, map: &str) -> Result<()> {
+    if !valid_map(map) {
+        return Ok(()); // It would be tried again and again.
+    }
     let _one = one_at_a_time(env);
-    match load_run(env).filter(|run| run.map != map && valid_map(map)) {
+    match load_run(env).filter(|run| run.map != map) {
         Some(run) => save_run(env, &RunInfo { map: map.into(), ..run }),
         None => Ok(()),
     }

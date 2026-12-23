@@ -101,7 +101,7 @@ mod tests {
     fn open(lease: u32) -> Opening {
         let opened_at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
         let mapping = Mapping { external: 27017, opened_at, lease, way: Default::default() };
-        Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: Some(mapping) }
+        Opening { address: "51.235.8.110:27017".into(), port: 27017, mapping: Some(mapping), vpn: false }
     }
 
     #[test]
