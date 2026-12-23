@@ -419,6 +419,20 @@ pub fn columns_of(ui: &egui::Ui, least: f32) -> (usize, f32) {
     (count, ((width - gap * (count as f32 - 1.0)) / count as f32).floor())
 }
 
+/// The keyboard cannot be at something that is not drawn: to a screen reader the
+/// window would name what does not exist, and that ends the program. At the end of
+/// each frame.
+pub fn focus_what_is_there(ctx: &egui::Context) {
+    let Some(id) = ctx.memory(|m| m.focused()) else { return };
+    let there = ctx.viewport(|v| match &v.this_pass.accesskit_state {
+        Some(state) => state.node_builders.contains_key(&id),
+        None => v.this_pass.widgets.contains(id),
+    });
+    if !there {
+        ctx.memory_mut(|m| m.surrender_focus(id));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +523,23 @@ mod tests {
             seen.push(ids.iter().find(|(id, _)| Some(*id) == focused).map(|(_, name)| *name));
         }
         assert_eq!(seen[..3], [Some("first"), Some("second"), Some("third")]);
+    }
+
+    #[test]
+    fn a_screen_reader_is_never_sent_to_what_is_gone() {
+        let ctx = context();
+        for gone in [false, true, false] {
+            let mut id = Id::NULL;
+            let output = ctx.run(RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| id = button(ui, icons::DONE, "here").id);
+                let wanted = if gone { Id::new("closed long ago") } else { id };
+                ctx.memory_mut(|m| m.request_focus(wanted));
+                focus_what_is_there(ctx);
+            });
+            let update = output.platform_output.accesskit_update.unwrap();
+            let at = update.nodes.iter().find(|(node, _)| *node == update.focus);
+            let role = at.map(|(_, node)| node.role()).expect("something that exists");
+            assert_eq!(role, if gone { Role::Window } else { Role::Button });
+        }
     }
 }

@@ -26,8 +26,8 @@ use bsm_core::tray;
 use bsm_core::tunnel::{self, Found};
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
-    antivirus, changes, crash, lag, net, paths, proc, reached, room, saves, scores, script_mods, sent_invite,
-    update, Error, APP_TITLE,
+    antivirus, changes, crash, lag, net, paths, proc, rcon, reached, room, saves, scores, script_mods,
+    sent_invite, update, Error, APP_TITLE,
 };
 use eframe::egui;
 use std::cell::RefCell;
@@ -122,6 +122,8 @@ pub enum Message {
     Scores(Vec<scores::Game>),
     /// The list of saved games changed.
     Saves(Vec<saves::Save>),
+    /// A backup was taken back.
+    Restored,
     /// The settings file is not what it was: this window wrote it, or somebody else.
     SettingsFile,
     /// What is wrong with it, if it cannot be read.
@@ -702,6 +704,11 @@ impl App {
                 Message::Scores(games) => {
                     self.scores = games;
                     self.toast("A finished game was added to the scoreboard");
+                }
+                Message::Restored => {
+                    let data = paths::data_dir();
+                    self.banned = rcon::banned(&data);
+                    self.scores = scores::best(scores::load(&data));
                 }
                 Message::SettingsFile => self.follow_file(),
                 Message::Damage(damage) => self.damage = damage,

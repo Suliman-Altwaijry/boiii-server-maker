@@ -33,6 +33,10 @@ const CHANGES_HINT: &str =
 const TEST_HINT: &str = "Takes ten seconds, and nobody in the game notices it: do changes reach the game at \
     once, do the scripts run, can games be saved, are players known by their id?";
 
+const BACKUP_HINT: &str = "One file with your settings, presets, scores, saved games, bans and script mods: for a \
+    new PC, or for the day when Windows is installed again. The game and the server files are not in it; they come \
+    from Steam.";
+
 /// So many changes are shown at first, and so many lines of each.
 const FEW_CHANGES: usize = 5;
 const FEW_LINES: usize = 3;
@@ -64,6 +68,7 @@ impl App {
         }
         card(ui, icons::DOWNLOAD, "Server files", |ui| self.server_files_card(ui, actions));
         card(ui, icons::FOLDER, "Folders", |ui| self.folders_card(ui, actions));
+        card(ui, icons::SAVE, "Backup", |ui| self.backup_card(ui, actions));
         card(ui, icons::REFRESH, "New versions of this app", |ui| self.update_card(ui, actions));
     }
 
@@ -172,6 +177,21 @@ impl App {
                 self.all_changes = !self.all_changes;
             }
         }
+    }
+
+    fn backup_card(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        muted(ui, BACKUP_HINT);
+        ui.horizontal(|ui| {
+            let idle = self.busy.is_none();
+            if button_if(ui, idle, icons::SAVE, "Save a backup").clicked() {
+                actions.push(Action::SaveBackup);
+            }
+            let restore = button_if(ui, idle && !self.running(), icons::HISTORY, "Restore a backup");
+            let why_not = "Stop the server first: it writes into the files that are replaced.";
+            if restore.on_disabled_hover_text(why_not).clicked() {
+                actions.push(Action::RestoreBackup);
+            }
+        });
     }
 
     fn update_card(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {

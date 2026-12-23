@@ -62,8 +62,8 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
-use widgets::icon_label;
 use widgets::keyboard;
+use widgets::{focus_what_is_there, icon_label};
 use windows_sys::Win32::Foundation::HWND;
 
 /// The icon at the top left; the window's own one is in the .exe (`build.rs`).
@@ -757,6 +757,7 @@ impl eframe::App for App {
             self.perform(ctx, action);
         }
         self.run_queued_action(ctx);
+        focus_what_is_there(ctx);
         self.autosave();
         if self.look_again && self.busy.is_none() && self.settings_error.is_none() {
             self.refresh(ctx);

@@ -11,6 +11,7 @@ pub mod automation;
 pub mod autopilot;
 pub mod autostart;
 pub mod background;
+pub mod backup;
 pub mod boiii_files;
 pub mod boiii_version;
 pub mod caretaker;

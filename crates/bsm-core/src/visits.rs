@@ -2,11 +2,13 @@
 //! was away or slept. Kept in `<data>\visits.json`, on this PC only.
 
 use crate::autopilot;
+use crate::error::Result;
 use crate::fsutil;
 use crate::rcon::Player;
 use crate::script_errors::strip_colours;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Seconds. Whoever comes back within this time was hardly gone: their
 /// connection broke, or the server changed the map. And after a break that
@@ -84,6 +86,16 @@ impl Book {
     }
 }
 
+/// Whether this can be the file with the visits.
+pub(crate) fn check(bytes: &[u8]) -> Result<()> {
+    fsutil::parse_json::<Book>(bytes)?;
+    Ok(())
+}
+
+fn written(data_dir: &Path) -> Option<SystemTime> {
+    file(data_dir).metadata().and_then(|file| file.modified()).ok()
+}
+
 /// All visits that are known, the newest first.
 pub fn list(data_dir: &Path) -> Vec<Visit> {
     let mut visits = Book::load(data_dir, autopilot::now()).visits;
@@ -101,6 +113,8 @@ pub fn last_one(visits: &[Visit]) -> Option<String> {
 #[derive(Debug, Default)]
 pub struct Visits {
     book: Option<Book>,
+    /// When the file was written that the book is from.
+    written: Option<SystemTime>,
     noted: u64,
     begun: bool,
     /// Somebody is there whose name is not known yet.
@@ -117,6 +131,11 @@ impl Visits {
     /// Returns the names of those who have just come. At the first look
     /// nobody knows that of anybody.
     pub fn look(&mut self, data_dir: &Path, players: Option<&[Player]>, now: u64) -> Vec<String> {
+        // Somebody has taken a backup back, for example.
+        let written_now = written(data_dir);
+        if written_now != self.written {
+            (self.book, self.written) = (None, written_now);
+        }
         let book = self.book.get_or_insert_with(|| Book::load(data_dir, now));
         let mut changed = false;
         let mut new = Vec::new();
@@ -162,7 +181,7 @@ impl Visits {
             book.visits.retain(|visit| visit.to.is_none_or(|to| now.saturating_sub(to) < OLDEST));
             book.visits.drain(..book.visits.len().saturating_sub(MOST));
             book.save(data_dir);
-            self.noted = now;
+            (self.noted, self.written) = (now, written(data_dir));
         }
         new
     }
@@ -190,6 +209,21 @@ mod tests {
     /// Name, from and to, counted from the start.
     fn shown(visits: &[Visit]) -> Vec<(&str, u64, Option<u64>)> {
         visits.iter().map(|v| (v.name.as_str(), v.from - START, v.to.map(|to| to - START))).collect()
+    }
+
+    #[test]
+    fn what_somebody_else_wrote_is_not_written_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut visits = Visits::default();
+        visits.look(tmp.path(), Some(&[player("a1", "Nova")]), START);
+        visits.look(tmp.path(), Some(&[]), START + 5);
+        let restored =
+            Visit { id: "a9".into(), name: "Rook".into(), from: START - 9000, to: Some(START - 8000) };
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        Book { at: START, visits: vec![restored] }.save(tmp.path());
+        visits.look(tmp.path(), Some(&[player("a2", "Moth")]), START + 10);
+        let names: Vec<_> = visits.all().iter().map(|visit| visit.name.as_str()).collect();
+        assert_eq!(names, ["Rook", "Moth"]);
     }
 
     #[test]

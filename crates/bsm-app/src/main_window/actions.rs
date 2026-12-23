@@ -7,6 +7,7 @@
 use crate::background::{JobResult, Message};
 use crate::shell::{open_in_explorer, open_url};
 use crate::{App, Dialog, Tab};
+use bsm_core::backup::{self, Backup};
 use bsm_core::changes::Change;
 use bsm_core::firewall::Answer;
 use bsm_core::left_out::{self, Cause, Part};
@@ -119,6 +120,9 @@ pub enum Action {
     PickServerDir,
     PickGameDir,
     AutoDirs,
+    /// Everything that is the user's own, in one file.
+    SaveBackup,
+    RestoreBackup,
     /// Set back one of the last changes of the settings.
     Undo(Change),
     Open(PathBuf),
@@ -397,6 +401,54 @@ impl App {
                 self.settings.server_dir = None;
                 self.settings.game_dir = None;
                 self.refresh(ctx);
+            }
+            Action::SaveBackup => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Save a backup")
+                    .set_file_name(backup::file_name())
+                    .add_filter("Backup", &["zip"])
+                    .save_file();
+                let Some(file) = picked else { return };
+                self.run_job(ctx, "Save a backup", move |env, log, tx| {
+                    let made = backup::make(env, &file)?;
+                    log(&format!("Saved in {}: {}.", file.display(), made.describe()));
+                    let mut text =
+                        format!("In it: {}.\n\n{}\n\n{}", made.describe(), file.display(), backup::KEEP_IT);
+                    if let Some(not) = backup::left_behind(env) {
+                        text = format!("{text}\n\n{not}");
+                    }
+                    let _ = tx.send(Message::Info("The backup is saved".into(), text));
+                    Ok(())
+                });
+            }
+            Action::RestoreBackup => {
+                let picked = rfd::FileDialog::new()
+                    .set_title("Restore a backup")
+                    .add_filter("Backup", &["zip"])
+                    .pick_file();
+                let Some(file) = picked else { return };
+                let wake = ctx.clone();
+                self.run_job(ctx, "Restore a backup", move |env, log, tx| {
+                    let found = Backup::read(&file)?;
+                    let question = format!(
+                        "It was made {} and has in it: {}.\n\nThey take the place of what is here now. That is \
+                         kept, too: in a backup of its own.",
+                        found.when(),
+                        found.describe()
+                    );
+                    if !ask(tx, &wake, "Restore this backup?", question, "Restore") {
+                        return Ok(());
+                    }
+                    let before = backup::restore(env, &found, log)?;
+                    let _ = tx.send(Message::Restored);
+                    let text = format!(
+                        "Back from the backup: {}.\n\nWhat was here before is in\n{}",
+                        found.describe(),
+                        before.display()
+                    );
+                    let _ = tx.send(Message::Info("Everything is back".into(), text));
+                    Ok(())
+                });
             }
             Action::Undo(change) => {
                 let folders = change.touches("game_dir") || change.touches("server_dir");

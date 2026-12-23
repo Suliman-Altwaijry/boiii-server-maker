@@ -144,6 +144,11 @@ dropped. For the rest, such as another map, there is "Restart now". The Setup
 page lists the last changes with "Undo" next to each, which sets back only
 that one.
 
+A new PC, or Windows installed again? "Save a backup" on the Setup page puts
+your settings, presets, scores, saved games, bans and script mods into one
+file, and "Restore a backup" takes them back. The game and the server files
+come from Steam. Your server's password is in the file: keep it to yourself.
+
 If the window does not open or looks broken (very old graphics driver),
 start BoiiiServerMakerClassic.exe in the program folder: the main functions
 with plain Windows controls. Game rules and script mods you have chosen stay
@@ -452,6 +457,7 @@ bsm.exe does the same from a terminal:
     bsm automation restart=5 stop_when_empty=60
     bsm automation open=18:00-23:30 open_days=mon-fri
     bsm changes undo 1
+    bsm backup D:\
     bsm play
     bsm restart     (a public server stays public)
     bsm stop

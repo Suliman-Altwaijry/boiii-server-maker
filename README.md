@@ -145,6 +145,7 @@ Run these commands from the installed application folder in PowerShell:
 .\bsm.exe automation open=18:00-23:30 open_days=mon-fri  # opening hours
 .\bsm.exe start --continue 1                        # go on from saved game 1
 .\bsm.exe log --follow                              # what the server says
+.\bsm.exe backup D:\                                # settings, scores, saved games, bans and mods in one file
 .\bsm.exe report                                    # what a bug report needs
 .\bsm.exe stop
 .\bsm.exe help                                      # everything else
@@ -153,6 +154,8 @@ Run these commands from the installed application folder in PowerShell:
 ### Data and portable mode
 
 Settings, logs, scores, and the default server folder live in `%LOCALAPPDATA%\BoiiiServerMaker`. What the server itself says is on the Log page under **Server**, in `bsm log --follow` (what happened in the background: `bsm log --background`), and in the newest `logs\server-*.log`; `server-output.exe` starts the server and writes it there. BOIII's own crash reports are in `%LOCALAPPDATA%\boiii\minidumps`; at a start, all but the ten newest about the server are deleted.
+
+Moving to a new PC, or installing Windows again? "Save a backup" on the Setup page (or `bsm backup`) puts the settings, presets, scores, saved games, bans and script mods into one `.zip`; "Restore a backup" (or `bsm restore FILE`) takes them back, and first saves what was there. The game and the server files come from Steam. The file has your server's password and the address of your Discord webhook in it, so do not send it to anybody.
 
 Changed something by mistake? The Setup page lists the last 30 changes with **Undo** next to each; `bsm changes` does the same in a terminal. The list is in `settings-changes.json`, with old passwords in it like in `settings.json`, so do not send that file to anybody.
 

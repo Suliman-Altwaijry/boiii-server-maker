@@ -1738,3 +1738,27 @@ fn a_client_that_an_antivirus_program_took_is_not_called_a_missing_setup() {
     env.server_dir = tmp.path().join("other");
     assert!(!client_is_gone(&env));
 }
+
+/// A new PC: the backup comes first, then the server is set up around it.
+#[test]
+fn a_restored_backup_is_no_obstacle_for_the_setup() {
+    let old = fake(true, true, true);
+    let before = env_of(&old, Settings { server_name: "Friday".into(), ..Settings::default() });
+    before.settings.save(&before.data_dir).unwrap();
+    fs::create_dir_all(before.zone_dir()).unwrap();
+    fs::write(before.zone_dir().join(CUSTOM_CFG_NAME), "set x \"1\"\n").unwrap();
+    fs::create_dir_all(crate::saves::dir(&before.server_dir)).unwrap();
+    fs::write(crate::saves::file(&before.server_dir, "1"), "BSMSAVE;1\nmap;zm_zod\nround;7\n").unwrap();
+    let file = old.data.join("backup.zip");
+    crate::backup::make(&before, &file).unwrap();
+
+    let new = fake(true, true, true);
+    let env = env_of(&new, Settings::default());
+    crate::backup::restore(&env, &crate::backup::Backup::read(&file).unwrap(), &|_| {}).unwrap();
+    let env = env_of(&new, Settings::load(&new.data));
+    assert!(!env.has_server_files(), "a folder with saves is no server yet");
+    run_setup(&env, SetupOptions::default(), &|_| {}).unwrap();
+    assert!(env.has_server_files() && env.settings.server_name == "Friday");
+    assert_eq!(crate::saves::list(&env.server_dir)[0].round, 7);
+    assert_eq!(fs::read_to_string(env.zone_dir().join(CUSTOM_CFG_NAME)).unwrap(), "set x \"1\"\n");
+}

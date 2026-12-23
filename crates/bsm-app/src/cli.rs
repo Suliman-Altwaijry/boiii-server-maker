@@ -3,6 +3,7 @@
 mod unseen;
 
 use bsm_core::background;
+use bsm_core::backup::{self, Backup};
 use bsm_core::caretaker::{self, Caretaker};
 use bsm_core::firewall::Answer;
 use bsm_core::hours::Clock;
@@ -90,6 +91,9 @@ Boiii Server Maker - command line
   bsm scores                 Show the best finished games
   bsm visitors               Show who played on the server in the last 30 days, and when
   bsm saves                  Show the saved games
+  bsm backup [FILE]          Save settings, presets, scores, saved games, bans and
+                             script mods in one file, for example for a new PC
+  bsm restore FILE           Take it back. What was there is kept in a backup, too
   bsm join                   Show the connect commands for friends, and what to do if one cannot get in
   bsm log [LINES]            Show the last lines the server wrote (default 40); with
                              --follow also the next ones, until Ctrl+C.
@@ -1170,6 +1174,26 @@ fn run() -> Result<i32, Error> {
                     );
                 }
             }
+            Ok(0)
+        }
+        "backup" => {
+            let here = PathBuf::from(args.positional.first().map_or(".", String::as_str));
+            let file = if here.is_dir() { here.join(backup::file_name()) } else { here };
+            let env = Env::discover(settings);
+            let made = backup::make(&env, &file)?;
+            println!("Saved in {}: {}.", file.display(), made.describe());
+            backup::left_behind(&env).iter().for_each(|line| println!("{line}"));
+            println!("{}", backup::KEEP_IT);
+            Ok(0)
+        }
+        "restore" => {
+            let file = args
+                .positional
+                .first()
+                .ok_or_else(|| Error::other("Write it like this: bsm restore FILE"))?;
+            let backup = Backup::read(Path::new(file))?;
+            println!("The backup was made {}.", backup.when());
+            backup::restore(&Env::discover(settings), &backup, &log)?;
             Ok(0)
         }
         "visitors" => {

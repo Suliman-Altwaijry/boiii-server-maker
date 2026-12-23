@@ -24,6 +24,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// The first line of each.
+pub(crate) const BEGINS_WITH: &str = "BSMSAVE;1";
+
 pub const SLOTS: [&str; 7] = ["1", "2", "3", "auto", "old1", "old2", "old3"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +72,7 @@ pub fn slot_name(slot: &str) -> String {
 /// Reads one save file's text. None if it is not a save.
 pub fn parse(slot: &str, text: &str) -> Option<Save> {
     let mut lines = text.lines().map(|l| l.trim_end_matches('\r'));
-    if lines.next()? != "BSMSAVE;1" {
+    if lines.next()? != BEGINS_WITH {
         return None;
     }
     let mut save = Save {
