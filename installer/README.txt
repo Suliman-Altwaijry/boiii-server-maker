@@ -93,7 +93,9 @@ that is not public, or that uses a tunnel, is never in the list.
 
 Strangers can join a public server without a password. Set a password, or
 choose who may open the mod menu: at first, everyone can use every cheat.
-See "Who can open it" below.
+See "Who can open it" below. If the password goes away while the server is
+public, a yellow notice says so, and "Set a password" puts one into the
+running game.
 
 Somebody misbehaves? While the server runs, the Host page lists the players:
 "Kick" removes one, "Ban" also removes them whenever they come back ("Allow
