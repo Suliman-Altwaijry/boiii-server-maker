@@ -759,6 +759,7 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
 
     log(report.title());
     log(&netcheck::format_findings(&report.findings));
+    let _ = tx.send(Message::NoWayIn(report.address.is_none()));
     let mut text = String::new();
     if let Some(address) = &report.address {
         let invite = net::connect_to(address, &server::live::met(env).password);

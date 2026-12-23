@@ -57,6 +57,8 @@ pub enum Message {
     Reached(Option<u64>),
     /// Whether the server answers through the tunnel.
     Tunnel(Option<Found>),
+    /// Whether "Go public" found no way in.
+    NoWayIn(bool),
     /// Who is in the game, or why that cannot be told.
     Players(Players),
     /// Memory and age of the server process.
@@ -606,6 +608,7 @@ impl App {
                 Message::Public(open) => self.public = open,
                 Message::Reached(when) => self.reached = when,
                 Message::Tunnel(found) => self.tunnel = found,
+                Message::NoWayIn(none) => self.no_way_in = none,
                 Message::OldInvite(address) => self.old_invite = address,
                 Message::OldPassword(old) => self.old_password = old,
                 Message::Strangers(strangers) => self.strangers = strangers,

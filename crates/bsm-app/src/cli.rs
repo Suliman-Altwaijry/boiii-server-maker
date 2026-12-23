@@ -33,6 +33,8 @@ Boiii Server Maker - command line
   bsm firewall               Let players through the Windows Firewall, for a server at
                              home too (bsm public does it as well). Windows asks for
                              your permission
+  bsm tunnel [ADDRESS|off]   For when bsm public finds no way in (4G/5G): how to get a
+                             free tunnel, use its address, and does it work
   bsm phone [on|off|new]     A page for your phone, in your home network only: who is
                              playing, messages, kick, another map, restart and stop.
                              Shows the code to scan; new makes the old link worthless
@@ -285,6 +287,45 @@ fn strangers_can_cheat() -> String {
         "{}\n  Set a password: bsm apply --password WORD\n  or choose who may open it: bsm trust NAME",
         public::STRANGERS_CAN_CHEAT
     )
+}
+
+/// The tunnel that friends come through: `bsm tunnel`, and with its address or off.
+fn through_a_tunnel(mut settings: Settings, data: &Path, what: Option<&str>) -> Result<i32, Error> {
+    if let Some(what) = what {
+        settings.use_playit = what != "off";
+        if settings.use_playit {
+            settings.playit_address = netcheck::normalize_tunnel(what).ok_or_else(|| {
+                Error::other("The address of a tunnel has a name and a port, like name.joinmc.link:12345")
+            })?;
+        }
+        settings.save(data)?;
+        if !settings.use_playit {
+            println!("The tunnel is not used any more. Use it again with: bsm tunnel ADDRESS");
+            return Ok(0);
+        }
+    }
+    let env = Env::discover(settings);
+    let status = server::status(&env);
+    let Some(address) = env.settings.tunnel_address() else {
+        println!("No tunnel is in use. How to get one:\n");
+        for (number, step) in (1..).zip(tunnel::steps(status.port)) {
+            println!("  {number}. {step}");
+        }
+        println!("  3. Copy its address and type:  bsm tunnel ADDRESS\n");
+        println!("{}\n{}", tunnel::PROGRAM_PAGE, tunnel::TUNNELS_PAGE);
+        return Ok(0);
+    };
+    println!("Friends come through your tunnel {address}.");
+    if status.state == State::Stopped {
+        println!("The server is not running. Start it and try the tunnel with: bsm public");
+        return Ok(0);
+    }
+    let Some(answer) = tunnel::check(&env, &status) else {
+        println!("The map is still loading. Ask again in a moment.");
+        return Ok(0);
+    };
+    println!("{}", answer.why(address, status.port).unwrap_or("The server answers there.".into()));
+    Ok(if answer == tunnel::Answer::Works { 0 } else { 3 })
 }
 
 /// The page for the phone: `bsm phone`, and with on, off or new.
@@ -813,6 +854,7 @@ fn run() -> Result<i32, Error> {
             println!("{}", autostart::describe(&window));
             Ok(0)
         }
+        "tunnel" => through_a_tunnel(settings, &data, args.positional.first().map(String::as_str)),
         "phone" => phone_page(settings, &data, args.positional.first().map(String::as_str)),
         "firewall" => {
             let env = Env::discover(settings);

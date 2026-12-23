@@ -24,6 +24,23 @@ const TRIES: usize = 3;
 /// three times as long.
 const NOTE: u64 = 300;
 
+/// Where to get a tunnel: its program, and the page that lists one's tunnels
+/// (it asks to sign in first).
+pub const PROGRAM_PAGE: &str = "https://playit.gg/download/windows";
+pub const TUNNELS_PAGE: &str = "https://playit.gg/account/tunnels";
+
+/// How to get a tunnel to the server on this port. What is left after that is
+/// to copy its address into this program.
+pub fn steps(port: u16) -> [String; 2] {
+    [
+        "Get playit (free) for this PC, run it, and sign in with the link that it shows.".into(),
+        format!(
+            "Create a tunnel on its website: choose this PC and \"Custom UDP\", with {port} as the port of your \
+             server."
+        ),
+    ]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     Works,
@@ -256,6 +273,11 @@ mod tests {
         assert_eq!(ask("no-such-tunnel.invalid:1234", &up.info), Answer::NoSuchName);
         let without = Env::new(Settings::default(), tmp.path().to_path_buf(), Vec::new());
         assert_eq!((check(&without, &up), known(&without)), (None, None));
+    }
+
+    #[test]
+    fn the_way_to_a_tunnel_names_the_port_of_the_server() {
+        assert!(steps(27020)[1].contains("\"Custom UDP\", with 27020 as the port"));
     }
 
     #[test]

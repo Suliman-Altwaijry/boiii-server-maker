@@ -270,6 +270,8 @@ struct App {
     reached: Option<u64>,
     /// Whether the server answers through the tunnel, if somebody looked lately.
     tunnel: Option<Found>,
+    /// "Go public" found no way in, so a tunnel is the next thing to try.
+    no_way_in: bool,
     /// The invite that friends have holds a password that was changed since.
     old_password: bool,
     /// Strangers can join and open the mod menu.
@@ -413,6 +415,7 @@ impl App {
             old_invite: None,
             reached: None,
             tunnel: None,
+            no_way_in: false,
             old_password: false,
             strangers: false,
             kept_out: false,

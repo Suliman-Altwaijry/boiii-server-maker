@@ -84,8 +84,9 @@ If it says the server is not open to the internet yet:
   there by hand, switch on "I opened the port myself" (Friends page) and
   press "Go public" again.
 - "Your provider shares one address" (common on 4G/5G): no program can open
-  a port then. Use a free UDP tunnel such as playit.gg (Friends page; you
-  are told when it does not lead to the server), or
+  a port then. Use a free UDP tunnel such as playit.gg: "Go public through
+  a tunnel" (Friends page, or: bsm tunnel) shows how in three steps, and
+  you are told when it does not lead to the server. Or use
   Radmin VPN, Hamachi or ZeroTier with friends you know: with one of them
   running, the invite has your address there.
 
@@ -120,7 +121,7 @@ Mods        Script mods for the server, and one Workshop mod.
 Mod menu    The menu in the game, and cheats that apply to every player.
 Friends     The invite, a message for friends who have never joined, "Go
             public", "Check network" (which changes nothing), the addresses
-            of this PC, and a tunnel address (Playit) for invites.
+            of this PC, and the way through a tunnel (4G/5G).
 Automation  Opening hours, daily restart, stop when empty, messages in the
             game, Discord.
 Scores      The best games and the best players, recorded when a game ends.
