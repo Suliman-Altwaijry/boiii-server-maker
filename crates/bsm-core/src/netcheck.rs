@@ -231,6 +231,8 @@ pub struct Report {
     pub server_port: u16,
     pub server_answers: bool,
     pub addresses: Vec<Addr>,
+    /// The VPN that this PC's way to the internet leads through.
+    pub vpn: Option<String>,
     pub public_ip: Option<Ipv4Addr>,
     pub firewall: Firewall,
     /// Asked only if the server announces itself.
@@ -247,7 +249,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
     let status = crate::server::status(env);
     let port = status.port;
     log("Looking at this PC's addresses...");
-    let addresses = net::addresses();
+    let (addresses, vpn) = (net::addresses(), net::vpn_in_the_way());
     log("Asking for the public address...");
     let public_ip = public_ip(&env.data_dir.join("tmp"));
     log("Reading the Windows firewall rules for the server...");
@@ -268,6 +270,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         server_port: port,
         server_answers: status.state == crate::server::State::Running,
         addresses,
+        vpn,
         public_ip,
         firewall,
         masters,
@@ -319,6 +322,10 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
                 a.ip
             ),
         ));
+    }
+
+    if let Some(name) = r.vpn.as_ref().filter(|_| r.tunnel.is_none()) {
+        out.push((Level::Warn, format!("{}.", net::why_vpn_is_in_the_way(name))));
     }
 
     match r.public_ip {
@@ -461,6 +468,7 @@ mod tests {
                 ip: Ipv4Addr::new(26, 1, 2, 3),
                 kind: AddrKind::Radmin,
             }],
+            vpn: None,
             public_ip: Some(Ipv4Addr::new(100, 70, 1, 2)),
             firewall: Firewall::NoRule,
             masters: vec![MasterResult {
@@ -478,6 +486,13 @@ mod tests {
         assert!(text.contains("[ OK ] The server is running"));
         assert!(text.contains("no allow rule") && text.contains("UDP port 27017"));
         assert!(text.contains("Radmin VPN is active (26.1.2.3)"));
+        assert!(!text.contains("goes to the internet through"));
+        let vpn = Some("NordLynx".to_string());
+        let text = format(&Report { vpn: vpn.clone(), ..base.clone() });
+        assert!(text.contains("through a VPN (\"NordLynx\")"), "{text}");
+        let tunnel = Some("abc.playit.gg:1234".to_string());
+        let text = format(&Report { vpn, tunnel, ..base.clone() });
+        assert!(!text.contains("NordLynx"), "a tunnel works in a VPN too: {text}");
         assert!(text.contains("carrier-grade NAT"));
         assert!(text.contains("does not show your server"));
 

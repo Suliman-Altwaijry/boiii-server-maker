@@ -3,16 +3,20 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 const LONGEST_HEAD: usize = 8 * 1024;
 const LONGEST_BODY: usize = 4 * 1024;
 
-/// Connections at the same time. A browser opens a few, some of them unused.
-const AT_ONCE: usize = 16;
+/// Connections at the same time.
+const AT_ONCE: usize = 32;
+
+/// Those from one device, so that no other one can keep the phone out. A
+/// browser opens up to six, some of them unused.
+const EACH: usize = 8;
 
 /// Time for a whole request, and for a whole reply.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -93,17 +97,40 @@ impl Drop for Page {
     }
 }
 
-/// Counts one connection for as long as it exists.
-struct Guest(Arc<AtomicUsize>);
+/// From where somebody is connected at the moment, once for each connection.
+#[derive(Clone, Default)]
+struct Guests(Arc<Mutex<Vec<IpAddr>>>);
+
+/// One connection, counted for as long as this exists.
+struct Guest(IpAddr, Guests);
+
+impl Guests {
+    fn list(&self) -> MutexGuard<'_, Vec<IpAddr>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// None if it is one too many.
+    fn let_in(&self, from: IpAddr) -> Option<Guest> {
+        let mut all = self.list();
+        let same = all.iter().filter(|other| **other == from).count();
+        (is_at_home(from) && same < EACH && all.len() < AT_ONCE).then(|| {
+            all.push(from);
+            Guest(from, self.clone())
+        })
+    }
+}
 
 impl Drop for Guest {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut all = self.1.list();
+        if let Some(at) = all.iter().position(|other| *other == self.0) {
+            all.swap_remove(at);
+        }
     }
 }
 
 fn serve(listener: &TcpListener, address: SocketAddrV4, closing: &AtomicBool, answer: &Arc<Answer>) {
-    let guests = Arc::new(AtomicUsize::new(0));
+    let guests = Guests::default();
     loop {
         let accepted = listener.accept();
         if closing.load(Ordering::SeqCst) {
@@ -113,11 +140,7 @@ fn serve(listener: &TcpListener, address: SocketAddrV4, closing: &AtomicBool, an
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
-        guests.fetch_add(1, Ordering::SeqCst);
-        let guest = Guest(guests.clone());
-        if !is_at_home(from.ip()) || guests.load(Ordering::SeqCst) > AT_ONCE {
-            continue;
-        }
+        let Some(guest) = guests.let_in(from.ip()) else { continue };
         let answer = answer.clone();
         let _ = std::thread::Builder::new().name("phone".into()).spawn(move || {
             let _guest = guest;
@@ -287,7 +310,7 @@ mod tests {
     fn whoever_says_nothing_is_not_waited_for() {
         let page = page();
         let address = page.address;
-        let silent: Vec<TcpStream> = (0..AT_ONCE).map(|_| TcpStream::connect(address).unwrap()).collect();
+        let silent: Vec<TcpStream> = (0..EACH).map(|_| TcpStream::connect(address).unwrap()).collect();
         std::thread::sleep(Duration::from_millis(100));
         // Too many at once: this one is turned away.
         assert_eq!(ask(&page, &["GET / HTTP/1.1\r\nHost: HOST\r\n\r\n"]), "");
@@ -298,6 +321,22 @@ mod tests {
         drop(page);
         assert!(before.elapsed() < Duration::from_secs(1));
         assert!(TcpListener::bind(address).is_ok(), "the port is free again");
+    }
+
+    #[test]
+    fn one_device_cannot_keep_the_others_out() {
+        let guests = Guests::default();
+        let from = |last: u8| IpAddr::from([192, 168, 1, last]);
+        let mut greedy: Vec<Guest> = (0..EACH).map(|_| guests.let_in(from(66)).unwrap()).collect();
+        assert!(guests.let_in(from(66)).is_none());
+        let phone = guests.let_in(from(7)).expect("there is room for the phone");
+        greedy.pop();
+        assert!(guests.let_in(from(66)).is_some(), "one of them is gone");
+        assert!(guests.let_in([203, 0, 113, 7].into()).is_none(), "not from here");
+        drop((greedy, phone));
+        assert!(guests.list().is_empty());
+        let many: Vec<_> = (0..=AT_ONCE as u8).map(|last| guests.let_in(from(last))).collect();
+        assert!(many[AT_ONCE - 1].is_some() && many[AT_ONCE].is_none());
     }
 
     #[test]

@@ -301,6 +301,8 @@ struct Facts {
     router: RouterAnswer,
     /// The user has forwarded the port, so the router was not asked.
     by_hand: bool,
+    /// The VPN that this PC's way to the internet leads through.
+    vpn: Option<String>,
     /// The server answered at the public address.
     answered: bool,
 }
@@ -346,6 +348,10 @@ impl Facts {
         // Many routers do not let this PC try it from inside.
         if self.by_hand {
             return Verdict::Open { ip, port, confirmed: false };
+        }
+        if let Some(name) = &self.vpn {
+            let why = net::why_vpn_is_in_the_way(name);
+            return Verdict::Closed(format!("{why}. Then press Go public again. {OTHER_WAYS}"));
         }
         let to = self.local_ip.map_or("this PC".to_string(), |local| local.to_string());
         let by_hand = format!(
@@ -505,7 +511,8 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         open_router(&env, port, log)
     };
 
-    let mut facts = Facts { port, local_ip, public_ip, own_address, router, by_hand, answered: false };
+    let vpn = net::vpn_in_the_way();
+    let mut facts = Facts { port, local_ip, public_ip, own_address, router, by_hand, vpn, answered: false };
     if let Some((ip, external)) = facts.candidate().filter(|_| !own_address && status.state == State::Running)
     {
         log("Trying the public address...");
@@ -854,6 +861,7 @@ mod tests {
             own_address: false,
             router: RouterAnswer::Open { external: 27017, outside: Some(PUBLIC) },
             by_hand: false,
+            vpn: None,
             answered: false,
         }
     }
@@ -904,6 +912,14 @@ mod tests {
         assert!(why.contains("UPnP") && why.contains("UDP port 27017 to 192.168.1.20"), "{why}");
         let why = reason(&Facts { router: RouterAnswer::Refused("not today".into()), ..facts() });
         assert!(why.contains("not today"), "{why}");
+
+        // The router is not to blame if a VPN on this PC is in the way.
+        let vpn = Some("NordLynx".to_string());
+        let f = Facts { vpn, router: RouterAnswer::Silent, ..facts() };
+        let why = reason(&f);
+        assert!(why.contains("a VPN (\"NordLynx\")") && !why.contains("UPnP"), "{why}");
+        assert!(matches!(Facts { by_hand: true, ..f.clone() }.verdict(), Verdict::Open { .. }));
+        assert!(matches!(Facts { answered: true, ..f }.verdict(), Verdict::Open { .. }));
 
         let offline = Facts { public_ip: None, router: RouterAnswer::Silent, ..facts() };
         assert!(reason(&offline).contains("online"));

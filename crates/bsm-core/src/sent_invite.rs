@@ -14,6 +14,9 @@ use std::path::Path;
 const INTERNET: &str = "last-invite.txt";
 const HOME: &str = "last-home-invite.txt";
 
+/// Behind an address that can look like one at home.
+const IN_A_VPN: &str = " VPN";
+
 /// The user has the invite with this address now. Without the note nothing is
 /// lost but the hint, so an error is not told.
 pub fn note(data_dir: &Path, address: &str) {
@@ -22,7 +25,11 @@ pub fn note(data_dir: &Path, address: &str) {
 
 /// The same for an address of this PC, while the server is not public.
 pub fn note_at_home(data_dir: &Path, address: &Addr, port: u16) {
-    write(data_dir, HOME, &SocketAddrV4::new(address.ip, port).to_string());
+    let mut text = SocketAddrV4::new(address.ip, port).to_string();
+    if address.kind == AddrKind::Vpn {
+        text.push_str(IN_A_VPN);
+    }
+    write(data_dir, HOME, &text);
 }
 
 fn write(data_dir: &Path, file: &str, address: &str) {
@@ -46,12 +53,16 @@ pub fn outdated(env: &Env, open: Option<&Opening>) -> Option<String> {
 /// `here` are the addresses of this PC.
 pub fn outdated_at_home(env: &Env, port: u16, here: &[Addr]) -> Option<String> {
     let sent = last(&env.data_dir, HOME).filter(|_| env.settings.tunnel_address().is_none())?;
-    let sent: SocketAddrV4 = sent.trim().parse().ok()?;
+    let in_a_vpn = sent.ends_with(IN_A_VPN);
+    let sent: SocketAddrV4 = sent.trim_end_matches(IN_A_VPN).trim().parse().ok()?;
     // Addresses in a VPN stay the same; one that is missing is switched off,
     // and the home address is of no use to those friends. Without a home
     // network nobody can join, and the old address may well come back.
     let mut at_home = here.iter().filter(|a| a.kind == AddrKind::Lan).peekable();
-    let moved = sent.ip().is_private() && at_home.peek().is_some() && at_home.all(|a| a.ip != *sent.ip());
+    let moved = !in_a_vpn
+        && sent.ip().is_private()
+        && at_home.peek().is_some()
+        && at_home.all(|a| a.ip != *sent.ip());
     (moved || sent.port() != port).then(|| sent.to_string())
 }
 
@@ -110,5 +121,8 @@ mod tests {
         env.settings.use_playit = false;
         note_at_home(&env.data_dir, &vpn, 27017);
         assert_eq!(at_home(&env, 27017, &[&after]), None, "the VPN is only switched off");
+        note_at_home(&env.data_dir, &addr("10.147.17.5", AddrKind::Vpn), 27017);
+        assert_eq!(at_home(&env, 27017, &[&after]), None, "its address looks like one at home");
+        assert_eq!(at_home(&env, 27018, &[&after]).as_deref(), Some("10.147.17.5:27017"));
     }
 }

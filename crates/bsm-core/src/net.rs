@@ -1,5 +1,6 @@
 //! Server query, port checks and the addresses friends can use to join.
 
+use crate::adapters::{self, Adapter};
 use crate::content::Needed;
 use crate::script_errors::without_colours;
 use crate::settings::Settings;
@@ -114,8 +115,9 @@ pub enum AddrKind {
     Lan,
     /// Radmin VPN: works for friends in the same Radmin network.
     Radmin,
-    /// 100.64.0.0/10: carrier-grade NAT or a mesh VPN such as Tailscale.
-    SharedNat,
+    /// Any other VPN. Also 100.64.0.0/10, which Tailscale uses and providers
+    /// with carrier-grade NAT.
+    Vpn,
     /// Looks like a real internet address on this PC.
     Public,
 }
@@ -139,9 +141,31 @@ pub fn classify(adapter: &str, ip: Ipv4Addr) -> Option<AddrKind> {
         return Some(AddrKind::Lan);
     }
     if o[0] == 100 && (64..128).contains(&o[1]) {
-        return Some(AddrKind::SharedNat);
+        return Some(AddrKind::Vpn);
     }
     Some(AddrKind::Public)
+}
+
+fn kind_of(adapter: &Adapter, ip: Ipv4Addr) -> Option<AddrKind> {
+    match classify(&adapter.name, ip)? {
+        AddrKind::Lan | AddrKind::Public if adapter.is_vpn(ip) => Some(AddrKind::Vpn),
+        kind => Some(kind),
+    }
+}
+
+/// The VPN on this PC that its way to the internet leads through. Nobody gets
+/// in from there: the public address is the one of the VPN's provider.
+pub fn vpn_in_the_way() -> Option<String> {
+    let main = default_local_ip()?;
+    let all = adapters::list();
+    all.into_iter().find(|a| a.addresses.contains(&main) && a.is_vpn(main)).map(|a| a.name)
+}
+
+pub fn why_vpn_is_in_the_way(name: &str) -> String {
+    format!(
+        "This PC goes to the internet through a VPN (\"{name}\"), so friends out there cannot reach it. Switch the \
+         VPN off, or let it leave out boiii.exe if it can do that"
+    )
 }
 
 /// This PC's address on the way to the internet. Nothing is sent: choosing
@@ -187,14 +211,10 @@ fn reachable(mut found: Vec<Addr>, main: Option<Ipv4Addr>) -> Vec<Addr> {
 /// useful one first.
 pub fn addresses() -> Vec<Addr> {
     let mut out: Vec<Addr> = Vec::new();
-    if let Ok(list) = local_ip_address::list_afinet_netifas() {
-        for (adapter, ip) in list {
-            if let IpAddr::V4(v4) = ip {
-                if let Some(kind) = classify(&adapter, v4) {
-                    if !out.iter().any(|a| a.ip == v4) {
-                        out.push(Addr { adapter, ip: v4, kind });
-                    }
-                }
+    for adapter in adapters::list() {
+        for ip in &adapter.addresses {
+            if let Some(kind) = kind_of(&adapter, *ip).filter(|_| !out.iter().any(|a| a.ip == *ip)) {
+                out.push(Addr { adapter: adapter.name.clone(), ip: *ip, kind });
             }
         }
     }
@@ -291,7 +311,7 @@ pub fn limit_of_invite(kind: AddrKind) -> Option<&'static str> {
         AddrKind::Radmin => {
             Some("It works for friends in your Radmin VPN network only. For all others, go public first.")
         }
-        AddrKind::SharedNat => {
+        AddrKind::Vpn => {
             Some("It works for friends in the same VPN (Tailscale, for example) only. For all others, go public first.")
         }
         AddrKind::Public => None,
@@ -311,7 +331,7 @@ pub fn join_help(port: u16, password: &str, addrs: &[Addr]) -> String {
         let note = match a.kind {
             AddrKind::Lan => "same home network (LAN)",
             AddrKind::Radmin => "friends in your Radmin VPN network",
-            AddrKind::SharedNat => "shared/VPN address (Tailscale or provider NAT)",
+            AddrKind::Vpn => "address in a VPN, or shared by your provider",
             AddrKind::Public => "public internet address of this PC",
         };
         s.push_str(&format!(
@@ -445,7 +465,7 @@ mod tests {
         assert_eq!(classify("Wi-Fi", Ipv4Addr::new(192, 168, 1, 20)), Some(AddrKind::Lan));
         assert_eq!(classify("Radmin VPN", Ipv4Addr::new(26, 10, 2, 3)), Some(AddrKind::Radmin));
         assert_eq!(classify("Ethernet 3", Ipv4Addr::new(26, 1, 1, 1)), Some(AddrKind::Radmin));
-        assert_eq!(classify("x", Ipv4Addr::new(100, 100, 1, 1)), Some(AddrKind::SharedNat));
+        assert_eq!(classify("x", Ipv4Addr::new(100, 100, 1, 1)), Some(AddrKind::Vpn));
         assert_eq!(classify("x", Ipv4Addr::new(8, 8, 8, 8)), Some(AddrKind::Public));
         assert_eq!(classify("lo", Ipv4Addr::LOCALHOST), None);
         assert_eq!(classify("x", Ipv4Addr::new(169, 254, 1, 1)), None);
@@ -455,9 +475,7 @@ mod tests {
             Addr { adapter: "Radmin VPN".into(), ip: Ipv4Addr::new(26, 1, 2, 3), kind: AddrKind::Radmin },
         ];
         assert_eq!(preferred(&addrs).unwrap().kind, AddrKind::Radmin);
-        for (kind, who) in
-            [(AddrKind::Lan, "home"), (AddrKind::Radmin, "Radmin"), (AddrKind::SharedNat, "VPN")]
-        {
+        for (kind, who) in [(AddrKind::Lan, "home"), (AddrKind::Radmin, "Radmin"), (AddrKind::Vpn, "VPN")] {
             assert!(limit_of_invite(kind).unwrap().contains(who), "{kind:?}");
         }
         assert_eq!(limit_of_invite(AddrKind::Public), None);

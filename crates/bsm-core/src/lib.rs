@@ -5,6 +5,7 @@
 //! path. Locations are discovered at run time (registry, `libraryfolders.vdf`)
 //! and the tool's own data lives in the per-user app data folder.
 
+mod adapters;
 pub mod antivirus;
 pub mod automation;
 pub mod autopilot;

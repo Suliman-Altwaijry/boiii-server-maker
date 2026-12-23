@@ -39,7 +39,7 @@ fn address_note(kind: AddrKind) -> &'static str {
     match kind {
         AddrKind::Lan => "same home network",
         AddrKind::Radmin => "friends in your Radmin VPN network",
-        AddrKind::SharedNat => "shared or VPN address",
+        AddrKind::Vpn => "shared or VPN address",
         AddrKind::Public => "public address of this PC",
     }
 }
