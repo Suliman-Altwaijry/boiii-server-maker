@@ -19,6 +19,7 @@
 //! game (the host app tells the script which slot to continue from).
 
 use crate::error::{io_ctx, Result};
+use crate::fsutil;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -116,8 +117,10 @@ pub fn list(server_dir: &Path) -> Vec<Save> {
         .iter()
         .filter_map(|slot| {
             let path = file(server_dir, slot);
-            let text = fs::read_to_string(&path).ok()?;
-            let mut save = parse(slot, &text)?;
+            // The game cuts a long name after so many bytes, which can be in
+            // the middle of a letter.
+            let text = fsutil::read(&path).ok()?;
+            let mut save = parse(slot, &String::from_utf8_lossy(&text))?;
             let written = fs::metadata(&path)
                 .and_then(|m| m.modified())
                 .ok()
@@ -192,6 +195,11 @@ mod tests {
         fs::write(file(server, "auto"), SAVE.replace("round;12", "round;14")).unwrap();
         fs::write(file(server, "2"), SAVE).unwrap();
         fs::write(dir(server).join("save_evil.txt"), SAVE).unwrap();
+        let cut = SAVE.replace("kops", "سليمان").into_bytes();
+        let half = cut.windows(2).rposition(|two| two == "ن".as_bytes()).unwrap();
+        fs::write(file(server, "1"), [&cut[..=half], &cut[half + 2..]].concat()).unwrap();
+        assert_eq!(list(server)[0].players[0].name, "سليما\u{FFFD}");
+        assert!(delete(server, "1").unwrap());
         fs::write(file(server, "3"), "garbage").unwrap();
         let saves = list(server);
         assert_eq!(

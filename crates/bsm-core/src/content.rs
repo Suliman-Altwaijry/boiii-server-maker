@@ -187,7 +187,9 @@ fn read_workshop_item(dir: &Path) -> Option<Item> {
             let d = p.parent().unwrap_or(dir).to_path_buf();
             (p, d)
         })?;
-    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(json_path).ok()?).ok()?;
+    // Whoever made it may have written the title in the letters of their PC.
+    let text = fsutil::read(&json_path).ok()?;
+    let v: serde_json::Value = fsutil::parse_json(String::from_utf8_lossy(&text).as_bytes()).ok()?;
     let id = json_text(&v, "PublisherID");
     let name = json_text(&v, "FolderName");
     let kind = json_text(&v, "Type").to_lowercase();
@@ -454,6 +456,19 @@ mod tests {
             fs::write(dir.join(ff), b"ff").unwrap();
         }
         dir
+    }
+
+    #[test]
+    fn a_title_in_old_letters_hides_no_map() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = workshop_item(tmp.path(), "123", "map", "zm_cafe", "Caf~", true);
+        let file = dir.join("workshop.json");
+        let text = fs::read(&file).unwrap();
+        // As a German or French PC writes it, and with a mark in front.
+        let old: Vec<u8> = text.iter().map(|b| if *b == b'~' { 0xE9 } else { *b }).collect();
+        fs::write(&file, [b"\xEF\xBB\xBF", old.as_slice()].concat()).unwrap();
+        let found = read_workshop_item(&dir).unwrap();
+        assert_eq!((found.name.as_str(), found.title.as_str()), ("zm_cafe", "Caf\u{FFFD}"));
     }
 
     #[test]
