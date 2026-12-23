@@ -6,9 +6,10 @@
 
 use crate::backup;
 use crate::error::{io_ctx, Error, Result};
+use crate::fsutil::size_text;
 use crate::server::{self, Env, State};
 use crate::settings::Settings;
-use crate::{autopilot, autostart, background, paths};
+use crate::{autopilot, autostart, background, paths, proc};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -51,7 +52,7 @@ pub fn open_window(program: &Path, name: Option<&str>) -> Result<()> {
     }
     let mut window = std::process::Command::new(program);
     window.args([OPTION, name.unwrap_or(FIRST)]);
-    crate::proc::keep_std_handles_private();
+    proc::keep_std_handles_private();
     io_ctx(window.spawn(), "start", program).map(drop)
 }
 
@@ -111,15 +112,48 @@ fn first_of(data_dir: &Path) -> PathBuf {
     }
 }
 
-/// The game ports of all servers of this PC.
-pub fn ports(data_dir: &Path) -> Vec<u16> {
-    data_dirs(&first_of(data_dir)).iter().map(|dir| Settings::load(dir).port).collect()
+/// The other servers of this PC.
+fn others(data_dir: &Path) -> impl Iterator<Item = Env> {
+    let this = paths::norm(data_dir);
+    let others = data_dirs(&first_of(data_dir)).into_iter().filter(move |dir| paths::norm(dir) != this);
+    others.map(|dir| Env::new(Settings::load(&dir), dir, Vec::new()))
 }
 
-/// Another server of this PC is there, running or not.
-pub(crate) fn is_anothers_port(data_dir: &Path, port: u16) -> bool {
-    let others = data_dirs(&first_of(data_dir)).into_iter().filter(|dir| dir != data_dir);
-    others.map(|dir| Settings::load(&dir)).any(|other| port == other.port || port == other.phone_port)
+/// Their game ports, whether they run or not.
+pub fn ports_of_others(data_dir: &Path) -> Vec<u16> {
+    others(data_dir).map(|other| other.settings.port).collect()
+}
+
+/// Which of the others has this port, such as `the server "Modded"`.
+pub(crate) fn whose_port(data_dir: &Path, port: u16) -> Option<String> {
+    others(data_dir).find(|other| other.settings.port == port).map(|other| in_words(&other.data_dir))
+}
+
+fn in_words(data_dir: &Path) -> String {
+    name_of(data_dir).map_or("the first server".into(), |name| format!("the server \"{name}\""))
+}
+
+/// What to say before one more server is started on a PC that has not enough
+/// memory for it: it will need about as much as those that run already.
+pub fn too_little_memory(env: &Env) -> Option<String> {
+    if server::status(env).state != State::Stopped {
+        return None;
+    }
+    let uses = |other: Env| Some((in_words(&other.data_dir), proc::memory(server::status(&other).pid?)?));
+    let running: Vec<(String, u64)> = others(&env.data_dir).filter_map(uses).collect();
+    little_memory(&running, proc::free_memory()?.0 << 20)
+}
+
+fn little_memory(running: &[(String, u64)], free: u64) -> Option<String> {
+    let (biggest, used) = running.iter().max_by_key(|(_, used)| *used)?;
+    (free < *used).then(|| {
+        format!(
+            "Little memory: {biggest} uses {}, and only {} are free. With one more server, Windows has to use the \
+             much slower disk instead, and both may lag. Close other programs, or stop the other server first.",
+            size_text(*used),
+            size_text(free)
+        )
+    })
 }
 
 /// Takes [`OPTION`] out of the arguments, and makes this program the one for
@@ -322,6 +356,33 @@ mod tests {
         {
             assert!(!is_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn one_more_server_needs_about_as_much_memory_as_the_last() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(little_memory(&[], 1), None, "nothing to go by");
+        let running =
+            [("the first server".to_string(), 2 * GB), ("the server \"Modded\"".to_string(), 3 * GB)];
+        assert_eq!(little_memory(&running, 3 * GB), None);
+        let told = little_memory(&running, 2 * GB).unwrap();
+        assert!(told.contains("\"Modded\" uses 3.0 GB") && told.contains("only 2.0 GB"), "{told}");
+    }
+
+    #[test]
+    fn a_port_belongs_to_one_server_even_while_that_is_stopped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = tmp.path().join("data");
+        let env = Env::new(Settings::default(), first.clone(), Vec::new());
+        add(&first, "Modded", &env).unwrap();
+        assert_eq!(ports_of_others(&first), [27018]);
+        assert!(whose_port(&first, 27018).is_some() && whose_port(&first, 27017).is_none());
+
+        // The game has the port of this one: the next is not Modded's.
+        let held = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let next = crate::net::next_free_port(port, &[]).unwrap();
+        assert_ne!(crate::net::next_free_port(port, &[next]).unwrap(), next);
     }
 
     #[test]

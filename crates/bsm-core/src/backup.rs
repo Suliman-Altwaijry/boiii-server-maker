@@ -262,7 +262,7 @@ pub fn restore(env: &Env, backup: &Backup, log: &dyn Fn(&str)) -> Result<PathBuf
     // This PC's firewall has to be asked first.
     settings.phone = now.phone;
     settings.phone_port = now.phone_port;
-    if servers::is_anothers_port(data, settings.port) {
+    if servers::whose_port(data, settings.port).is_some() {
         settings.port = now.port;
     }
 

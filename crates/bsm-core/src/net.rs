@@ -105,9 +105,10 @@ fn udp_table() -> Option<Vec<MIB_UDPROW_OWNER_PID>> {
     None
 }
 
-/// First free UDP port at or after `start`.
-pub fn next_free_port(start: u16) -> Option<u16> {
-    (start.max(1024)..=65535).find(|p| port_free(*p))
+/// First free UDP port at or after `start`, but none of `others`: those are
+/// kept for somebody who does not use them just now.
+pub fn next_free_port(start: u16, others: &[u16]) -> Option<u16> {
+    (start.max(1024)..=65535).find(|p| !others.contains(p) && port_free(*p))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,7 +445,7 @@ mod tests {
         assert_eq!(info.get("mapname").map(String::as_str), Some("zm_zod"));
 
         // Nothing listening: no answer, no panic.
-        let free = next_free_port(40000).unwrap();
+        let free = next_free_port(40000, &[]).unwrap();
         assert!(query(Ipv4Addr::LOCALHOST.into(), free, Duration::from_millis(200)).is_none());
 
         let held = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
@@ -453,7 +454,7 @@ mod tests {
         let this_program = std::env::current_exe().unwrap();
         assert_eq!(port_user(held_port), Some(this_program.file_name().unwrap().to_string_lossy().into()));
         assert_eq!(port_user(1), None);
-        assert_ne!(next_free_port(held_port), Some(held_port));
+        assert_ne!(next_free_port(held_port, &[]), Some(held_port));
         // Held on this PC's own address only.
         let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         assert!(!port_free(local.local_addr().unwrap().port()));

@@ -185,7 +185,8 @@ impl App {
         match action {
             Action::Start => {
                 self.wants_public = false;
-                self.run_job(ctx, "Start server", start_job);
+                let wake = ctx.clone();
+                self.run_job(ctx, "Start server", move |env, log, tx| start_job(env, log, tx, &wake));
             }
             Action::Stop => self.run_job(ctx, "Stop server", |env, log, _| public::stop(env, log).map(drop)),
             Action::StopAndClose => self.run_job(ctx, "Stop server", |env, log, tx| {
@@ -269,7 +270,7 @@ impl App {
                     if public {
                         go_public_job(env, log, tx, &wake)
                     } else {
-                        start_job(env, log, tx)
+                        start_job(env, log, tx, &wake)
                     }
                 });
             }
@@ -833,9 +834,18 @@ fn setup_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, repair: bool) 
     ensure_setup(env, options, log, tx).map(drop)
 }
 
-fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>) -> JobResult {
+/// Asks if there may be too little memory for one more server on this PC.
+fn enough_memory(env: &Env, tx: &Sender<Message>, wake: &egui::Context) -> bool {
+    let little = bsm_core::servers::too_little_memory(env);
+    little.is_none_or(|little| ask(tx, wake, "Start one more server?", little, "Start it anyway"))
+}
+
+fn start_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egui::Context) -> JobResult {
     // Setup is quick when everything is in place, so Start always makes sure of it.
     if !ensure_setup(env, SetupOptions::default(), log, tx)? {
+        return Ok(());
+    }
+    if !enough_memory(env, tx, wake) {
         return Ok(());
     }
     // Start is for your own network: a port left open by a crash is closed.
@@ -860,6 +870,9 @@ fn go_public_job(env: &Env, log: &dyn Fn(&str), tx: &Sender<Message>, wake: &egu
             log("Going public was cancelled. Nothing was changed.");
             return Ok(());
         }
+    }
+    if !enough_memory(env, tx, wake) {
+        return Ok(());
     }
     let done = or_next_step(public::go(env, &plan, log), tx)?;
     let Some(report) = done else { return Ok(()) };

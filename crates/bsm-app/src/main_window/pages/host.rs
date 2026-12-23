@@ -1,7 +1,7 @@
 //! Host tab: first steps, players, map, server details, rotation, saved
 //! games and presets.
 
-use super::Picker;
+use super::{server_name, Picker};
 use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
@@ -232,7 +232,21 @@ impl App {
             ui.horizontal(|ui| {
                 let port = egui::DragValue::new(&mut self.settings.port).range(1024..=65535).speed(1);
                 named(ui.add(port), "UDP port");
-                muted_beside(ui, "If another program has it, the server takes the next free one.");
+                let this = bsm_core::servers::current();
+                let port = self.settings.port;
+                let others = || self.servers.iter().filter(|server| server.name != this);
+                if let Some(other) = others().find(|other| other.port == port) {
+                    let free = (port..=u16::MAX).find(|port| others().all(|other| other.port != *port));
+                    let text = format!("\"{}\" has this port, too.", server_name(other));
+                    ui.label(RichText::new(text).color(WARN));
+                    if let Some(free) =
+                        free.filter(|free| button(ui, icons::SWAP, &format!("Use {free}")).clicked())
+                    {
+                        self.settings.port = free;
+                    }
+                } else {
+                    muted_beside(ui, "If another program has it, the server takes the next free one.");
+                }
             });
             ui.end_row();
         });

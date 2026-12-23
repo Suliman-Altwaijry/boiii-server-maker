@@ -42,8 +42,7 @@ pub fn client_arguments(client_port: u16) -> String {
 /// server of this PC, running or not.
 pub fn pick_client_port(server_port: u16, taken: &[u16]) -> Result<u16> {
     let start = if server_port == u16::MAX { 27018 } else { server_port + 1 };
-    (start.max(1024)..=u16::MAX)
-        .find(|p| *p != server_port && !taken.contains(p) && net::port_free(*p))
+    net::next_free_port(start, &[taken, &[server_port]].concat())
         .ok_or_else(|| Error::Other("No free UDP port was found for the game.".into()))
 }
 
@@ -83,7 +82,7 @@ pub fn prepare(env: &Env, install_client: bool, log: &dyn Fn(&str)) -> Result<Pl
 
     let status = server::status(env);
     let server_port = status.port;
-    let client_port = pick_client_port(server_port, &crate::servers::ports(&env.data_dir))?;
+    let client_port = pick_client_port(server_port, &crate::servers::ports_of_others(&env.data_dir))?;
     let connect = net::connect_command("127.0.0.1", server_port, &server::live::met(env).password);
     Ok(Plan { exe, game_dir, client_port, server_port, connect })
 }

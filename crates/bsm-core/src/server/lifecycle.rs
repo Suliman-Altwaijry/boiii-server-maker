@@ -704,10 +704,19 @@ pub(super) fn use_free_port(env: &Env, log: &dyn Fn(&str)) -> Result<Env> {
     while !net::port_free(wanted) && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(200));
     }
+    let anothers = servers::whose_port(&env.data_dir, wanted);
     if net::port_free(wanted) {
+        if let Some(other) = anothers {
+            log(&format!(
+                "Port {wanted} is the one of {other}, too. If both are to run, give one of them another port: \
+                 whoever starts second has to move, and its invite changes."
+            ));
+        }
         return Ok(env);
     }
-    let by = net::port_user(wanted).map(|program| format!(" by {program}")).unwrap_or_default();
+    let user = net::port_user(wanted);
+    let user = anothers.filter(|_| user.as_ref().is_none_or(|program| program == CLIENT_EXE)).or(user);
+    let by = user.map(|user| format!(" by {user}")).unwrap_or_default();
     let taken = format!("UDP port {wanted} is already in use on this PC{by}");
     if let Some(what) = env.settings.leads_to_the_port() {
         return Err(Error::Other(format!(
@@ -715,7 +724,7 @@ pub(super) fn use_free_port(env: &Env, log: &dyn Fn(&str)) -> Result<Env> {
              opened after that: it takes another port."
         )));
     }
-    let free = net::next_free_port(wanted.saturating_add(1))
+    let free = net::next_free_port(wanted.saturating_add(1), &servers::ports_of_others(&env.data_dir))
         .ok_or_else(|| Error::Other(format!("{taken}, and no other port is free.")))?;
     log(&format!("{taken}: the server uses {free} from now on. It is in the invite."));
     env.settings.port = free;
@@ -746,6 +755,9 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
     }
     note_client(env);
     let env = &use_free_port(env, log)?;
+    if let Some(little) = servers::too_little_memory(env) {
+        log(&little);
+    }
     // Map, mod and menu options may have changed since setup.
     let sel = prepare_content(env, log)?;
     // A damaged map file makes the server sit at "loading" for ever; say so instead.
