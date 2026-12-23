@@ -542,7 +542,8 @@ pub fn extract_zip<R: Read + Seek>(reader: R, dest: &Path) -> Result<Vec<PathBuf
     for i in 0..archive.len() {
         let mut file = archive.by_index(i).map_err(|e| Error::Other(format!("zip entry {i}: {e}")))?;
         let Some(rel) = file.enclosed_name() else {
-            return Err(Error::Other(format!("zip entry with unsafe path refused: {}", file.name())));
+            let name = file.name().unwrap_or_default();
+            return Err(Error::Other(format!("zip entry with unsafe path refused: {name}")));
         };
         let out = dest.join(&rel);
         if file.is_dir() {

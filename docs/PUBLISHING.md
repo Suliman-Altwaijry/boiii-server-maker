@@ -36,7 +36,7 @@
    git push origin v0.52.0
    ```
 
-   The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip, their SHA-256 checksums, and the changes from `CHANGELOG.md`. It stops if the tag and `Cargo.toml` disagree, or if the changelog has nothing about this version.
+   The **Release draft** workflow tests and builds everything again and prepares a draft release with the installer, the portable zip, their SHA-256 checksums, and the changes from `CHANGELOG.md`. It stops if the tag and `Cargo.toml` disagree, if the changelog has nothing about this version, or if a package in the programs has a known security hole (`cargo xtask audit`).
 4. Open the draft on GitHub, read it through, add known limitations, and press **Publish release**.
 
 Once the release is public, the app tells everybody with an older version about it, within a day. It asks for the newest release of the `repository` in `Cargo.toml`: change that line if the project moves. Drafts and pre-releases are not announced.

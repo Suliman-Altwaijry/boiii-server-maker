@@ -107,6 +107,7 @@
 
 **Safer**
 
+- **No packages with known security holes.** Three packages from others that this program is built with had some, in parts that it does not use. They are replaced by newer versions, and from now on a release is stopped when a package in it has a known hole (`cargo xtask audit`).
 - **Only a public server is in BOIII's server list.** Before, every server was announced there from its start on, also one for your home network or behind a tunnel, together with your internet address. Now "Go public" announces it, right after the port is open, and "Close to the internet" ends that. The switch "Show in BOIII's server list" on the Friends page (`--listed off`) keeps a public server out of it. If you opened the port in your router by hand, see the next point.
 - **"I opened the port myself"** (Friends page, `--forwarded on`) is for a router without UPnP or NAT-PMP. Many routers do not let a PC try its own public address, so "Go public" could not see a port that you had forwarded, and said that the server was not public. With the switch on it asks the router nothing, gives you the invite, and follows your public address when the provider changes it.
 - **"Close to the internet" says what is still open:** a port that you opened in the router yourself, a tunnel, or a port that the router did not close. Before, it said that the server was closed.
