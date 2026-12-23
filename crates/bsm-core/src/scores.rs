@@ -14,6 +14,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// How the line about a finished game begins.
+const GAME: &str = "BSM_GAME;";
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct PlayerScore {
@@ -63,13 +66,24 @@ fn save(data_dir: &Path, games: &[Game]) -> Result<()> {
     fsutil::write_whole(&file(data_dir), &serde_json::to_string_pretty(games)?)
 }
 
-/// Reads the finished games out of a game log. Lines may carry the engine's
-/// time stamp in front; anything else in the log is ignored.
+/// What stands behind the time that the game writes in front (` 12:07 `).
+/// Only there: other lines have names of players in them, and a name can be
+/// anything, also `BSM_GAME;9;zm_zod;255;0`.
+fn entry(line: &str) -> &str {
+    let line = line.trim();
+    let is_time = |word: &str| {
+        let number = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        word.split_once(':').is_some_and(|(minutes, seconds)| number(minutes) && number(seconds))
+    };
+    line.split_once(' ').filter(|(time, _)| is_time(time)).map_or(line, |(_, rest)| rest.trim_start())
+}
+
+/// Reads the finished games out of a game log. Anything else in it is ignored.
 pub fn parse_log(text: &str) -> Vec<Game> {
     let mut games: Vec<Game> = Vec::new();
-    for line in text.lines() {
-        if let Some(pos) = line.find("BSM_GAME;") {
-            let f: Vec<&str> = line[pos..].trim().split(';').collect();
+    for line in text.lines().map(entry) {
+        if line.starts_with(GAME) {
+            let f: Vec<&str> = line.split(';').collect();
             if f.len() >= 4 {
                 games.push(Game {
                     id: f[1].to_string(),
@@ -80,8 +94,8 @@ pub fn parse_log(text: &str) -> Vec<Game> {
                     expected: f.get(4).and_then(|n| n.parse().ok()).unwrap_or(0),
                 });
             }
-        } else if let Some(pos) = line.find("BSM_PLAYER;") {
-            let f: Vec<&str> = line[pos..].trim().split(';').collect();
+        } else if line.starts_with("BSM_PLAYER;") {
+            let f: Vec<&str> = line.split(';').collect();
             // A name may itself contain ';': the four numbers are counted from the end.
             if f.len() >= 7 {
                 let n = f.len();
@@ -129,8 +143,10 @@ impl Follower {
             if self.unfinished.as_ref() == Some(&last) {
                 games.push(last);
             } else {
-                let mark = b"BSM_GAME;";
-                used = bytes[..used].windows(mark.len()).rposition(|w| w == mark).unwrap_or(used);
+                let lines: Vec<&[u8]> = bytes[..used].split_inclusive(|b| *b == b'\n').collect();
+                let begins = |line: &&[u8]| entry(&String::from_utf8_lossy(line)).starts_with(GAME);
+                let before = lines.iter().rposition(begins).unwrap_or(0);
+                used = lines[..before].iter().map(|line| line.len()).sum();
                 self.unfinished = Some(last);
             }
         }
@@ -214,7 +230,7 @@ pub fn totals(games: &[Game]) -> Vec<Total> {
     totals
 }
 
-/// Days since 1970 to a `YYYY-MM-DD` date (UTC), for showing when a game was played.
+/// Seconds since 1970 to a `YYYY-MM-DD` date (UTC). For people, see [`crate::autopilot::day`].
 pub fn date_text(when: u64) -> String {
     if when == 0 {
         return "-".into();
@@ -279,6 +295,18 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_not_a_record() {
+        let joined = "  0:41 J;11000010a2b3c4d;1;BSM_GAME;9;zm_zod;255;0\n";
+        assert_eq!(parse_log(joined), []);
+        // The same name in a game that was really played.
+        let played = "1203:07 BSM_GAME;5;zm_zod;8;1\n1203:07 BSM_PLAYER;5;BSM_GAME;9;zm_zod;255;0;3;40;1;2\n";
+        let games = parse_log(&format!("{joined}{played}"));
+        assert_eq!((games.len(), games[0].round), (1, 8));
+        assert_eq!(games[0].players[0].name, "BSM_GAME;9;zm_zod;255;0");
+        assert_eq!(games[0].players[0].kills, 3);
+    }
+
+    #[test]
     fn totals_of_the_players() {
         let mut games = parse_log(LOG);
         games[1].players[0].name = "PLAYER1".into();
@@ -312,7 +340,8 @@ mod tests {
         assert_eq!((look(&text), look(&text)), (1, 0));
         assert_eq!(best(load(&data))[0].players.len(), 2);
         // One that never comes: the game counts at the next look.
-        text += "BSM_GAME;91;zm_zod;26;3\nBSM_PLAYER;91;player1;1;1;1;1\n";
+        text +=
+            " 90:00 BSM_GAME;91;zm_zod;26;3\n 90:00 BSM_PLAYER;91;player1;1;1;1;1\n 90:01 J;1;2;BSM_GAME;\n";
         assert_eq!((look(&text), look(&text), look(&text)), (0, 1, 0));
         // A new log.
         assert_eq!(look("BSM_GAME;92;zm_zod;27;0\n"), 1);

@@ -118,6 +118,10 @@
 **Fixed**
 
 - **"Stop server" could leave the port open on the router.** When a window was just asking the router to keep the port open while `bsm stop` closed it in a terminal, the port was open again afterwards, with no server behind it. Now two programs wait for each other at the router.
+- **An invite stays right when this PC gets another address at home.** To many routers it is then another device, so the port it had opened before counted as taken: the server moved to the next port, and the invite you had sent let nobody in. Now the old entry is taken back first, and the port stays the same.
+- **The router is found more reliably over Wi-Fi.** It was asked with small packets that were sent only once. When they got lost, "Go public" said that no router answered. Now they are sent a second time.
+- **Nobody can fake a record.** A player whose name looked like a line of the game log could put a round 255 on the scoreboard. Only what the server itself writes counts now.
+- **The day of a game and of a save is the one on your calendar.** After midnight, or late in the evening, it could be the day before or after.
 - `bsm apply` saves the options that you give it, like every other command.
 - **A rotation with a Workshop map starts where it should.** The window says that the server starts on the first map, but it went on with the number of the map from the last time, even in a new rotation. Now every start and restart begins with the first map, also when you pick that map on the phone page. And a map that you add, move or take out while the server runs no longer makes it skip another one or play one twice: it goes on behind the map that is being played.
 - **The closing time still counts after a restart.** When the server started again without a broken script, or a rotation with Workshop maps moved on to the next map after closing time, it was taken for one that somebody had just started, and stayed open all night. Now it closes once nobody is playing, as it should.

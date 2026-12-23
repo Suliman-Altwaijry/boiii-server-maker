@@ -39,6 +39,9 @@ pub struct Mapping {
     /// How the router was asked.
     #[serde(default)]
     pub way: Way,
+    /// The address of this PC at home that it leads to.
+    #[serde(default)]
+    pub to: Option<Ipv4Addr>,
 }
 
 impl Mapping {
@@ -667,15 +670,24 @@ fn open_router(
     };
     let local_ip = Some(router.local_ip());
     let mut saved = load(env);
-    let before = saved.open.take().and_then(|o| o.mapping);
-    let first = before.as_ref().filter(|m| m.still_ours(now())).map_or(port, |m| m.external);
+    let before = saved.open.take().and_then(|o| Some((o.mapping?, o.port)));
+    let before = before.filter(|(mapping, _)| mapping.still_ours(now()));
+    let first = before.as_ref().map_or(port, |(mapping, _)| mapping.external);
+    if let Some((mapping, led_to)) = &before {
+        forget_old_address(&router, mapping, *led_to);
+    }
     let natpmp = || Router::find_by(Way::NatPmp);
     let (router, opened) = open_with(router, natpmp, port, first);
     match opened {
         Ok(open) => {
             log(&format!("The router sends UDP port {} to this PC.", open.external));
-            let mapping =
-                Mapping { external: open.external, opened_at: now(), lease: open.lease, way: router.way() };
+            let mapping = Mapping {
+                external: open.external,
+                opened_at: now(),
+                lease: open.lease,
+                way: router.way(),
+                to: Some(router.local_ip()),
+            };
             let outside = router.outside_address();
             let address = format!("{}:{}", outside.unwrap_or(Ipv4Addr::UNSPECIFIED), open.external);
             saved.open = Some(Opening { address, port, mapping: Some(mapping.clone()), vpn: false });
@@ -766,6 +778,15 @@ fn moved_to(open: &Opening, port: u16, public_ip: impl FnOnce() -> Option<Ipv4Ad
     (now != *open).then_some(now)
 }
 
+/// To the router, this PC with a new address at home is another device: the
+/// port would count as taken, the server would move to the next one, and every
+/// invite would be wrong. A router that does not allow it closes the port later.
+fn forget_old_address(router: &Router, mapping: &Mapping, port: u16) {
+    if mapping.to.is_some_and(|to| to != router.local_ip()) {
+        let _ = router.close(mapping.external, port);
+    }
+}
+
 fn renew(
     router: &Router,
     open: &Opening,
@@ -774,8 +795,12 @@ fn renew(
     now: u64,
 ) -> std::result::Result<Opening, String> {
     let moved = port != open.port;
-    if moved && mapping.still_ours(now) {
-        router.close(mapping.external, open.port)?;
+    if mapping.still_ours(now) {
+        if moved {
+            router.close(mapping.external, open.port)?;
+        } else {
+            forget_old_address(router, mapping, open.port);
+        }
     }
     let got = router.open(port, if moved { port } else { mapping.external })?;
     let before = open.address.split(':').next().unwrap_or_default().to_string();
@@ -792,6 +817,7 @@ fn renew(
             opened_at: now,
             lease: got.lease,
             way: router.way(),
+            to: Some(router.local_ip()),
         }),
         vpn: open.vpn,
     })
@@ -998,7 +1024,7 @@ mod tests {
         assert!(still_open(Some(&own)).unwrap().contains("in your router yourself is STILL OPEN"));
         let tunnel = Opening { address: "x.joinmc.link:1".into(), ..own.clone() };
         assert!(still_open(Some(&tunnel)).unwrap().contains("tunnel is STILL OPEN"));
-        let mapping = Mapping { external: 27017, opened_at: 1, lease: 0, way: Way::Upnp };
+        let mapping = Mapping { external: 27017, opened_at: 1, lease: 0, way: Way::Upnp, to: None };
         assert_eq!(still_open(Some(&Opening { mapping: Some(mapping), ..own })), None);
 
         // The provider gave the router another address.
@@ -1087,7 +1113,8 @@ mod tests {
 
     #[test]
     fn a_dropped_port_is_not_taken_from_someone_else() {
-        let week = Mapping { external: 27017, opened_at: 1000, lease: LEASE_SECONDS, way: Way::Upnp };
+        let week =
+            Mapping { external: 27017, opened_at: 1000, lease: LEASE_SECONDS, way: Way::Upnp, to: None };
         assert!(week.still_ours(1000 + u64::from(LEASE_SECONDS) - 1));
         assert!(!week.still_ours(1000 + u64::from(LEASE_SECONDS)));
         assert!(Mapping { lease: 0, ..week }.still_ours(u64::MAX));
@@ -1097,7 +1124,7 @@ mod tests {
     fn renewing_follows_the_server_port_and_the_address() {
         let fake = FakeRouter::start(Behaviour { outside: PUBLIC.to_string(), ..Default::default() });
         let router = fake.find();
-        let mapping = Mapping { external: 27019, opened_at: 0, lease: 0, way: Way::Upnp };
+        let mapping = Mapping { external: 27019, opened_at: 0, lease: 0, way: Way::Upnp, to: None };
         let open = Opening {
             address: "9.9.9.9:27019".into(),
             port: 27017,
@@ -1117,6 +1144,32 @@ mod tests {
         assert_eq!((moved.address.as_str(), moved.port), ("51.235.8.110:27030", 27030));
         let ports: Vec<u16> = fake.mappings.lock().unwrap().keys().copied().collect();
         assert_eq!(ports, [27030], "the old port is closed");
+    }
+
+    #[test]
+    fn a_new_address_at_home_keeps_the_port() {
+        let fake = FakeRouter::start(Behaviour { outside: PUBLIC.to_string(), ..Default::default() });
+        let router = fake.find();
+        let before = |to: Option<Ipv4Addr>| {
+            // The router still sends the players to the address that this PC had.
+            let there = ("192.168.1.5".to_string(), 27017, 0);
+            *fake.mappings.lock().unwrap() = [(27017, there)].into();
+            let mapping = Mapping { external: 27017, opened_at: 0, lease: 0, way: Way::Upnp, to };
+            let address = format!("{PUBLIC}:27017");
+            Opening { address, port: 27017, mapping: Some(mapping), vpn: false }
+        };
+        let open = before(Some(Ipv4Addr::new(192, 168, 1, 5)));
+        let renewed = renew(&router, &open, open.mapping.as_ref().unwrap(), 27017, 500).unwrap();
+        assert_eq!(renewed.address, open.address, "the invites are still right");
+        assert_eq!(renewed.mapping.unwrap().to, Some(router.local_ip()));
+        let to: Vec<_> = fake.mappings.lock().unwrap().iter().map(|(port, m)| (*port, m.0.clone())).collect();
+        assert_eq!(to, [(27017, "127.0.0.1".to_string())]);
+
+        // An entry that does not lead to an old address of this PC is another device's.
+        let open = before(Some(router.local_ip()));
+        let renewed = renew(&router, &open, open.mapping.as_ref().unwrap(), 27017, 500).unwrap();
+        assert_eq!(renewed.address, format!("{PUBLIC}:27018"));
+        assert_eq!(fake.mappings.lock().unwrap()[&27017].0, "192.168.1.5");
     }
 
     #[test]
@@ -1181,7 +1234,8 @@ mod tests {
             ("100.72.1.9:27017", false),
             ("192.168.0.2:27017", false),
         ] {
-            let mapping = Some(Mapping { external: 27017, opened_at: now(), lease: 0, way: Way::Upnp });
+            let mapping =
+                Some(Mapping { external: 27017, opened_at: now(), lease: 0, way: Way::Upnp, to: None });
             let open = Some(Opening { address: address.into(), port: 27017, mapping, vpn: false });
             store(&env, &Saved { agreed: true, open: open.clone(), ..Saved::default() }).unwrap();
             assert_eq!(current(&env).is_some(), shown, "{address}");

@@ -10,10 +10,14 @@ use igd_next::PortMappingProtocol::UDP;
 use igd_next::{AddPortError, Gateway, RemovePortError, SearchOptions};
 use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 /// Routers may take up to three seconds to answer a search.
 const SEARCH_TIME: Duration = Duration::from_secs(4);
+/// A search is one small packet to everybody at home, and those get lost
+/// easily, above all over Wi-Fi. So it is sent again after this time.
+const AGAIN_AFTER: Duration = Duration::from_secs(1);
 /// How the entry is named in the router's own list.
 const DESCRIPTION: &str = "Boiii Server Maker";
 /// The router forgets the port after a week, in case nobody presses Stop.
@@ -123,6 +127,23 @@ impl Router {
     }
 
     fn find_from(local_ip: Ipv4Addr, target: Option<SocketAddr>, time: Duration) -> Option<Router> {
+        let (tx, rx) = channel();
+        for after in [Duration::ZERO, AGAIN_AFTER] {
+            let Some(left) = time.checked_sub(after).filter(|left| !left.is_zero()) else { break };
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(after);
+                // Nobody waits any more once the first search has found it.
+                if tx.send(None).is_ok() {
+                    let _ = tx.send(Router::search(local_ip, target, left));
+                }
+            });
+        }
+        drop(tx);
+        rx.into_iter().flatten().next()
+    }
+
+    fn search(local_ip: Ipv4Addr, target: Option<SocketAddr>, time: Duration) -> Option<Router> {
         let mut options = SearchOptions::default();
         options.bind_addr = (local_ip, 0).into();
         options.timeout = Some(time);
@@ -239,6 +260,8 @@ pub(crate) mod fake {
         pub taken: Vec<u16>,
         /// Refuses every request with this UPnP error code.
         pub refuse: Option<u16>,
+        /// So many packets of a search get lost first.
+        pub lose: usize,
     }
 
     /// External port -> (address, port, lease) of the mappings it has.
@@ -326,7 +349,12 @@ pub(crate) mod fake {
                 return fault(725);
             }
             let port = tag(request, "NewInternalPort").parse().unwrap();
-            mappings.lock().unwrap().insert(external, (tag(request, "NewInternalClient"), port, lease));
+            let client = tag(request, "NewInternalClient");
+            let mut mappings = mappings.lock().unwrap();
+            if mappings.get(&external).is_some_and(|(there, ..)| *there != client) {
+                return fault(718);
+            }
+            mappings.insert(external, (client, port, lease));
             return reply("AddPortMapping", "");
         }
         match mappings.lock().unwrap().remove(&external) {
@@ -364,10 +392,14 @@ pub(crate) mod fake {
             let http = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
             let http_port = http.local_addr().unwrap().port();
             let ssdp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-            let search = ssdp.local_addr().unwrap();
+            let (search, lose) = (ssdp.local_addr().unwrap(), how.lose);
             std::thread::spawn(move || {
                 let mut buf = [0u8; 2048];
-                while let Ok((_, from)) = ssdp.recv_from(&mut buf) {
+                for number in 0.. {
+                    let Ok((_, from)) = ssdp.recv_from(&mut buf) else { break };
+                    if number < lose {
+                        continue;
+                    }
                     let reply = format!("HTTP/1.1 200 OK\r\nST: {SERVICE}\r\nLOCATION: http://127.0.0.1:{http_port}/desc.xml\r\n\r\n");
                     let _ = ssdp.send_to(reply.as_bytes(), from);
                 }
@@ -436,6 +468,13 @@ mod tests {
         let strict = FakeRouter::start(Behaviour { refuse: Some(606), ..Default::default() });
         assert!(strict.find().open(27017, 27017).is_err());
         assert!(strict.mappings.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_search_that_gets_lost_is_sent_again() {
+        // One search has a packet for each of the three names a router can have.
+        let far = FakeRouter::start(Behaviour { outside: "8.8.8.8".into(), lose: 3, ..Default::default() });
+        assert_eq!(far.find().outside_address(), Some(Ipv4Addr::new(8, 8, 8, 8)));
     }
 
     #[test]

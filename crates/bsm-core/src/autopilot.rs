@@ -143,6 +143,14 @@ pub fn stamp() -> String {
     format!("{} {}", date(now, clock_offset), time_of_day(now, clock_offset))
 }
 
+/// The day of that time on this PC's calendar, as `2026-12-22`.
+pub fn day(when: u64) -> String {
+    if when == 0 {
+        return "-".into();
+    }
+    date(when, clock_offset)
+}
+
 /// When that was, for a sentence: `at 21:07`, `yesterday at 21:07` or
 /// `on 2026-12-20 at 21:07`.
 pub fn moment(when: u64) -> String {

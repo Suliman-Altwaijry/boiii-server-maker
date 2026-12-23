@@ -1138,7 +1138,7 @@ fn run() -> Result<i32, Error> {
                     i + 1,
                     g.round,
                     g.map,
-                    bsm_core::scores::date_text(g.when)
+                    bsm_core::autopilot::day(g.when)
                 );
                 for p in &g.players {
                     println!(

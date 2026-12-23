@@ -3,6 +3,7 @@
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
+use bsm_core::autopilot;
 use bsm_core::scores::{self, Game};
 use eframe::egui::{self, Color32, RichText};
 
@@ -145,7 +146,7 @@ impl App {
                 ui.label(RichText::new(format!("Round {}", game.round)).size(18.0).strong());
                 ui.label(RichText::new(self.discovery.map_title(&game.map)).size(15.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    muted(ui, &scores::date_text(game.when));
+                    muted(ui, &autopilot::day(game.when));
                 });
             });
             let grid = egui::Grid::new(("game", rank)).num_columns(5).spacing([22.0, 3.0]);

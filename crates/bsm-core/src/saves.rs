@@ -154,7 +154,7 @@ pub fn age_text(when: u64) -> String {
         0..=59 => "just now".into(),
         60..=3599 => format!("{} min ago", s / 60),
         3600..=86_399 => format!("{} h ago", s / 3600),
-        _ => crate::scores::date_text(when),
+        _ => crate::autopilot::day(when),
     }
 }
 
