@@ -14,7 +14,7 @@ use bsm_core::settings::Settings;
 use bsm_core::{
     automation, autostart, changes, content, crash, discord, hours, left_out, net, netcheck, newer, paths,
     phone, public, rcon, reached, rules, saves, scores, script_mods, sent_invite, server_log, steamcmd,
-    trusted, update, visits, Error,
+    trusted, tunnel, update, visits, Error,
 };
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -413,6 +413,9 @@ fn print_status(env: &Env) -> State {
         if let Some(old) = sent_invite::outdated_at_home(env, st.port, &net::addresses()) {
             println!("Note: the last invite for your home had {old}. Send friends the new one: bsm join");
         }
+    }
+    if let Some(found) = tunnel::known(env).filter(|_| st.state != State::Stopped) {
+        println!("{}", found.describe(st.port));
     }
     if st.state != State::Stopped && sent_invite::has_old_password(env) {
         println!("Note: the last invite had another password. Send friends the new one: bsm join");
@@ -1193,7 +1196,17 @@ fn run() -> Result<i32, Error> {
                 println!("Note: the Windows Firewall keeps everybody else out, also friends in your home. (bsm firewall)\n");
             }
             let needed = env.content().needed_by_players(&met);
-            println!("{}", joining::text(&joining::obstacles(&met, port, reach, &needed)));
+            // A tunnel is tried now; who came in over the internet is known.
+            let tunnel = tunnel::check(&env, &status).and_then(|_| tunnel::known(&env));
+            let tunnel = tunnel.map(|found| (found.works(), found.describe(port)));
+            if let Some((false, why)) = &tunnel {
+                println!("Note: {why}\n");
+            }
+            let open = public::current(&env);
+            let reached = open.and_then(|open| reached::last(&env.data_dir, &open)).map(reached::proof);
+            let proof = tunnel.filter(|(works, _)| *works).map(|(_, text)| text).or(reached);
+            let obstacles = joining::obstacles(&met, port, reach, proof.as_deref(), &needed);
+            println!("{}", joining::text(&obstacles));
             Ok(0)
         }
         "fetch-server" => {

@@ -84,7 +84,8 @@ If it says the server is not open to the internet yet:
   there by hand, switch on "I opened the port myself" (Friends page) and
   press "Go public" again.
 - "Your provider shares one address" (common on 4G/5G): no program can open
-  a port then. Use a free UDP tunnel such as playit.gg (Friends page), or
+  a port then. Use a free UDP tunnel such as playit.gg (Friends page; you
+  are told when it does not lead to the server), or
   Radmin VPN, Hamachi or ZeroTier with friends you know: with one of them
   running, the invite has your address there.
 

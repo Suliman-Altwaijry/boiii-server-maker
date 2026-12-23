@@ -19,6 +19,7 @@ use crate::next_step::files_at_hand;
 use crate::router::{self, is_internet_address, OpenPort, Router, Way};
 use crate::server::{self, Env, SetupOptions, State, Status};
 use crate::settings::Settings;
+use crate::tunnel;
 use crate::{reached, sent_invite};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -534,11 +535,27 @@ fn open_up(env: &Env, plan: &Plan, log: &dyn Fn(&str)) -> Result<Report> {
         store(&env, &saved)?;
         let status = load_map(&env, &mut findings, log)?;
         findings.extend(cut_off(&env, status.port));
-        findings.push((
-            Level::Info,
-            format!("Players use your tunnel address {tunnel}. Keep the tunnel program running, pointing to 127.0.0.1:{port}."),
-        ));
-        return Ok(Report { port, address: Some(tunnel.clone()), confirmed: false, findings });
+        if status.state == State::Running {
+            log("Trying the tunnel...");
+        }
+        let answer = tunnel::check(&env, &status);
+        let why = answer.and_then(|answer| answer.why(tunnel, status.port));
+        let address = why.is_none().then(|| tunnel.clone());
+        findings.insert(
+            0,
+            match (why, answer) {
+                (Some(why), _) => (
+                    Level::Warn,
+                    format!("{why} Nothing else is needed here: this program goes on trying, and says when it works."),
+                ),
+                (None, Some(_)) => (Level::Good, "The server answers at your tunnel address.".into()),
+                (None, None) => (
+                    Level::Info,
+                    format!("Players use your tunnel address {tunnel}. Keep the tunnel program running, pointing to 127.0.0.1:{port}."),
+                ),
+            },
+        );
+        return Ok(Report { port, address, confirmed: answer.is_some(), findings });
     }
 
     // The map first: only then it is certain which port the server got.
@@ -726,7 +743,7 @@ fn open_with(
 
 /// Whether an answer from the public address came from this server. The port
 /// may lead to another PC at home that hosts a server too.
-fn same_server(here: &BTreeMap<String, String>, there: &BTreeMap<String, String>) -> bool {
+pub(crate) fn same_server(here: &BTreeMap<String, String>, there: &BTreeMap<String, String>) -> bool {
     ["hostname", "sv_maxclients"].iter().all(|key| here.get(*key) == there.get(*key))
 }
 

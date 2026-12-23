@@ -483,6 +483,16 @@ impl App {
         });
     }
 
+    /// The program of the tunnel is somebody else's, and can be closed.
+    fn tunnel_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let Some(found) = self.tunnel.as_ref().filter(|found| !found.works()) else { return };
+        notice(ui, icons::TUNNEL, &found.describe(self.server_port()), WARN, |ui| {
+            if button_if(ui, self.busy.is_none(), icons::SEARCH, "Try again").clicked() {
+                actions.push(Action::NetCheck);
+            }
+        });
+    }
+
     fn kept_out_notice(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let text = "The Windows Firewall keeps everybody else out of this server, also friends in your home.";
         notice(ui, icons::SHIELD, text, WARN, |ui| {
@@ -626,6 +636,7 @@ impl App {
             if self.kept_out {
                 self.kept_out_notice(ui, actions);
             }
+            self.tunnel_notice(ui, actions);
             if self.strangers {
                 self.strangers_notice(ui, actions);
             }

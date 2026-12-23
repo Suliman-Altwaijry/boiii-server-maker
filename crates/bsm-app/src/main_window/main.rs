@@ -46,9 +46,10 @@ use bsm_core::server::live::Running;
 use bsm_core::server::{self, Check, Mended, Seen, State, Status};
 use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
+use bsm_core::tunnel::Found;
 use bsm_core::visits::Visit;
 use bsm_core::{
-    autostart, content, crash, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
+    autostart, content, crash, install, net, paths, reached, sent_invite, tray, update, APP_TITLE, VERSION,
 };
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
@@ -267,6 +268,8 @@ struct App {
     old_invite: Option<String>,
     /// When somebody was last seen who came in over the internet.
     reached: Option<u64>,
+    /// Whether the server answers through the tunnel, if somebody looked lately.
+    tunnel: Option<Found>,
     /// The invite that friends have holds a password that was changed since.
     old_password: bool,
     /// Strangers can join and open the mod menu.
@@ -409,6 +412,7 @@ impl App {
             updated_from: update::has_come_from(&paths::data_dir()),
             old_invite: None,
             reached: None,
+            tunnel: None,
             old_password: false,
             strangers: false,
             kept_out: false,
@@ -508,6 +512,12 @@ impl App {
 
     fn reach(&self) -> Reach {
         Reach::of(&self.settings, self.running(), self.open_to_internet().is_some())
+    }
+
+    /// That the way to the server is open, if it is known.
+    fn proof(&self) -> Option<String> {
+        let tunnel = self.tunnel.as_ref().filter(|found| found.works());
+        tunnel.map(|found| found.describe(self.server_port())).or(self.reached.map(reached::proof))
     }
 
     /// Who cannot use that command.

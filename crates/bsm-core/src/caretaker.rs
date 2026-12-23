@@ -18,7 +18,9 @@ use crate::script_errors::{ScriptError, Watch};
 use crate::server::{self, Culprit, Env, How, RunInfo, State, Status};
 use crate::settings::Settings;
 use crate::visits::{Visit, Visits};
-use crate::{boiii_version, content, crash, departures, fsutil, net, proc, reached, room, trusted, vpn};
+use crate::{
+    boiii_version, content, crash, departures, fsutil, net, proc, reached, room, trusted, tunnel, vpn,
+};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -80,6 +82,7 @@ pub struct Caretaker {
     awake: bool,
     renewal: Renewal,
     vpn: vpn::Watch,
+    tunnel: tunnel::Watch,
     /// The last try to change whether BOIII's server list is told.
     list_tried: Option<Instant>,
     /// The same for who may open the mod menu.
@@ -187,6 +190,9 @@ impl Caretaker {
             return None;
         }
         self.keep_port_open(env, status, open, log);
+        if let Some(news) = self.tunnel.look(env, status, Instant::now()) {
+            log(&news);
+        }
         self.keep_the_list_right(env, status, log);
         self.keep_the_menu_right(env, status, log);
         self.look_for_strangers(env, status, log);

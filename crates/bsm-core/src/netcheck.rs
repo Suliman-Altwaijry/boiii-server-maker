@@ -4,6 +4,7 @@
 
 use crate::net::{self, Addr, AddrKind};
 use crate::server::Env;
+use crate::tunnel;
 use std::net::{Ipv4Addr, ToSocketAddrs, UdpSocket};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -240,6 +241,8 @@ pub struct Report {
     /// The switch for the server list.
     pub listed: bool,
     pub tunnel: Option<String>,
+    /// What came back from there. None if it could not be tried.
+    pub tunnel_answer: Option<tunnel::Answer>,
     /// Where players on the internet connect to, while the server is public.
     pub open: Option<String>,
     /// When somebody was last seen who came in from there.
@@ -256,6 +259,10 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
     let public_ip = public_ip(&env.data_dir.join("tmp"));
     log("Reading the Windows firewall rules for the server...");
     let firewall = firewall_for(&env.client_exe());
+    if env.settings.tunnel_address().is_some() {
+        log("Trying the tunnel...");
+    }
+    let tunnel_answer = tunnel::check(env, &status);
     let open = crate::public::current(env).filter(|_| status.state != crate::server::State::Stopped);
     let mut masters = Vec::new();
     let announced = crate::public::is_announced(env);
@@ -278,6 +285,7 @@ pub fn check(env: &Env, log: &dyn Fn(&str)) -> Report {
         masters,
         listed: env.settings.listed,
         tunnel: env.settings.tunnel_address().map(|s| s.to_string()),
+        tunnel_answer,
         reached: open.as_ref().and_then(|open| crate::reached::last(&env.data_dir, open)),
         open: open.map(|o| o.address),
     }
@@ -312,10 +320,18 @@ pub fn findings(r: &Report) -> Vec<(Level, String)> {
     }
 
     if let Some(t) = &r.tunnel {
-        out.push((
-            Level::Good,
-            format!("Invites use your tunnel address {t}. Keep the tunnel program running while you host."),
-        ));
+        out.push(match r.tunnel_answer.map(|answer| answer.why(t, r.server_port)) {
+            Some(None) => {
+                (Level::Good, format!("The server answers at your tunnel address {t}, so friends get in."))
+            }
+            Some(Some(why)) => (Level::Warn, why),
+            None => (
+                Level::Info,
+                format!(
+                    "Invites use your tunnel address {t}. Keep the tunnel program running while you host."
+                ),
+            ),
+        });
     }
     for a in &r.addresses {
         let AddrKind::Together(vpn) = a.kind else { continue };
@@ -490,6 +506,7 @@ mod tests {
             }],
             listed: true,
             tunnel: None,
+            tunnel_answer: None,
             open: None,
             reached: None,
         };
@@ -519,6 +536,10 @@ mod tests {
                 && text.contains("tunnel address x.joinmc.link:1")
         );
         assert!(!text.contains("carrier-grade"));
+        good.tunnel_answer = Some(tunnel::Answer::Works);
+        assert!(format(&good).contains("[ OK ] The server answers at your tunnel address x.joinmc.link:1"));
+        good.tunnel_answer = Some(tunnel::Answer::Silent);
+        assert!(format(&good).contains("does not answer at your tunnel address x.joinmc.link:1"));
 
         good.open = Some("51.235.8.110:27019".into());
         let text = format(&good);

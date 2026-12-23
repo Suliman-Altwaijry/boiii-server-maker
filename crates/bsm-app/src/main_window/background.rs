@@ -23,6 +23,7 @@ use bsm_core::server::{self, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::tray;
+use bsm_core::tunnel::{self, Found};
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
     antivirus, changes, crash, net, paths, proc, reached, room, saves, scores, script_mods, sent_invite,
@@ -54,6 +55,8 @@ pub enum Message {
     Public(Option<Opening>),
     /// When somebody was last seen who came in over the internet.
     Reached(Option<u64>),
+    /// Whether the server answers through the tunnel.
+    Tunnel(Option<Found>),
     /// Who is in the game, or why that cannot be told.
     Players(Players),
     /// Memory and age of the server process.
@@ -205,7 +208,7 @@ impl App {
         let mut last_mended = None;
         let mut last_file = None;
         let (mut last_damage, mut told_damage) = (None, None);
-        let (mut last_little, mut last_reached) = (None, None);
+        let (mut last_little, mut last_reached, mut last_tunnel) = (None, None, None);
         let mut last_phone = Reach::Off;
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
@@ -232,6 +235,11 @@ impl App {
             if reached != last_reached {
                 let _ = tx.send(Message::Reached(reached));
                 last_reached = reached;
+            }
+            let tunnel = tunnel::known(&env).filter(|_| status.state != server::State::Stopped);
+            if tunnel != last_tunnel {
+                let _ = tx.send(Message::Tunnel(tunnel.clone()));
+                last_tunnel = tunnel;
             }
             let old_invite = match &open {
                 Some(open) => sent_invite::outdated(&env, Some(open)),
@@ -597,6 +605,7 @@ impl App {
                 }
                 Message::Public(open) => self.public = open,
                 Message::Reached(when) => self.reached = when,
+                Message::Tunnel(found) => self.tunnel = found,
                 Message::OldInvite(address) => self.old_invite = address,
                 Message::OldPassword(old) => self.old_password = old,
                 Message::Strangers(strangers) => self.strangers = strangers,

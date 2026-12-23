@@ -43,11 +43,18 @@ pub struct Obstacle {
 }
 
 /// What can keep a friend out, the usual reasons first.
-pub fn obstacles(s: &Settings, port: u16, reach: Reach, needed: &Needed) -> Vec<Obstacle> {
+/// `proof` says that others get in, or that the server answers from outside.
+pub fn obstacles(
+    s: &Settings,
+    port: u16,
+    reach: Reach,
+    proof: Option<&str>,
+    needed: &Needed,
+) -> Vec<Obstacle> {
     let mut all = Vec::new();
     let mut add = |seen, help: String| all.push(Obstacle { seen, help });
 
-    add("\"No response\"", no_response(port, reach));
+    add("\"No response\"", no_response(port, reach, proof));
     add("Nothing: the console does not open", no_console(s, reach));
     add("\"Missing DLC map\" or \"Missing workshop/map dependencies\"", missing(needed));
     add(
@@ -92,8 +99,20 @@ fn no_console(s: &Settings, reach: Reach) -> String {
     help
 }
 
-fn no_response(port: u16, reach: Reach) -> String {
+fn no_response(port: u16, reach: Reach, proof: Option<&str>) -> String {
+    let proof = proof.filter(|_| matches!(reach, Reach::Internet | Reach::Tunnel));
     match reach {
+        Reach::Tunnel if proof.is_some() => format!(
+            "{} So the way to it is open, and it is something at this friend's: send them the invite again, \
+             and they restart BOIII before they try.",
+            proof.unwrap_or_default()
+        ),
+        Reach::Internet if proof.is_some() => format!(
+            "{} So the way to it is open, and it is something at this friend's: send them the invite again, \
+             because your internet address changes now and then, and they restart BOIII before they try. \
+             Somebody in your own home uses the address of this PC in your network instead.",
+            proof.unwrap_or_default()
+        ),
         Reach::Nowhere => "The server is not running. Start it, and they try again.".into(),
         Reach::Home => "Only your home network and a VPN reach this server now. For friends anywhere else, use \
                         \"Go public\" and send them the new invite. If it is somebody in your home, the Windows Firewall \
@@ -173,7 +192,7 @@ mod tests {
 
     fn help(s: &Settings, reach: Reach, seen: &str) -> Option<String> {
         let needed = content::needed(&[], &[], s);
-        obstacles(s, 27017, reach, &needed).into_iter().find(|o| o.seen.contains(seen)).map(|o| o.help)
+        obstacles(s, 27017, reach, None, &needed).into_iter().find(|o| o.seen.contains(seen)).map(|o| o.help)
     }
 
     #[test]
@@ -189,6 +208,15 @@ mod tests {
         s.use_playit = true;
         assert_eq!(Reach::of(&s, true, true), Reach::Tunnel, "the invite has the address of the tunnel");
         assert!(help(&s, Reach::Tunnel, "No response").unwrap().contains("UDP port 27017"));
+
+        // Once others get in, the server is not to blame.
+        let said = |reach| no_response(27017, reach, Some("Friends get in."));
+        for reach in [Reach::Internet, Reach::Tunnel] {
+            assert!(said(reach).starts_with("Friends get in. So the way to it is open"));
+        }
+        assert!(
+            !said(Reach::Home).contains("Friends get in.") && said(Reach::Nowhere).contains("not running")
+        );
     }
 
     #[test]

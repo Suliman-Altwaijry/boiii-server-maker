@@ -89,7 +89,12 @@ impl App {
             }
             return;
         };
-        icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        if self.tunnel.as_ref().is_some_and(|found| !found.works()) {
+            let text = format!("Your tunnel {} does not lead to the server", open.address);
+            icon_label(ui, icons::WARNING, &text, 15.0, WARN);
+        } else {
+            icon_label(ui, icons::DONE, &format!("Open to the internet at {}", open.address), 15.0, GOOD);
+        }
         match self.reached {
             Some(when) => {
                 icon_label(ui, icons::DONE, &reached::proof(when), 15.0, GOOD);
@@ -171,7 +176,8 @@ impl App {
         muted(ui, CANNOT_JOIN_HINT);
         ui.add_space(4.0);
         let needed = self.needed_by_players();
-        for obstacle in joining::obstacles(&self.met(), self.server_port(), self.reach(), &needed) {
+        let (proof, port) = (self.proof(), self.server_port());
+        for obstacle in joining::obstacles(&self.met(), port, self.reach(), proof.as_deref(), &needed) {
             let seen = RichText::new(obstacle.seen).size(14.5).color(INK);
             egui::CollapsingHeader::new(seen)
                 .id_salt(obstacle.seen)
@@ -202,6 +208,14 @@ impl App {
             "Use the tunnel address in invites",
             "Keep the tunnel program running while you host.",
         );
+        if let Some(found) = &self.tunnel {
+            let (icon, color) = if found.works() { (icons::DONE, GOOD) } else { (icons::WARNING, WARN) };
+            ui.horizontal_top(|ui| {
+                icon_label(ui, icon, "", 15.0, color);
+                let text = RichText::new(found.describe(self.server_port())).color(color).size(14.5);
+                ui.add(egui::Label::new(text).wrap());
+            });
+        }
         // A half-typed address is never used in invites.
         let valid = netcheck::normalize_tunnel(&self.settings.playit_address).is_some();
         self.settings.use_playit = use_tunnel && valid;
