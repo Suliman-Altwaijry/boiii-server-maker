@@ -8,6 +8,7 @@ pub struct RunInfo {
     pub created: u64,
     pub exe: PathBuf,
     pub port: u16,
+    /// The map that is played (see [`note_map`]).
     pub map: String,
     pub log: PathBuf,
     /// Password of the remote console. Empty: started by an older version.
@@ -534,6 +535,30 @@ pub(crate) fn note_mended(env: &Env, crashed: &RunInfo, frozen: bool) -> Result<
     }
 }
 
+/// Notes that the server has gone to another map, by its rotation or a vote.
+pub(crate) fn note_map(env: &Env, map: &str) -> Result<()> {
+    let _one = one_at_a_time(env);
+    match load_run(env).filter(|run| run.map != map && valid_map(map)) {
+        Some(run) => save_run(env, &RunInfo { map: map.into(), ..run }),
+        None => Ok(()),
+    }
+}
+
+/// The map to begin with after a crash on `map`: the same one, or when this is
+/// tried `again`, the one after it in the rotation. None: what the settings
+/// say, because it was changed there since the start.
+pub(super) fn map_after_crash(map: &str, again: bool, now: &Settings, started: &Settings) -> Option<String> {
+    let maps = now.at_start().play_list();
+    if !now.continue_save.is_empty() || maps != started.at_start().play_list() {
+        return None;
+    }
+    if !again {
+        return Some(map.into());
+    }
+    let at = maps.iter().position(|m| m == map)?;
+    Some(maps[(at + 1) % maps.len()].clone())
+}
+
 /// For when a mistake in a script or a crash ended the map, as seen in
 /// `status`: starts the server again without the part that brings this script.
 /// Returns false, and does nothing, if there is no such part or if it is left
@@ -604,6 +629,8 @@ fn restart_now(env: &Env, run: &RunInfo, again: bool, log: &dyn Fn(&str)) -> Res
         }
     }
     let mut env = env.clone();
+    env.first_map =
+        started_with(&env).and_then(|started| map_after_crash(&run.map, again, &env.settings, &started));
     if !again && env.settings.continue_save.is_empty() && !menu_is_out(&env) {
         if let Some(save) = autosave_of_this_game(&env) {
             env.settings.continue_save = save.slot;
@@ -767,7 +794,7 @@ pub(super) fn start_now(env: &Env, log: &dyn Fn(&str)) -> Result<RunInfo> {
         created: info.created,
         exe: exe.clone(),
         port,
-        map: env.settings.map.clone(),
+        map: sel.map.name.clone(),
         log: log_path,
         console_password,
         announced,

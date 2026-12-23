@@ -151,6 +151,12 @@ impl Caretaker {
             proc::keep_awake(awake);
             self.awake = awake;
         }
+        if let (State::Running, Some(run), Some(map)) = (status.state, &run, status.info.get("mapname")) {
+            if run.map != *map {
+                // Without the note, a crash would lead back to the first map.
+                let _ = server::note_map(env, map);
+            }
+        }
         if self.repair(env, status, open, run, log) {
             return None;
         }

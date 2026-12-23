@@ -360,6 +360,15 @@ pub fn prepare_content(env: &Env, log: &dyn Fn(&str)) -> Result<Selection> {
     for name in &sel.missing {
         log(&format!("The map {name} of the rotation is not on this PC any more, so it is left out."));
     }
+    if let Some(name) = env.first_map.as_deref().filter(|name| *name != sel.map.name && !tool_rotates(&sel)) {
+        // The players may have voted for a map that is in no rotation.
+        let official = |m: &&content::Item| m.kind == content::Kind::OfficialMap;
+        if !sel.begin_with(name) && official(&&sel.map) {
+            if let Some(map) = found.map(name).filter(official) {
+                (sel.map, sel.more) = (map.clone(), Vec::new());
+            }
+        }
+    }
     if !sel.more.is_empty() {
         log(&format!(
             "Rotation: {}",

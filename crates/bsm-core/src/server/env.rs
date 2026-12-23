@@ -16,6 +16,9 @@ pub struct Env {
     pub server_dir: PathBuf,
     /// Folder where BOIII itself keeps its files.
     pub boiii_dir: PathBuf,
+    /// After a crash: the map to begin with, instead of the first one of the
+    /// settings. The rotation goes on from there.
+    pub first_map: Option<String>,
 }
 
 impl Env {
@@ -33,7 +36,16 @@ impl Env {
         let steam_server_dir = steam::find_steam_server(&libraries);
         let server_dir = settings.server_dir.clone().unwrap_or_else(|| default_server_dir(&data_dir));
         let boiii_dir = crate::paths::boiii_data_dir();
-        Env { settings, data_dir, libraries, game_dir, steam_server_dir, server_dir, boiii_dir }
+        Env {
+            settings,
+            data_dir,
+            libraries,
+            game_dir,
+            steam_server_dir,
+            server_dir,
+            boiii_dir,
+            first_map: None,
+        }
     }
 
     pub fn client_exe(&self) -> PathBuf {

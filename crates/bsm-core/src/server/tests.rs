@@ -757,6 +757,63 @@ fn each_finished_game_is_reported_once_for_the_rotation() {
 }
 
 #[test]
+fn after_a_crash_the_same_map_comes_back() {
+    let began =
+        Settings { rotation: ["zm_zod", "zm_castle", "zm_moon"].map(String::from).to_vec(), ..plain() };
+    let next = |map, again, now: &Settings| lifecycle::map_after_crash(map, again, now, &began);
+    assert_eq!(next("zm_castle", false, &began).as_deref(), Some("zm_castle"));
+    assert_eq!(next("zm_castle", true, &began).as_deref(), Some("zm_moon"), "it may be the map that crashes");
+    assert_eq!(next("zm_moon", true, &began).as_deref(), Some("zm_zod"));
+    assert_eq!(next("zm_tomb", false, &began).as_deref(), Some("zm_tomb"), "the players voted for it");
+    assert_eq!(next("zm_tomb", true, &began), None);
+    // Somebody has chosen something else since the start.
+    let other = Settings { map: "zm_tomb".into(), rotation: Vec::new(), ..began.clone() };
+    assert_eq!(next("zm_castle", false, &other), None);
+    let saved = Settings { continue_save: "1".into(), ..began.clone() };
+    assert_eq!(next("zm_castle", false, &saved), None);
+
+    let f = fake(true, true, true);
+    for map in ["zm_castle", "zm_moon", "zm_tomb"] {
+        fs::write(f.game.join("zone").join(format!("{map}.ff")), b"ff").unwrap();
+    }
+    let config = |settings: &Settings, map: &str| {
+        let env = Env { first_map: Some(map.into()), ..env_of(&f, settings.clone()) };
+        run_setup(&env, no_download(), &|_| {}).unwrap();
+        fs::read_to_string(env.cfg_path()).unwrap()
+    };
+    let cfg = config(&began, "zm_castle");
+    assert!(
+        cfg.contains("sv_maprotation \"gametype zclassic map zm_castle map zm_moon map zm_zod\""),
+        "{cfg}"
+    );
+    assert!(cfg.contains("sv_maprotationcurrent \"gametype zclassic map zm_moon map zm_zod\""), "{cfg}");
+    let alone = Settings { rotation: Vec::new(), ..began };
+    assert!(config(&alone, "zm_tomb").contains("sv_maprotation \"gametype zclassic map zm_tomb\""));
+    assert!(config(&alone, "zm_gone").contains("sv_maprotation \"gametype zclassic map zm_zod\""));
+
+    // The note about the map.
+    let env = env_of(&f, alone);
+    let run = RunInfo {
+        pid: 0,
+        created: 1,
+        exe: env.client_exe(),
+        port: 27017,
+        map: "zm_zod".into(),
+        log: PathBuf::new(),
+        console_password: String::new(),
+        announced: false,
+        round: None,
+        mended: None,
+    };
+    lifecycle::note_map(&env, "zm_moon").unwrap();
+    assert!(load_run(&env).is_none(), "no server");
+    save_run(&env, &run).unwrap();
+    lifecycle::note_map(&env, "zm_moon").unwrap();
+    lifecycle::note_map(&env, "..\\x").unwrap();
+    assert_eq!(load_run(&env).unwrap(), RunInfo { map: "zm_moon".into(), ..run });
+}
+
+#[test]
 fn the_rotation_goes_on_where_the_players_want() {
     let tmp = tempfile::tempdir().unwrap();
     let settings = Settings { server_dir: Some(tmp.path().join("server")), ..plain() };

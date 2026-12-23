@@ -348,6 +348,16 @@ impl Selection {
         format!("gametype zclassic {}", maps.join(" "))
     }
 
+    /// Begins with this map, and goes on from there. False if it is not there.
+    pub fn begin_with(&mut self, name: &str) -> bool {
+        let mut all: Vec<Item> = self.all_maps().cloned().collect();
+        let Some(at) = all.iter().position(|m| m.name == name) else { return false };
+        all.rotate_left(at);
+        self.map = all.remove(0);
+        self.more = all;
+        true
+    }
+
     /// The maps still to come after the first one, in the same form. The
     /// server starts on the first map directly, so its rotation pointer has
     /// to begin at the second; otherwise the first map is played twice.
