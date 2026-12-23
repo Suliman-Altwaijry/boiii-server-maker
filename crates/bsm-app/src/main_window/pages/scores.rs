@@ -1,5 +1,6 @@
 //! Scores tab: the best finished games, and the players in all of them.
 
+use crate::actions::Action;
 use crate::theme::*;
 use crate::widgets::*;
 use crate::{icons, App};
@@ -29,7 +30,8 @@ const NO_GAMES_YET: &str = "No finished games yet. A game is recorded when it en
 const SHOWN_VISITS: usize = 30;
 const NO_VISITS_YET: &str =
     "Nobody yet. Whoever plays on your server is listed here, also while this window is closed.";
-const VISITS_HINT: &str = "The last 30 days. Only this PC keeps the list.";
+const VISITS_HINT: &str = "The last 30 days. Only this PC keeps the list. Somebody can be banned here \
+    after they have left, too.";
 
 fn medal(rank: usize) -> Color32 {
     match rank {
@@ -63,7 +65,7 @@ fn grouped(number: u64) -> String {
 }
 
 impl App {
-    pub(crate) fn scores_page(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn scores_page(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let shown = self.scores_shown;
         let mut picked = shown;
         let title = match shown {
@@ -82,7 +84,7 @@ impl App {
             },
             |ui| {
                 if shown == Scores::Visits {
-                    self.visits_table(ui);
+                    self.visits_table(ui, actions);
                     return;
                 }
                 switch_row(ui, &mut self.settings.scoreboard, "Record finished games", RECORD_HINT);
@@ -102,17 +104,18 @@ impl App {
         self.scores_shown = picked;
     }
 
-    fn visits_table(&self, ui: &mut egui::Ui) {
+    fn visits_table(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         if self.visits.is_empty() {
             muted(ui, NO_VISITS_YET);
             return;
         }
         muted(ui, VISITS_HINT);
         inset(ui, |ui| {
-            egui::Grid::new("visits").num_columns(2).spacing([24.0, 9.0]).show(ui, |ui| {
+            egui::Grid::new("visits").num_columns(3).spacing([24.0, 9.0]).show(ui, |ui| {
                 for visit in self.visits.iter().rev().take(SHOWN_VISITS) {
                     ui.label(RichText::new(&visit.name).strong());
                     muted(ui, &visit.when());
+                    self.ban_or_allow(ui, visit, actions);
                     ui.end_row();
                 }
             });

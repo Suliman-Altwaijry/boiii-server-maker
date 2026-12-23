@@ -23,7 +23,7 @@ use crate::server::live::{in_words, Running};
 use crate::server::{self, Env, State, Status};
 use crate::settings::{Preset, Settings};
 use crate::{autopilot, changes, crash, fsutil, lag, paths, presets};
-use crate::{public, tunnel};
+use crate::{public, trusted, tunnel, visits};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -55,6 +55,9 @@ const MOST_TOLD: usize = 6;
 
 /// Those who were banned last. The window shows all.
 const MOST_BANNED: usize = 100;
+
+/// Those who were here last.
+const MOST_GUESTS_SHOWN: usize = 15;
 
 /// Phones and browsers that are told apart.
 const MOST_GUESTS: usize = 64;
@@ -179,6 +182,10 @@ enum Wish {
     },
     Ban {
         slot: u8,
+        id: String,
+    },
+    /// Somebody who has left already.
+    BanGuest {
         id: String,
     },
     /// Somebody who was banned may join again.
@@ -417,6 +424,7 @@ impl Desk {
             Wish::Say { text } => done(server::console(&self.env()).and_then(|console| console.say(&text))),
             Wish::Kick { slot, id } => done(self.kick(slot, &id, false)),
             Wish::Ban { slot, id } => done(self.kick(slot, &id, true)),
+            Wish::BanGuest { id } => done(self.ban_guest(&id)),
             Wish::Unban { id } => done(self.unban(&id)),
             Wish::Rules => Ok(json!({ "rules": shown(&self.env().settings.rules) })),
             Wish::Rule { name, value } => self
@@ -508,6 +516,16 @@ impl Desk {
             .map(|p| json!({ "slot": p.slot, "id": p.id, "name": p.name, "ping": p.ping }))
             .collect();
         let banned = rcon::banned(&self.data_dir);
+        let known = |id: &str| {
+            let mut ids = banned.iter().map(|b| &b.id).chain(papers.view.players.iter().map(|p| &p.id));
+            ids.any(|other| trusted::is_same(other, id))
+        };
+        let visits = visits::list(&self.data_dir);
+        let gone = visits::guests(visits.iter()).into_iter().filter(|visit| !known(&visit.id));
+        let guests: Vec<Value> = gone
+            .take(MOST_GUESTS_SHOWN)
+            .map(|v| json!({ "id": v.id, "name": v.name, "when": v.when() }))
+            .collect();
         let banned = banned.iter().rev().take(MOST_BANNED);
         let banned: Vec<Value> = banned
             .map(|b| json!({ "id": b.id, "name": b.name, "when": autopilot::moment(b.when) }))
@@ -526,6 +544,7 @@ impl Desk {
             "map": title,
             "players": players,
             "banned": banned,
+            "guests": guests,
             "room": met.max_players,
             "rules": met.rules.summary().join(", "),
             // The server runs with other settings than those of now.
@@ -572,6 +591,16 @@ impl Desk {
         let mut papers = self.papers();
         papers.view.players.retain(|p| *p != player);
         papers.notes.push(format!("{BY_PHONE}: {} was {what}.", player.name));
+        Ok(())
+    }
+
+    fn ban_guest(&self, id: &str) -> Result<()> {
+        let mut papers = self.papers();
+        let visits = visits::list(&self.data_dir);
+        let guest = visits.iter().find(|visit| visit.id == id);
+        let guest = guest.ok_or_else(|| Error::other("Nobody remembers this player any more."))?;
+        rcon::ban_id(&self.data_dir, &guest.id, &guest.name)?;
+        papers.notes.push(format!("{BY_PHONE}: {} was banned.", guest.name));
         Ok(())
     }
 

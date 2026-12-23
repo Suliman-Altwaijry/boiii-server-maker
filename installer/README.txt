@@ -102,9 +102,11 @@ running game.
 
 Somebody misbehaves? While the server runs, the Host page lists the players:
 "Kick" removes one, "Ban" also removes them whenever they come back ("Allow
-again" undoes it). Below the list you can send a message to everybody in the
-game. Someone determined can return as a new player, so a password is the way
-to keep strangers out for good.
+again" undoes it). Somebody who has just left has a ban button there, too,
+and the Scores page has one for everybody of the last 30 days ("Who was
+here"). Below the list you can send a message to everybody in the game.
+Someone determined can return as a new player, so a password is the way to
+keep strangers out for good.
 
 The firewall rule stays after "Stop server". To remove it: Windows Security >
 Firewall > Advanced settings > Inbound Rules > "Boiii Server Maker".

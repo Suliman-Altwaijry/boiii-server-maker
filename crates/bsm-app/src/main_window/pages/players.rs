@@ -8,12 +8,15 @@ use crate::{icons, App};
 use bsm_core::caretaker::count_players;
 use bsm_core::rcon::{self, Player};
 use bsm_core::trusted::{self, Trusted};
+use bsm_core::visits::Visit;
 use bsm_core::{autopilot, departures, reached, visits};
 use eframe::egui::{self, RichText};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const BAN_HINT: &str = "Removes this player now and each time they come back. \
     Someone determined can return as a new player; a password keeps strangers out for good.";
+
+const BAN_GUEST_HINT: &str = "Removes this player each time they come back.";
 
 const NOBODY: &str = "Nobody is in the game right now. \"Copy invite\" gives you the command to send.";
 const NOBODY_AT_HOME: &str =
@@ -56,6 +59,13 @@ fn connection(player: &Player) -> (String, egui::Color32) {
             },
         ),
         None => ("connecting".into(), MUTED),
+    }
+}
+
+fn ban_guest(ui: &mut egui::Ui, id: &str, name: &str, actions: &mut Vec<Action>) {
+    let ban = icon_button_in(ui, true, icons::BAN, BAN_GUEST_HINT, MUTED);
+    if named(ban, &format!("Ban {name}. {BAN_GUEST_HINT}")).clicked() {
+        actions.push(Action::BanGuest(id.into(), name.into()));
     }
 }
 
@@ -115,7 +125,7 @@ impl App {
         if self.too_often {
             icon_label(ui, icons::WARNING, departures::TOO_OFTEN, 14.0, WARN);
         }
-        self.who_left(ui);
+        self.who_left(ui, actions);
         if self.running() {
             self.lag_row(ui, actions);
         }
@@ -145,7 +155,7 @@ impl App {
     }
 
     /// The last ones, so that nobody has to guess where a player went.
-    fn who_left(&mut self, ui: &mut egui::Ui) {
+    fn who_left(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) - LATELY;
         let lately = self.departures.iter().rev().filter(|gone| gone.when > since);
         let mut dropped_out = false;
@@ -153,8 +163,11 @@ impl App {
             dropped_out |= gone.why.is_some();
             let (icon, color) =
                 if gone.why.is_some() { (icons::WARNING, WARN) } else { (icons::INFO, MUTED) };
-            ui.horizontal_top(|ui| {
+            ui.horizontal(|ui| {
                 named(icon_label(ui, icon, "", 14.0, color), "Left");
+                if !gone.id.is_empty() && !self.is_known(&gone.id) {
+                    ban_guest(ui, &gone.id, &gone.name, actions);
+                }
                 let when = autopilot::moment(gone.when);
                 muted_beside(ui, &format!("{} ({})", gone.explain(), when.trim_start_matches("at ")));
             });
@@ -167,6 +180,27 @@ impl App {
                 self.settings.rules.give_back = true;
                 self.toast_with_undo("From the next start, who drops out gets back what they had.", &before);
             }
+        }
+    }
+
+    /// They are in the game now, or banned already.
+    fn is_known(&self, id: &str) -> bool {
+        self.players.iter().any(|p| trusted::is_same(&p.id, id)) || self.is_banned(id)
+    }
+
+    fn is_banned(&self, id: &str) -> bool {
+        self.banned.iter().any(|b| trusted::is_same(&b.id, id))
+    }
+
+    /// Next to somebody who was here: ban them, or allow them again.
+    pub(crate) fn ban_or_allow(&self, ui: &mut egui::Ui, guest: &Visit, actions: &mut Vec<Action>) {
+        if self.is_banned(&guest.id) {
+            let allow = ui.small_button("Allow again").on_hover_text("They are banned.");
+            if named(allow, &format!("Allow {} again", guest.name)).clicked() {
+                actions.push(Action::Unban(guest.id.clone()));
+            }
+        } else {
+            ban_guest(ui, &guest.id, &guest.name, actions);
         }
     }
 

@@ -6,6 +6,7 @@ use crate::error::Result;
 use crate::fsutil;
 use crate::rcon::Player;
 use crate::script_errors::strip_colours;
+use crate::trusted;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -101,6 +102,28 @@ pub fn list(data_dir: &Path) -> Vec<Visit> {
     let mut visits = Book::load(data_dir, autopilot::now()).visits;
     visits.reverse();
     visits
+}
+
+/// Everybody who was here, each with their last visit. `visits` begins with the
+/// newest, and so does this.
+pub fn guests<'a>(visits: impl Iterator<Item = &'a Visit>) -> Vec<&'a Visit> {
+    let mut all: Vec<&Visit> = Vec::new();
+    for visit in visits {
+        if !all.iter().any(|other| other.id == visit.id) {
+            all.push(visit);
+        }
+    }
+    all
+}
+
+/// Who is meant by a name or an id, among all who were here.
+pub fn find(data_dir: &Path, text: &str) -> Result<Visit> {
+    let visits = list(data_dir);
+    let known = trusted::known(&[], visits.iter());
+    let one = trusted::find(&known, text)?;
+    // The list of banned players has the id as the server writes it.
+    let same = |visit: &&Visit| trusted::is_same(&visit.id, &one.id);
+    Ok(visits.iter().find(same).cloned().unwrap_or(Visit { id: one.id, name: one.name, ..Visit::default() }))
 }
 
 /// `Nova was the last one here and left at 21:07.`
@@ -224,6 +247,24 @@ mod tests {
         visits.look(tmp.path(), Some(&[player("a2", "Moth")]), START + 10);
         let names: Vec<_> = visits.all().iter().map(|visit| visit.name.as_str()).collect();
         assert_eq!(names, ["Rook", "Moth"]);
+    }
+
+    #[test]
+    fn finds_somebody_who_has_left() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut visits = Visits::default();
+        for (id, name) in [("011000010a2b3c4", "Rook"), ("11000010a2b3c5", "Moth")] {
+            visits.look(tmp.path(), Some(&[player(id, name)]), autopilot::now());
+        }
+        let all = list(tmp.path());
+        assert_eq!(guests(all.iter().chain(&all)).len(), 2, "each of them once");
+        let rook = find(tmp.path(), "rook").unwrap();
+        assert_eq!(
+            (rook.id.as_str(), rook.name.as_str()),
+            ("011000010a2b3c4", "Rook"),
+            "as the server writes it"
+        );
+        assert!(find(tmp.path(), "Nova").unwrap_err().to_string().contains("in the last 30 days"));
     }
 
     #[test]

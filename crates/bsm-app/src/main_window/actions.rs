@@ -80,6 +80,8 @@ pub enum Action {
     Kick(Player),
     /// Kick, now and whenever they come back.
     Ban(Player),
+    /// Somebody who has left already, by id and name.
+    BanGuest(String, String),
     /// Take somebody (by id) off the ban list.
     Unban(String),
     /// A message to everybody in the game.
@@ -293,6 +295,13 @@ impl App {
                 Ok(()) => {
                     self.banned = rcon::banned(&paths::data_dir());
                     self.kick(ctx, player);
+                }
+                Err(e) => self.dialog = Some(Dialog::notice("Ban", e.to_string())),
+            },
+            Action::BanGuest(id, name) => match rcon::ban_id(&paths::data_dir(), &id, &name) {
+                Ok(()) => {
+                    self.banned = rcon::banned(&paths::data_dir());
+                    self.toast(format!("{name} is banned, and removed each time they join"));
                 }
                 Err(e) => self.dialog = Some(Dialog::notice("Ban", e.to_string())),
             },

@@ -866,7 +866,7 @@ impl PlayerWatch {
         let found = console.as_ref().map_err(|e| e.to_string());
         let players = found.and_then(|c| c.players().map_err(|e| e.to_string()));
         if let (Some(log), Ok(console), Ok(players)) = (keep_out, &console, &players) {
-            for player in players.iter().filter(|p| banned.iter().any(|b| b.id == p.id)) {
+            for player in players.iter().filter(|p| banned.iter().any(|b| trusted::is_same(&b.id, &p.id))) {
                 match console.kick(player) {
                     Ok(()) => log(&format!("{} is banned and was removed.", player.name)),
                     Err(e) => log(&format!("{} is banned: {e}", player.name)),

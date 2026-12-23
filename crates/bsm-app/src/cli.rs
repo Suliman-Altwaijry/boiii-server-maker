@@ -76,9 +76,10 @@ Boiii Server Maker - command line
                              it. A public server stays public. Same options as start
   bsm stop                   Stop the server (and close the port on the router)
   bsm players                Show who is in the game (and who is banned)
-  bsm kick NUMBER            Remove a player (the number is shown by: bsm players)
-  bsm ban NUMBER             Remove a player for good; the window app or bsm watch
-                             keeps them out while it runs. Undo with: bsm unban NAME
+  bsm kick NUMBER|NAME       Remove a player (the number is shown by: bsm players)
+  bsm ban NUMBER|NAME        Remove a player for good; the window app or bsm watch
+                             keeps them out while it runs. Also somebody who has left
+                             (see: bsm visitors). Undo with: bsm unban NAME
   bsm trust [NAME|everybody] Who can open the mod menu in the game. Names somebody who
                              is or was here: they are known by the id of their game,
                              so nobody gets in with a copied name. Undo with:
@@ -1033,16 +1034,38 @@ fn run() -> Result<i32, Error> {
             Ok(0)
         }
         "kick" | "ban" => {
-            let slot = args.positional.first().and_then(|n| n.parse::<u8>().ok());
-            let slot = slot.ok_or_else(|| Error::other(format!("usage: bsm {} NUMBER", args.command)))?;
-            let console = server::console(&Env::discover(settings))?;
-            let player = console.players()?.into_iter().find(|p| p.slot == slot);
-            let player = player.ok_or_else(|| Error::other(format!("There is no player number {slot}.")))?;
-            if args.command == "ban" {
-                rcon::ban(&data, &player)?;
+            let whom = args.positional.join(" ");
+            if whom.is_empty() {
+                return Err(Error::other(format!("usage: bsm {} NUMBER or NAME", args.command)));
             }
-            console.kick(&player)?;
-            println!("{} was removed from the game.", player.name);
+            let console = server::console(&Env::discover(settings));
+            let here = console.as_ref().map_or(Vec::new(), |console| console.players().unwrap_or_default());
+            let mut meant = here.iter().filter(|p| p.slot.to_string() == whom);
+            let mut called = here.iter().filter(|p| p.name.eq_ignore_ascii_case(&whom));
+            let player = meant.next().or(called.next());
+            if called.next().is_some() {
+                return Err(Error::other(format!(
+                    "Two players are called {whom}. Give the number: bsm players"
+                )));
+            }
+            match player {
+                Some(player) => {
+                    if args.command == "ban" {
+                        rcon::ban(&data, player)?;
+                    }
+                    console?.kick(player)?;
+                    println!("{} was removed from the game.", player.name);
+                }
+                None if args.command == "ban" => {
+                    let guest = visits::find(&data, &whom)?;
+                    rcon::ban_id(&data, &guest.id, &guest.name)?;
+                    println!("{} is banned, and removed each time they join.", guest.name);
+                }
+                None => {
+                    console?;
+                    return Err(Error::other(format!("Nobody in the game is \"{whom}\". See: bsm players")));
+                }
+            }
             Ok(0)
         }
         "unban" => {

@@ -176,7 +176,15 @@ impl Shared {
 pub fn in_words(preset: &Preset, settings: &Settings) -> Vec<String> {
     let mut with_it = Settings { max_players: 4, ..settings.clone() };
     with_it.apply_preset(preset);
-    server::options_in_words(&with_it)
+    let mut words = Vec::new();
+    if with_it.rotation.len() > 1 {
+        words.push(format!("{} maps in turn", with_it.rotation.len()));
+    }
+    if !with_it.mod_id.is_empty() {
+        words.push("a Workshop mod".into());
+    }
+    words.extend(server::options_in_words(&with_it));
+    words
 }
 
 fn is_id(id: &str) -> bool {
@@ -350,7 +358,9 @@ mod tests {
         // Used, it is the same as when it was saved here.
         s.apply_preset(&added);
         assert_eq!(s.to_preset(), added);
-        assert!(in_words(&added, &s).contains(&"double points".to_string()));
+        let words = in_words(&Preset { mod_id: "77".into(), ..added }, &s).join(", ");
+        assert!(words.starts_with("2 maps in turn, a Workshop mod, menu for "), "{words}");
+        assert!(words.contains(", double points, "), "{words}");
 
         let long = Shared { name: "ä".repeat(30), ..shared };
         s.presets.insert(long.name.clone(), Preset::default());

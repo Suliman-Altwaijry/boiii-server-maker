@@ -749,7 +749,7 @@ impl eframe::App for App {
                             Tab::Cheats => self.cheats_page(ui, &mut actions),
                             Tab::Friends => self.friends_page(ui, &mut actions),
                             Tab::Automation => self.automation_page(ui, &mut actions),
-                            Tab::Scores => self.scores_page(ui),
+                            Tab::Scores => self.scores_page(ui, &mut actions),
                             Tab::Setup => self.setup_page(ui, &mut actions),
                             Tab::Log => self.log_page(ui, &mut actions),
                         }

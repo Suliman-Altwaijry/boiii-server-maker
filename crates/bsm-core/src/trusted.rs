@@ -63,6 +63,11 @@ fn number(id: &str) -> Option<u64> {
     u64::from_str_radix(id, 16).ok().filter(|number| hex && *number != 0)
 }
 
+/// Whether two ids are of the same player, also if only one has zeros in front.
+pub fn is_same(id: &str, other: &str) -> bool {
+    id == other || number(id).is_some_and(|id| number(other) == Some(id))
+}
+
 /// Drops what is no id, and whoever is there twice.
 pub(crate) fn clean(list: &mut Vec<Trusted>) {
     let mut clean: Vec<Trusted> = Vec::new();

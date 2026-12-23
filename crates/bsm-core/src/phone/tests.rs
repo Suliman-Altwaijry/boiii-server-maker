@@ -174,6 +174,18 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     assert!(seen["invite"].as_str().unwrap().contains("connect "), "{seen}");
     assert!(t.desk.papers().asked.is_some());
 
+    // Who has left can be banned too: not twice, and nobody who was never here.
+    let now = autopilot::now();
+    let guests = [player(1, "1100002", "Rook"), player(0, "1100001", "Nova")];
+    visits::Visits::default().look(t.data.path(), Some(&guests), now);
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!((&seen["guests"][0]["id"], &seen["guests"][1]), (&json!("1100002"), &Value::Null));
+    assert_eq!(t.ask(json!({ "do": "banguest", "id": "1100002" })), json!({}));
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!((&seen["guests"], &seen["banned"][0]["name"]), (&json!([]), &json!("Rook")));
+    assert!(t.ask(json!({ "do": "banguest", "id": "1100009" }))["error"].is_string());
+    assert_eq!(std::mem::take(&mut t.desk.papers().notes), ["From the phone: Rook was banned."]);
+
     // The number may belong to somebody else by now.
     let gone = t.ask(json!({ "do": "kick", "slot": 0, "id": "1100009" }));
     assert_eq!(gone["error"], "This player is not in the game any more.");

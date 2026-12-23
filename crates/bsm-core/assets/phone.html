@@ -79,6 +79,10 @@ dialog button { flex: 1; white-space: nowrap; }
       <h2 id="players-title">Players</h2>
       <p class="muted" id="nobody">Nobody is playing.</p>
       <ul id="players"></ul>
+      <details id="guests-box" hidden>
+        <summary>Who was here</summary>
+        <ul id="guests"></ul>
+      </details>
       <details id="banned-box" hidden>
         <summary id="banned-title">Banned</summary>
         <ul id="banned"></ul>
@@ -276,6 +280,12 @@ function draw(all) {
     $("players").replaceChildren(...all.players.map(player));
   }
   all.players.forEach((p, i) => { $("players").children[i].querySelector("small").textContent = p.ping === null ? "" : p.ping + " ms"; });
+  const were = JSON.stringify(all.guests);
+  if (were !== gone) {
+    gone = were;
+    $("guests").replaceChildren(...all.guests.map(guest));
+    $("guests-box").hidden = all.guests.length === 0;
+  }
   const out = JSON.stringify(all.banned.map(b => [b.id, b.name]));
   if (out !== kept) {
     kept = out;
@@ -347,20 +357,27 @@ function player(p) {
   return row;
 }
 
-function banned(b) {
+// Somebody who is not in the game, when that was, and what can be done.
+function absent(one, words, act) {
   const row = document.createElement("li"), who = document.createElement("div"), when = document.createElement("p"), button = document.createElement("button");
   row.className = "row";
   who.className = "grow";
-  who.textContent = b.name || "Somebody without a name";
+  who.textContent = one.name || "Somebody without a name";
   when.className = "muted";
-  when.textContent = b.when;
+  when.textContent = one.when;
   who.append(when);
-  button.textContent = "Allow again";
-  button.setAttribute("aria-label", "Allow again: " + b.name);
-  button.onclick = () => wish({ do: "unban", id: b.id }, b.name + " may join again.");
+  button.textContent = words;
+  button.setAttribute("aria-label", words + ": " + one.name);
+  button.onclick = act;
   row.append(who, button);
   return row;
 }
+const banned = b => absent(b, "Allow again", () => wish({ do: "unban", id: b.id }, b.name + " may join again."));
+const guest = g => absent(g, "Ban", async () => {
+  if (await sure(`Ban ${g.name} for good? They are removed each time they join.`, ["Ban for good", "bad"], ["Cancel", ""]) === 0) {
+    wish({ do: "banguest", id: g.id }, g.name + " was banned. Under the players you can allow them again.");
+  }
+});
 
 // The game rules: made once, so that nobody loses the place where they type.
 const controls = {};

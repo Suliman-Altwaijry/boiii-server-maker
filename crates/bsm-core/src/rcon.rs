@@ -8,6 +8,7 @@
 use crate::content::clean_title;
 use crate::error::{Error, Result};
 use crate::fsutil;
+use crate::trusted;
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -91,8 +92,12 @@ pub struct Player {
 
 impl Player {
     pub fn is_bot(&self) -> bool {
-        self.id.starts_with("bot")
+        is_bot(&self.id)
     }
+}
+
+fn is_bot(id: &str) -> bool {
+    id.starts_with("bot")
 }
 
 /// Reads the server's answer to `status`:
@@ -236,21 +241,27 @@ fn store_banned(data_dir: &Path, list: &[Banned]) -> Result<()> {
     fsutil::write_whole(&banned_file(data_dir), &serde_json::to_string_pretty(list)?)
 }
 
-/// Puts a player on the list. The window removes them each time they join.
+/// Puts a player on the list. Whoever looks after the server removes them each
+/// time they join, and now if they are there.
 pub fn ban(data_dir: &Path, player: &Player) -> Result<()> {
-    if player.is_bot() {
+    ban_id(data_dir, &player.id, &player.name)
+}
+
+/// The same for somebody who is not there any more.
+pub fn ban_id(data_dir: &Path, id: &str, name: &str) -> Result<()> {
+    if is_bot(id) {
         return Err(Error::other("A bot cannot be banned."));
     }
     let mut list = banned(data_dir);
-    list.retain(|b| b.id != player.id);
+    list.retain(|b| !trusted::is_same(&b.id, id));
     let when = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    list.push(Banned { id: player.id.clone(), name: player.name.clone(), when });
+    list.push(Banned { id: id.into(), name: name.into(), when });
     store_banned(data_dir, &list)
 }
 
 pub fn unban(data_dir: &Path, id: &str) -> Result<()> {
     let mut list = banned(data_dir);
-    list.retain(|b| b.id != id);
+    list.retain(|b| !trusted::is_same(&b.id, id));
     store_banned(data_dir, &list)
 }
 
@@ -395,6 +406,11 @@ num score ping xuid             name             address                  qport
             [("aa", "New")]
         );
         assert!(ban(tmp.path(), &Player { id: "bot0".into(), ..player }).is_err());
+        unban(tmp.path(), "aa").unwrap();
+        assert_eq!(banned(tmp.path()), []);
+        ban_id(tmp.path(), "aa", "Gone").unwrap();
+        ban_id(tmp.path(), "00aa", "Gone").unwrap();
+        assert_eq!(banned(tmp.path()).len(), 1, "one player, written in two ways");
         unban(tmp.path(), "aa").unwrap();
         assert_eq!(banned(tmp.path()), []);
     }
