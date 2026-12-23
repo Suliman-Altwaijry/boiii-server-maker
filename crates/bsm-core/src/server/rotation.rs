@@ -137,11 +137,14 @@ fn tool_rotation(env: &Env) -> Result<Option<Vec<String>>> {
 }
 
 /// If the players voted for a map, the rotation goes on there.
-pub(super) fn follow_the_vote(env: &Env, maps: &[String], log: &dyn Fn(&str)) -> Result<()> {
-    let Some(name) = vote::take_answer(env) else { return Ok(()) };
-    let Some(index) = maps.iter().position(|map| *map == name) else { return Ok(()) };
+pub(super) fn follow_the_vote(env: &Env, maps: &[String], log: &dyn Fn(&str)) {
+    let Some(name) = vote::take_answer(env) else { return };
+    let Some(index) = maps.iter().position(|map| *map == name) else { return };
     log(&format!("The players voted for {name}."));
-    set_rotation_index(env, (index + maps.len() - 1) % maps.len())
+    // The server is down at this moment: whatever is wrong, it has to go on.
+    if let Err(e) = set_rotation_index(env, (index + maps.len() - 1) % maps.len()) {
+        log(&format!("The rotation goes on as usual: {e}"));
+    }
 }
 
 /// Starts the stopped server on the next of so many maps.
@@ -160,7 +163,7 @@ pub fn next_map(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
     let _one = one_at_a_time(env);
     let before = load_run(env);
     stop_now(env, log)?;
-    follow_the_vote(env, &maps, log)?;
+    follow_the_vote(env, &maps, log);
     let started = start_next_map(env, maps.len(), log);
     if let (Err(_), Some(before)) = (&started, &before) {
         // As after a crash: nobody stopped this server on purpose, so whoever

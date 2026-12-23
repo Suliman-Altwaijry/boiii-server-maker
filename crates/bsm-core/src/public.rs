@@ -809,20 +809,18 @@ fn still_open(open: Option<&Opening>) -> Option<&'static str> {
 }
 
 /// A running server that was public the last time is public again, without
-/// anybody at the PC: nothing is asked, and nothing happens that would have to be.
-pub fn go_unattended(env: &Env, log: &dyn Fn(&str)) -> Result<()> {
+/// anybody at the PC: nothing is asked, and nothing happens that would have to
+/// be. Returns false if there is something to ask.
+pub fn go_unattended(env: &Env, log: &dyn Fn(&str)) -> Result<bool> {
     let plan = plan(env, false, log);
     if plan.question().is_some() {
-        return Err(Error::other(
-            "The server is open for your own network only. Going public has something to ask you: press \
-             \"Go public\".",
-        ));
+        return Ok(false);
     }
     let report = go(env, &plan, log)?;
     match &report.address {
         Some(address) => {
             log(&format!("{}: {address}", report.title()));
-            Ok(())
+            Ok(true)
         }
         None => {
             let bad = report.findings.iter().find(|(level, _)| *level == Level::Warn);

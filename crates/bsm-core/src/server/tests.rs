@@ -791,6 +791,8 @@ fn after_a_crash_the_same_map_comes_back() {
         "{cfg}"
     );
     assert!(cfg.contains("sv_maprotationcurrent \"gametype zclassic map zm_moon map zm_zod\""), "{cfg}");
+    let cfg = config(&began, "zm_tomb");
+    assert!(cfg.contains("sv_maprotation \"gametype zclassic map zm_tomb map zm_zod map zm_castle"), "{cfg}");
     let alone = Settings { rotation: Vec::new(), ..began };
     assert!(config(&alone, "zm_tomb").contains("sv_maprotation \"gametype zclassic map zm_tomb\""));
     assert!(config(&alone, "zm_gone").contains("sv_maprotation \"gametype zclassic map zm_zod\""));
@@ -831,7 +833,7 @@ fn the_rotation_goes_on_where_the_players_want() {
         if let Some(vote) = vote {
             fs::write(&answer, vote).unwrap();
         }
-        follow_the_vote(&env, &maps, &|_| {}).unwrap();
+        follow_the_vote(&env, &maps, &|_| {});
         assert!(!answer.exists(), "a vote counts once");
         let mut went = String::new();
         first_that_starts(rotation_index(&env), maps.len(), &|_| {}, |index| {

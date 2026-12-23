@@ -265,8 +265,21 @@ impl Caretaker {
             Wanted::Publish => {
                 log("--- It was public the last time: opening it to the internet ---");
                 let env = Env::discover(env.settings.clone());
-                if let Err(e) = public::go_unattended(&env, log) {
-                    log(&format!("ERROR: {e}"));
+                match public::go_unattended(&env, log) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        self.opener.needs_the_host(&env.data_dir);
+                        log(
+                            "ERROR: the server is open for your own network only. Going public has something to \
+                             ask you: press \"Go public\".",
+                        );
+                    }
+                    Err(e) => {
+                        log(&format!("ERROR: {e}"));
+                        if self.opener.goes_on_trying() {
+                            log("It is tried again in five minutes.");
+                        }
+                    }
                 }
                 true
             }

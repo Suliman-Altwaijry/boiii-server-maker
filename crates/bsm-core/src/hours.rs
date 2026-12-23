@@ -20,7 +20,7 @@ pub const MINUTES_OF_A_DAY: u16 = 24 * 60;
 pub const EVERY_DAY: u8 = 0b111_1111;
 pub const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
-/// Tries to open, and the time between two of them.
+/// Tries to open or to go public, and the time between two of them.
 const TRIES: u32 = 3;
 const PAUSE: Duration = Duration::from_secs(5 * 60);
 /// How long a PC that was asleep may need to find its network again.
@@ -214,10 +214,10 @@ struct Noted {
     hours: Option<Hours>,
     /// When the last opening began that needs nothing any more.
     settled: i64,
-    /// The server was public when it was last seen running.
+    /// The server was public when it was last seen running, or should have been.
     public: bool,
-    /// It was opened a moment ago and has to become public again.
-    publish: bool,
+    /// It was opened and has to become public again: the tries that are left.
+    publish: Option<u32>,
 }
 
 /// What the one who looks after the server sees.
@@ -248,6 +248,7 @@ pub struct Opener {
     noted: Option<Noted>,
     failed: u32,
     again: Option<Instant>,
+    publish_again: Option<Instant>,
     /// Since when it could open, if there were a network.
     offline: Option<Instant>,
     alarm: Option<(i64, Option<WakeTimer>)>,
@@ -290,15 +291,27 @@ impl Opener {
         if seen.state != State::Stopped {
             noted.settled = last;
             (self.failed, self.again) = (0, None);
-            if seen.state == State::Running && !std::mem::take(&mut noted.publish) {
-                noted.public = seen.public;
-            } else if seen.state == State::Running && !seen.public {
-                return Wanted::Publish;
+            if seen.state != State::Running {
+                return Wanted::Nothing;
             }
+            match &mut noted.publish {
+                // If the router does not answer this evening, it may the next.
+                Some(left) if !seen.public => {
+                    if *left == 0 || self.publish_again.is_some_and(|again| now < again) {
+                        return Wanted::Nothing;
+                    }
+                    *left -= 1;
+                    self.publish_again = Some(now + PAUSE);
+                    return Wanted::Publish;
+                }
+                _ => (noted.public, noted.publish) = (seen.public, None),
+            }
+            self.publish_again = None;
             return Wanted::Nothing;
         }
         if !seen.started {
-            noted.publish = false; // somebody has stopped it
+            // Somebody has stopped it.
+            (noted.publish, self.publish_again) = (None, None);
         }
         let open = hours.is_some_and(|hours| hours.now(clock).is_some());
         let waits = self.again.is_some_and(|again| now < again);
@@ -319,7 +332,7 @@ impl Opener {
         self.failed += 1;
         if worked || self.failed >= TRIES {
             noted.settled = noted.hours.and_then(|hours| hours.last(clock)).map_or(0, |span| span.from);
-            noted.publish = worked && noted.public;
+            noted.publish = (worked && noted.public).then_some(TRIES);
             (self.failed, self.again) = (0, None);
         } else {
             self.again = Some(now + PAUSE);
@@ -330,6 +343,18 @@ impl Opener {
     /// True if nothing more is tried for this opening.
     pub fn has_given_up(&self) -> bool {
         self.again.is_none()
+    }
+
+    /// Going public needs the host: trying again leads nowhere.
+    pub fn needs_the_host(&mut self, data_dir: &Path) {
+        let mut noted = self.noted.clone().unwrap_or_default();
+        noted.publish = noted.publish.map(|_| 0);
+        self.note(data_dir, noted);
+    }
+
+    /// [`Wanted::Publish`] comes once more.
+    pub fn goes_on_trying(&self) -> bool {
+        self.noted.as_ref().and_then(|noted| noted.publish).is_some_and(|left| left > 0)
     }
 
     /// The PC may sleep while the server is closed.
@@ -509,6 +534,36 @@ mod tests {
         assert_eq!(t.look(&s, Stopped, false, 66 * 60), Open);
         t.opened(true, 66 * 60);
         assert_eq!(t.look(&s, Running, false, 66 * 60 + 2), Nothing);
+    }
+
+    #[test]
+    fn a_router_that_does_not_answer_changes_nothing_for_the_next_evening() {
+        use State::*;
+        use Wanted::*;
+        let s = Settings { wake_pc: false, ..evenings("every day") };
+        let mut t = Trial::new();
+        t.look(&s, Running, true, 20 * 60);
+        assert_eq!(t.look(&s, Stopped, false, 42 * 60), Open);
+        t.opened(true, 42 * 60);
+        for minute in [1, 6, 11] {
+            assert_eq!(t.look(&s, Running, false, 42 * 60 + minute), Publish, "{minute}");
+            assert_eq!(t.opener.goes_on_trying(), minute < 11);
+            assert_eq!(t.look(&s, Running, false, 42 * 60 + minute + 4), Nothing);
+        }
+        assert_eq!(t.look(&s, Running, false, 43 * 60), Nothing);
+        assert_eq!(t.look(&s, Stopped, false, 50 * 60), Nothing);
+        assert_eq!(t.look(&s, Stopped, false, 66 * 60), Open);
+        t.opened(true, 66 * 60);
+        assert_eq!(t.look(&s, Running, false, 66 * 60 + 1), Publish);
+        t.opener.needs_the_host(t.data.path());
+        assert_eq!(t.look(&s, Running, false, 66 * 60 + 9), Nothing, "it has something to ask");
+        // The host answers, and later stops it and starts it for the home only.
+        assert_eq!(t.look(&s, Running, true, 67 * 60), Nothing);
+        assert_eq!(t.look(&s, Stopped, false, 68 * 60), Nothing);
+        assert_eq!(t.look(&s, Running, false, 69 * 60), Nothing);
+        assert_eq!(t.look(&s, Stopped, false, 90 * 60), Open);
+        t.opened(true, 90 * 60);
+        assert_eq!(t.look(&s, Running, false, 90 * 60 + 1), Nothing);
     }
 
     #[test]
