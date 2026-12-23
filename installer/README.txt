@@ -239,13 +239,14 @@ The server goes     When the game you play here keeps the PC busy, the server
 first               still gets its turn at once, so your friends do not lag.
 Messages            One per line; they take turns while somebody plays.
 Your phone          A page for your phone, while the PC shows the game: who is
-                    playing, a message, remove a player, another map, restart,
-                    stop and start. Scan the code with the phone's camera. It
-                    works in your home network only and opens nothing on the
-                    router; Windows asks once about its firewall. Whoever has
-                    the link and is in your network can do the same. "New
-                    link" makes the old one worthless. When you close the
-                    window, an icon near the clock waits for your phone.
+                    playing, why it lags, a message, remove a player, another
+                    map, restart, stop and start. Scan the code with the
+                    phone's camera. It works in your home network only and
+                    opens nothing on the router; Windows asks once about its
+                    firewall. Whoever has the link and is in your network can
+                    do the same. "New link" makes the old one worthless. When
+                    you close the window, an icon near the clock waits for
+                    your phone.
 Discord             One message in a channel that always shows whether the
                     server is online, the map and the players. In Discord:
                     Edit Channel > Integrations > Webhooks > New Webhook >

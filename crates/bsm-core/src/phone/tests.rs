@@ -184,6 +184,22 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     (t.desk.papers().view.state, t.desk.papers().view.was_public) = ("stopped".into(), true);
     assert_eq!(t.ask(json!({ "do": "look" }))["again"], true);
 
+    // Why it lags is looked up for a server that runs, and shown until the next job.
+    assert_eq!(t.ask(json!({ "do": "lag" })), json!({}));
+    let news = t.wait_for_the_job();
+    assert!(news["bad"] == true && news["text"].as_str().unwrap().contains("not running"), "{news}");
+    let found = vec![(Level::Warn, "A slow <b>line</b>.".to_string()), (Level::Info, "Nova: 20 ms.".into())];
+    (t.desk.papers().view.state, t.desk.papers().lag) = ("running".into(), Some((autopilot::now(), found)));
+    let seen = t.ask(json!({ "do": "look" }));
+    assert_eq!(seen["lag"]["found"][0], json!({ "bad": true, "text": "A slow <b>line</b>." }));
+    assert_eq!((&seen["lag"]["found"][1]["bad"], &seen["looks"]), (&json!(false), &json!(false)));
+    t.desk.papers().job = Some(LOOKING);
+    assert_eq!(t.ask(json!({ "do": "look" }))["looks"], true);
+    t.desk.papers().job = None;
+    t.ask(json!({ "do": "stop" }));
+    t.wait_for_the_job();
+    assert!(t.ask(json!({ "do": "look" }))["lag"].is_null());
+
     // Only one thing at a time.
     t.desk.papers().job = Some("Changing the map");
     assert_eq!(t.ask(json!({ "do": "restart" }))["error"], "The PC is not ready yet: Changing the map...");

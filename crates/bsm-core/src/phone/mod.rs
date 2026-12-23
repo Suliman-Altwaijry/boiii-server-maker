@@ -16,13 +16,13 @@ use crate::error::{Error, Result};
 use crate::firewall::{self, Answer};
 use crate::icon::needs_the_host;
 use crate::net::{self, AddrKind};
-use crate::netcheck::{self, Firewall};
+use crate::netcheck::{self, Firewall, Level};
 use crate::rcon::{self, Player};
 use crate::rules::{Choice, Rules, BOX_CONTENTS, HELP, WEAPON_SETS, WELCOME_LENGTH};
 use crate::server::live::{in_words, Running};
 use crate::server::{self, Env, State, Status};
 use crate::settings::Settings;
-use crate::{autopilot, changes, crash, fsutil, paths};
+use crate::{autopilot, changes, crash, fsutil, lag, paths};
 use crate::{public, tunnel};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -194,6 +194,8 @@ enum Wish {
     },
     Start,
     Stop,
+    /// Why it lags.
+    Lag,
     /// The changes that need no restart, in the running game.
     Use,
     Restart,
@@ -204,6 +206,7 @@ enum Wish {
 }
 
 const STARTING: &str = "Starting the server";
+const LOOKING: &str = "Looking why it lags";
 
 /// A start of the server from the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,6 +261,10 @@ fn first_line(text: &str) -> &str {
 fn capital(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().map(|first| first.to_uppercase().to_string()).unwrap_or_default() + letters.as_str()
+}
+
+fn in_short((level, text): &(Level, String)) -> Value {
+    json!({ "bad": *level == Level::Warn, "text": text })
 }
 
 /// Every game rule with all that the page needs to show it.
@@ -318,6 +325,8 @@ struct Papers {
     /// For the log of the one who looks after the server.
     notes: Vec<String>,
     maps: Option<(Instant, Vec<(String, String)>)>,
+    /// What was found last about the lag, and when.
+    lag: Option<(u64, Vec<(Level, String)>)>,
 }
 
 /// Between the page and the one who looks after the server.
@@ -414,6 +423,15 @@ impl Desk {
                 server::start(env, log).map(drop)
             }),
             Wish::Stop => self.work("Stopping the server", |env, log| public::stop(env, log).map(drop)),
+            Wish::Lag => {
+                let desk = self.clone();
+                self.work(LOOKING, move |env, log| {
+                    let found = lag::look(env, log)?;
+                    log(&netcheck::format_findings(&found));
+                    desk.papers().lag = Some((autopilot::now(), found));
+                    Ok(())
+                })
+            }
             Wish::Use => self.work("Using the changes", |env, log| server::live::use_now(env, log).map(drop)),
             Wish::Restart => self.work("Restarting the server", server::restart),
             Wish::Play { map } => {
@@ -481,6 +499,11 @@ impl Desk {
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
             "cut_off": papers.view.cut_off,
             "invite": running.then(|| invite(&met, open.as_ref(), papers.view.port)),
+            "lag": papers.lag.as_ref().filter(|_| papers.view.state == "running").map(|(when, found)| json!({
+                "when": autopilot::moment(*when),
+                "found": found.iter().map(in_short).collect::<Vec<_>>(),
+            })),
+            "looks": papers.job == Some(LOOKING),
             "job": papers.job,
             "news": { "number": papers.news.0, "text": papers.news.1, "bad": papers.news.2 },
         })
@@ -553,6 +576,8 @@ impl Desk {
             return Err(format!("The PC is not ready yet: {job}..."));
         }
         papers.job = Some(title);
+        // After a restart or on another map it may be different.
+        papers.lag = None;
         papers.notes.push(format!("--- {BY_PHONE}: {title} ---"));
         drop(papers);
         let desk = self.clone();
@@ -563,7 +588,9 @@ impl Desk {
             let (text, bad) = match done.and_then(|done| done) {
                 Ok(()) => {
                     papers.started |= title == STARTING;
-                    (format!("{title}: done"), false)
+                    // What was found is on the page.
+                    let said = if title == LOOKING { String::new() } else { format!("{title}: done") };
+                    (said, false)
                 }
                 Err(e) => {
                     papers.notes.push(format!("ERROR: {e}"));

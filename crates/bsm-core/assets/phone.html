@@ -56,7 +56,8 @@ summary { cursor: pointer; padding: 10px 0; }
 .rule select, .rule input[type=text] { width: 100%; }
 #waits, #ready { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
 #told li + li { margin-top: 10px; }
-#told .bad { border-left: 3px solid var(--red); padding-left: 10px; }
+#lag { margin-top: 12px; width: 100%; }
+#told .bad, #lag-found .bad { border-left: 3px solid var(--red); padding-left: 10px; }
 dialog { background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; max-width: 420px;
   width: calc(100% - 32px); padding: 18px; }
 dialog::backdrop { background: rgba(0, 0, 0, .65); }
@@ -82,6 +83,10 @@ dialog button { flex: 1; white-space: nowrap; }
         <summary id="banned-title">Banned</summary>
         <ul id="banned"></ul>
       </details>
+      <div id="lag-box" hidden>
+        <button id="lag">Why does it lag?</button>
+        <div role="status"><p class="muted gap" id="lag-when" hidden></p><ul id="lag-found"></ul></div>
+      </div>
     </section>
     <section aria-labelledby="say-title" id="say-card">
       <h2 id="say-title">Message to everybody in the game</h2>
@@ -186,7 +191,7 @@ function seal(key, message) {
   return hex(sha256(joined(block(0x5c), sha256(joined(block(0x36), message)))));
 }
 
-let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", now = {};
+let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", lag = "null", now = {};
 const who = hex(crypto.getRandomValues(new Uint8Array(8)));
 
 async function send(wish) {
@@ -270,6 +275,7 @@ function draw(all) {
     shown = list;
     $("players").replaceChildren(...all.players.map(player));
   }
+  all.players.forEach((p, i) => { $("players").children[i].querySelector("small").textContent = p.ping === null ? "" : p.ping + " ms"; });
   const out = JSON.stringify(all.banned.map(b => [b.id, b.name]));
   if (out !== kept) {
     kept = out;
@@ -286,11 +292,24 @@ function draw(all) {
   $("trouble").hidden = !all.trouble;
   $("told-card").hidden = all.told.length === 0;
   $("told").replaceChildren(...all.told.map(happened));
-  $("say-card").hidden = !running;
+  $("say-card").hidden = $("lag-box").hidden = !running;
+  $("lag").textContent = all.looks ? "Looking for five seconds..." : "Why does it lag?";
+  $("lag-when").hidden = !all.lag;
+  const found = JSON.stringify(all.lag);
+  if (found !== lag) {
+    lag = found;
+    $("lag-when").textContent = all.lag ? "Looked " + all.lag.when : "";
+    $("lag-found").replaceChildren(...(all.lag ? all.lag.found : []).map(line => {
+      const row = document.createElement("li");
+      row.className = line.bad ? "bad" : "";
+      row.textContent = line.text;
+      return row;
+    }));
+  }
   $("start").hidden = all.state !== "stopped";
   $("again").hidden = !all.again;
   $("restart").hidden = $("stop").hidden = all.state === "stopped";
-  for (const id of ["start", "restart", "restart-now", "use-now", "stop", "play"]) { $(id).disabled = busy; }
+  for (const id of ["start", "restart", "restart-now", "use-now", "stop", "play", "lag"]) { $(id).disabled = busy; }
   $("invite-card").hidden = !all.invite;
   $("invite").textContent = all.invite || "";
   $("invite-hint").textContent = all.public
@@ -312,6 +331,8 @@ function happened(line) {
 
 function player(p) {
   const row = document.createElement("li"), name = document.createElement("span"), button = document.createElement("button");
+  const ping = document.createElement("small");
+  ping.className = "muted";
   row.className = "row";
   name.className = "grow";
   name.textContent = p.ping === null ? p.name + " (joining)" : p.name;
@@ -322,7 +343,7 @@ function player(p) {
     if (answer === 0) { wish({ do: "kick", slot: p.slot, id: p.id }, p.name + " was removed."); }
     if (answer === 1) { wish({ do: "ban", slot: p.slot, id: p.id }, p.name + " was banned. Under the players you can allow them again."); }
   };
-  row.append(name, button);
+  row.append(name, ping, button);
   return row;
 }
 
@@ -397,6 +418,7 @@ $("note-read").onclick = () => note("");
 $("restart").onclick = $("restart-now").onclick = async () => {
   if (await sure("Restart the server?" + somebody(), ["Restart", "main"], ["Cancel", ""]) === 0) { wish({ do: "restart" }); }
 };
+$("lag").onclick = () => wish({ do: "lag" });
 $("use-now").onclick = () => wish({ do: "use" });
 $("stop").onclick = async () => {
   if (await sure("Stop the server?" + somebody(), ["Stop", "bad"], ["Cancel", ""]) === 0) { wish({ do: "stop" }); }
@@ -431,7 +453,7 @@ async function keep() {
   if (key && !document.hidden) {
     try { await look(); } catch (e) { lost = true; note(e.message, true); $("state").textContent = "No answer"; $("state").className = "chip"; }
   }
-  if (key) { setTimeout(keep, 3000); } else { $("all").hidden = true; }
+  if (key) { setTimeout(keep, now.job ? 1000 : 3000); } else { $("all").hidden = true; }
 }
 document.onvisibilitychange = () => { if (!document.hidden && key) { look().catch(() => {}); } };
 window.onhashchange = () => location.reload();
