@@ -13,11 +13,11 @@ const PAGE_HINT: &str = "This works while this window is open, and in the backgr
 const RESTART_HINT: &str = "Keeps a server that runs for weeks fresh. It waits until nobody is playing.";
 const EMPTY_HINT: &str = "Also closes the port on your router if the server was public.";
 const JOINS_HINT: &str =
-    "While this window is closed and the server keeps running: a notification from the icon \
+    "While this window is closed, minimized or behind others: a notification from the icon \
     near the clock.";
 const NOTIFICATIONS_OFF: &str =
-    "Notifications are switched off in Windows, so none will come. You find them in \
-    Windows' Settings > System > Notifications.";
+    "Notifications are switched off in Windows, so none will come. Only this window's button \
+    in the taskbar flashes. You find them in Windows' Settings > System > Notifications.";
 const MESSAGES_HINT: &str = "One message per line. They take turns while somebody is playing.";
 
 const DISCORD_HINT: &str = "Shows in a channel whether the server is online, the map and who is playing. \

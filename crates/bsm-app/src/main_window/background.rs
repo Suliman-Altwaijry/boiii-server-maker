@@ -15,15 +15,17 @@ use bsm_core::netcheck::Level;
 use bsm_core::newer::Newer;
 use bsm_core::public::{self, Opening};
 use bsm_core::script_errors::ScriptError;
-use bsm_core::server::{self, CheckState, Env, Mended, Seen, Status};
+use bsm_core::server::{self, CheckState, Env, Mended, Seen, State, Status};
 use bsm_core::server_log::{self, Line, Tone};
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
+use bsm_core::tray;
 use bsm_core::visits::{self, Visit};
 use bsm_core::{
     antivirus, crash, net, paths, proc, saves, scores, script_mods, sent_invite, update, Error, APP_TITLE,
 };
 use eframe::egui;
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
@@ -181,6 +183,7 @@ impl App {
         let mut last_left = (Vec::new(), false);
         let mut last_visits = Vec::new();
         let players_visible = self.players_visible.clone();
+        let (icon, window) = (self.icon.clone(), self.window as isize);
         let mut look = move || {
             let data = paths::data_dir();
             let env = Env::new(Settings::load(&data), data, Vec::new());
@@ -207,7 +210,11 @@ impl App {
                 let _ = tx.send(Message::OldInvite(old_invite.clone()));
                 last_old_invite = old_invite;
             }
+            let errors = RefCell::new(Vec::new());
             let log = |line: &str| {
+                if let Some(error) = line.strip_prefix("ERROR") {
+                    errors.borrow_mut().push(error.trim_start_matches([':', ' ']).to_string());
+                }
                 let _ = tx.send(Message::Log(line.to_string()));
             };
             take_over.look(&mut care, &env.data_dir, &log);
@@ -261,6 +268,18 @@ impl App {
             if !joined.is_empty() {
                 let _ = tx.send(Message::Joined(visits::names(&joined)));
             }
+            // One in charge is enough: a second window has no icon.
+            let mut icon = icon.lock().unwrap_or_else(|e| e.into_inner());
+            let runs = status.state != State::Stopped || icon.is_there();
+            if runs && care.in_charge(&env.data_dir) && server::load_run(&env).is_some() {
+                let seen = tray::is_in_front(window);
+                if icon.look(&env, &status, &joined, &errors.take(), seen) {
+                    tray::flash(window);
+                }
+            } else {
+                icon.hide();
+            }
+            drop(icon);
             let left = (care.departures().found().to_vec(), care.departures().somebody_tries_too_often());
             if left != last_left {
                 let _ = tx.send(Message::Departures(left.0.clone(), left.1));

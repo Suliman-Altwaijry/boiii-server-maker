@@ -28,6 +28,7 @@ use actions::Action;
 use background::Message;
 use bsm_core::content::{Item, Needed};
 use bsm_core::departures::Departure;
+use bsm_core::icon::ServerIcon;
 use bsm_core::joining::Reach;
 use bsm_core::left_out::LeftOut;
 use bsm_core::netcheck::Level;
@@ -43,7 +44,9 @@ use bsm_core::server_log::Line;
 use bsm_core::settings::Settings;
 use bsm_core::steam::ServerTool;
 use bsm_core::visits::Visit;
-use bsm_core::{autostart, content, crash, install, net, paths, sent_invite, update, APP_TITLE, VERSION};
+use bsm_core::{
+    autostart, content, crash, install, net, paths, sent_invite, tray, update, APP_TITLE, VERSION,
+};
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use eframe::{egui, egui_wgpu, wgpu};
 use pages::Picker;
@@ -51,7 +54,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use theme::{apply_style, BG, WARN};
 use widgets::icon_label;
@@ -227,6 +230,8 @@ struct App {
     left_out: Vec<LeftOut>,
     /// Maps and mods of the running server that have a newer version.
     newer: Vec<Newer>,
+    /// Near the clock, while the server runs.
+    icon: Arc<Mutex<ServerIcon>>,
     /// Who played here and when, the newest last.
     visits: Vec<Visit>,
     /// Who left the server, the newest last.
@@ -330,8 +335,16 @@ impl App {
                 "This program was moved. \"Start with Windows\" opens it from its new folder now.".into(),
             );
         }
+        let handle = window as isize;
+        let show_window = move || {
+            tray::bring_to_front(handle);
+            Ok(())
+        };
+        let to_log: Sender<Message> = tx.clone();
+        let note = move |line: &str| drop(to_log.send(Message::Log(line.into())));
         let mut app = App {
             window,
+            icon: Arc::new(Mutex::new(ServerIcon::new(&data, show_window, note))),
             on_disk: settings.clone(),
             damage: None,
             look_again: false,
@@ -654,6 +667,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.icon.lock().unwrap_or_else(|e| e.into_inner()).close();
         if self.settings == self.saved {
             return;
         }
