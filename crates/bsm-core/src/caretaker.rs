@@ -146,6 +146,11 @@ impl Caretaker {
             self.phone.close();
             return self.players.look(env, status, want_players, None);
         }
+        let told = self.phone.told.clone();
+        let log = &move |line: &str| {
+            told.hear(line);
+            log(line);
+        };
         if self.waits_for_the_end(proc::windows_is_ending(), log) {
             return None;
         }
@@ -285,7 +290,7 @@ impl Caretaker {
                         self.opener.needs_the_host(&env.data_dir);
                         log(
                             "ERROR: the server is open for your own network only. Going public has something to \
-                             ask you: press \"Go public\".",
+                             ask you: press \"Go public\" in the window.",
                         );
                     }
                     Err(e) => {

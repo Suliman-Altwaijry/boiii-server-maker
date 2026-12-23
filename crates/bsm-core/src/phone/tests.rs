@@ -17,7 +17,7 @@ impl Trial {
     fn new() -> Trial {
         let data = tempfile::tempdir().unwrap();
         let nowhere = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
-        let (page, desk) = open_at(nowhere, data.path().to_path_buf(), KEY.into()).unwrap();
+        let (page, desk) = open_at(nowhere, data.path().to_path_buf(), KEY.into(), Told::default()).unwrap();
         Trial { data, page, desk, number: String::new(), count: 0 }
     }
 
@@ -170,7 +170,7 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     assert_eq!(notes[0], "--- From the phone: Stopping the server ---");
 
     // The one who looks after the server hears of a start once.
-    let mut phone = Phone { open: Some((t.page, t.desk.clone())), reach: Reach::Open };
+    let mut phone = Phone { open: Some((t.page, t.desk.clone())), reach: Reach::Open, told: Told::default() };
     assert_eq!(phone.start(), None, "it was a stop");
     t.desk.papers().job = Some(STARTING);
     assert_eq!(phone.start(), Some(Start::Underway));
@@ -187,6 +187,71 @@ fn shows_who_plays_and_what_became_of_a_wish() {
     // Only one thing at a time.
     t.desk.papers().job = Some("Changing the map");
     assert_eq!(t.ask(json!({ "do": "restart" }))["error"], "The PC is not ready yet: Changing the map...");
+}
+
+#[test]
+fn tells_what_happened_and_why_nobody_can_join() {
+    let mut t = Trial::new();
+    assert_eq!(t.ask(json!({ "do": "look" }))["told"], json!([]));
+    for line in [
+        "--- The server stopped unexpectedly: starting it again ---",
+        "Nova joined the game.",
+        "ERROR in the script mod hud: hud.gsc, line 4: undefined is not an int",
+        "--- From the phone: Stopping the server ---",
+        "ERROR: boiii.exe exited right after starting.\r\nFull log: C:\\Users\\Ali\\x.log",
+    ] {
+        t.desk.told.hear(line);
+    }
+    let seen = t.ask(json!({ "do": "look" }));
+    let told = seen["told"].as_array().unwrap();
+    let line = |i: usize| (told[i]["text"].as_str().unwrap(), told[i]["bad"].as_bool().unwrap());
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(line(0), ("Boiii.exe exited right after starting.", true));
+    assert_eq!(line(1), ("The server stopped unexpectedly: starting it again", false));
+    assert!(told[0]["when"].as_str().unwrap().starts_with("at "));
+    // The same again is one line, and the oldest go.
+    for n in 0..MOST_TOLD {
+        t.desk.told.hear("ERROR: no router");
+        t.desk.told.hear(&format!("--- {n} ---"));
+    }
+    let told = t.desk.told.list();
+    assert_eq!(
+        (told.len(), &told[0]["text"], &told[1]["text"]),
+        (MOST_TOLD, &json!("5"), &json!("No router"))
+    );
+
+    let env = Env::new(Settings { phone: true, ..Settings::default() }, t.data.path().into(), Vec::new());
+    let phone = Phone { open: Some((t.page, t.desk.clone())), reach: Reach::Open, told: Told::default() };
+    let mut status = Status {
+        state: State::Running,
+        pid: None,
+        port: 27017,
+        managed: true,
+        info: Default::default(),
+        log: None,
+        stopped_by: Some(crate::server::Culprit {
+            error: crate::script_errors::ScriptError {
+                file: "hud.gsc".into(),
+                line: 4,
+                text: "no such function".into(),
+                stops: true,
+            },
+            part: None,
+            how: crate::server::How::Mistake,
+            report: None,
+        }),
+        warnings: Vec::new(),
+    };
+    phone.see(&env, &status, false);
+    let view = |desk: &Desk| {
+        let papers = desk.papers();
+        (papers.view.state.clone(), papers.view.trouble.clone())
+    };
+    let (state, trouble) = view(&t.desk);
+    assert!(state == "broken" && trouble.unwrap().contains("hud.gsc"));
+    status.stopped_by = None;
+    phone.see(&env, &status, false);
+    assert_eq!(view(&t.desk), ("running".into(), None));
 }
 
 #[test]

@@ -13,17 +13,18 @@ mod web;
 use crate::content;
 use crate::error::{Error, Result};
 use crate::firewall::{self, Answer};
+use crate::icon::needs_the_host;
 use crate::net::{self, AddrKind};
 use crate::netcheck::{self, Firewall};
 use crate::public;
 use crate::rcon::{self, Player};
 use crate::server::{self, Env, State, Status};
 use crate::settings::Settings;
-use crate::{crash, fsutil, paths};
+use crate::{autopilot, crash, fsutil, paths};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -34,6 +35,8 @@ use web::{Page, Reply, Request};
 pub const PORT: u16 = 27080;
 
 const PAGE: &str = include_str!("../../assets/phone.html");
+/// For the phone's home screen.
+const ICON: &[u8] = include_bytes!("../../../../assets/branding/icon.png");
 
 /// The programs of this folder that can look after the server and so serve the page.
 const PROGRAMS: [&str; 3] = ["BoiiiServerMaker.exe", "BoiiiServerMakerClassic.exe", "bsm.exe"];
@@ -43,6 +46,9 @@ const WATCHED: Duration = Duration::from_secs(15);
 
 /// So long the list of maps is good.
 const MAPS_KEPT: Duration = Duration::from_secs(60);
+
+/// Nobody reads more of what happened on a phone.
+const MOST_TOLD: usize = 6;
 
 /// Phones and browsers that are told apart.
 const MOST_GUESTS: usize = 64;
@@ -183,10 +189,56 @@ pub(crate) enum Start {
     Done,
 }
 
+/// What happened lately, the newest last: when, what, and whether it is a
+/// problem.
+#[derive(Default, Clone)]
+pub(crate) struct Told(Arc<Mutex<VecDeque<(u64, String, bool)>>>);
+
+impl Told {
+    fn all(&self) -> MutexGuard<'_, VecDeque<(u64, String, bool)>> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Keeps a line of the log if it says what the server's keeper did, or
+    /// what went wrong. Whoever did something with the phone knows that.
+    pub fn hear(&self, line: &str) {
+        let problem = needs_the_host(line);
+        let did = || line.strip_prefix("--- ")?.strip_suffix(" ---").filter(|did| !did.starts_with(BY_PHONE));
+        let Some(text) = problem.or_else(did).map(first_line) else { return };
+        let mut all = self.all();
+        // A router that does not answer says so again and again.
+        all.retain(|(_, known, _)| known != text);
+        all.push_back((autopilot::now(), text.to_string(), problem.is_some()));
+        if all.len() > MOST_TOLD {
+            all.pop_front();
+        }
+    }
+
+    fn list(&self) -> Vec<Value> {
+        let line = |(when, text, bad): &(u64, String, bool)| {
+            // Behind "ERROR: " most go on in small letters.
+            let mut letters = text.chars();
+            let first = letters.next().map(|letter| letter.to_uppercase().to_string()).unwrap_or_default();
+            let text = first + letters.as_str();
+            json!({ "when": autopilot::moment(*when), "text": text, "bad": bad })
+        };
+        self.all().iter().rev().map(line).collect()
+    }
+}
+
+const BY_PHONE: &str = "From the phone";
+
+/// The others name files on the PC, or are the server's last output.
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default().trim_end()
+}
+
 /// What the one who looks after the server sees.
 #[derive(Default)]
 struct View {
     state: String,
+    /// Why nobody can join.
+    trouble: Option<String>,
     map: String,
     port: u16,
     /// It was public the last time.
@@ -219,6 +271,7 @@ struct Desk {
     key: String,
     number: Mutex<String>,
     papers: Mutex<Papers>,
+    told: Told,
 }
 
 type Done = std::result::Result<Value, String>;
@@ -237,6 +290,9 @@ impl Desk {
         let path = request.path.split('?').next().unwrap_or_default();
         match (request.method.as_str(), path) {
             ("GET", "/") => page(),
+            ("GET", "/icon.png") => {
+                Reply { status: 200, kind: "image/png", headers: String::new(), body: ICON.to_vec() }
+            }
             ("POST", "/ask") => self.ask(request),
             _ => Reply::error(404, "There is nothing here."),
         }
@@ -341,6 +397,8 @@ impl Desk {
             "players": players,
             "room": env.settings.max_players,
             "unknown": papers.view.unknown,
+            "trouble": papers.view.trouble,
+            "told": self.told.list(),
             "again": !running && papers.view.was_public,
             "public": open.is_some() || env.settings.tunnel_address().is_some(),
             "invite": running.then(|| invite(&env.settings, open.as_ref(), papers.view.port)),
@@ -372,7 +430,7 @@ impl Desk {
         let what = if ban { "banned" } else { "removed from the game" };
         let mut papers = self.papers();
         papers.view.players.retain(|p| *p != player);
-        papers.notes.push(format!("From the phone: {} was {what}.", player.name));
+        papers.notes.push(format!("{BY_PHONE}: {} was {what}.", player.name));
         Ok(())
     }
 
@@ -387,7 +445,7 @@ impl Desk {
             return Err(format!("The PC is not ready yet: {job}..."));
         }
         papers.job = Some(title);
-        papers.notes.push(format!("--- From the phone: {title} ---"));
+        papers.notes.push(format!("--- {BY_PHONE}: {title} ---"));
         drop(papers);
         let desk = self.clone();
         std::thread::spawn(move || {
@@ -401,7 +459,7 @@ impl Desk {
                 }
                 Err(e) => {
                     papers.notes.push(format!("ERROR: {e}"));
-                    (e.to_string(), true)
+                    (first_line(&e.to_string()).to_string(), true)
                 }
             };
             papers.news = (papers.news.0 + 1, text, bad);
@@ -416,9 +474,14 @@ fn page() -> Reply {
     let Ok(once) = rcon::new_password() else { return Reply::error(500, "Try again.") };
     let headers = format!(
         "Content-Security-Policy: default-src 'none'; script-src 'nonce-{once}'; style-src 'nonce-{once}'; \
-         connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
+         connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
     );
-    Reply { status: 200, kind: "text/html", headers, body: PAGE.replace("{once}", &once).into_bytes() }
+    Reply {
+        status: 200,
+        kind: "text/html; charset=utf-8",
+        headers,
+        body: PAGE.replace("{once}", &once).into_bytes(),
+    }
 }
 
 /// The command that friends join with.
@@ -447,6 +510,8 @@ pub enum Reach {
 pub(crate) struct Phone {
     open: Option<(Page, Arc<Desk>)>,
     reach: Reach,
+    /// Kept while the page is closed, too.
+    pub told: Told,
 }
 
 impl Phone {
@@ -481,10 +546,25 @@ impl Phone {
         }
         let Some((_, desk)) = &self.open else { return false };
         let mut papers = desk.papers();
-        for note in std::mem::take(&mut papers.notes) {
-            log(&note);
-        }
+        let notes = std::mem::take(&mut papers.notes);
+        let watched = papers.asked.is_some_and(|asked| asked.elapsed() < WATCHED);
+        drop(papers);
+        notes.iter().for_each(|note| log(note));
+        self.see(env, status, was_public);
+        watched
+    }
+
+    /// Puts down for the page how the server is.
+    fn see(&self, env: &Env, status: &Status, was_public: bool) {
+        let Some((_, desk)) = &self.open else { return };
+        let mut papers = desk.papers();
+        papers.view.trouble = match &status.stopped_by {
+            Some(culprit) => Some(culprit.explain()),
+            None => status.closed(false).or_else(|| status.trouble(Duration::ZERO)),
+        };
         papers.view.state = match status.state {
+            // It answers, but there is no map any more.
+            State::Running | State::Starting if status.stopped_by.is_some() => "broken",
             State::Running => "running",
             State::Starting => "starting",
             State::Stopped => "stopped",
@@ -496,7 +576,6 @@ impl Phone {
         if status.state != State::Running {
             (papers.view.players, papers.view.unknown) = (Vec::new(), None);
         }
-        papers.asked.is_some_and(|asked| asked.elapsed() < WATCHED)
     }
 
     fn keep_open(&mut self, env: &Env) -> std::result::Result<(), String> {
@@ -506,7 +585,7 @@ impl Phone {
             return Ok(());
         }
         self.open = None;
-        self.open = Some(open_at(address, env.data_dir.clone(), key)?);
+        self.open = Some(open_at(address, env.data_dir.clone(), key, self.told.clone())?);
         Ok(())
     }
 
@@ -533,9 +612,10 @@ fn open_at(
     address: SocketAddrV4,
     data_dir: PathBuf,
     key: String,
+    told: Told,
 ) -> std::result::Result<(Page, Arc<Desk>), String> {
     let number = Mutex::new(rcon::new_password().map_err(|e| e.to_string())?);
-    let desk = Arc::new(Desk { data_dir, key, number, papers: Mutex::default() });
+    let desk = Arc::new(Desk { data_dir, key, number, papers: Mutex::default(), told });
     let asked = desk.clone();
     let page = Page::open(address, Arc::new(move |request: &Request| asked.answer(request)));
     Ok((

@@ -37,7 +37,7 @@ pub struct Reply {
 impl Reply {
     pub fn json(status: u16, value: &serde_json::Value) -> Reply {
         let body = value.to_string().into_bytes();
-        Reply { status, kind: "application/json", headers: String::new(), body }
+        Reply { status, kind: "application/json; charset=utf-8", headers: String::new(), body }
     }
 
     pub fn error(status: u16, text: &str) -> Reply {
@@ -46,7 +46,7 @@ impl Reply {
 
     fn bytes(&self) -> Vec<u8> {
         let mut all = format!(
-            "HTTP/1.1 {} -\r\nContent-Type: {}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
+            "HTTP/1.1 {} -\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\
              Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n{}\r\n",
             self.status,
             self.kind,

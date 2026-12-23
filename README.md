@@ -106,7 +106,7 @@ A Workshop mod is different: the game loads one at a time, and two cannot be mer
 
 ### Your phone
 
-While you play, the PC shows the game. Switch on **A page for your phone** on the **Automation** page (or run `bsm phone on`) and scan the code with the phone's camera. The page shows who is playing, sends a message into the game, removes or bans a player, changes the map, restarts, stops and starts the server, and has the invite to copy.
+While you play, the PC shows the game. Switch on **A page for your phone** on the **Automation** page (or run `bsm phone on`) and scan the code with the phone's camera. The page shows who is playing, sends a message into the game, removes or bans a player, changes the map, restarts, stops and starts the server, and has the invite to copy. It also says why when nobody can join, and what happened lately: a crash, a script that was left out, or something that needs you at the PC. With "Add to Home Screen" in the phone's browser it gets an icon like an app.
 
 - It is off until you switch it on, and works in your home network only: no port is opened on the router. Windows asks once, because its firewall has to let devices from your own network reach the page (TCP port 27080). The rule is called "Boiii Server Maker: page for the phone" and stays when you switch the page off; nothing answers there then.
 - Whoever has the link and is in your home network can do what you can do on the page. **New link** (or `bsm phone new`) makes the old one worthless.
