@@ -21,6 +21,19 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+// In `bsm start | findstr /m RUNNING` nobody reads on after the first match.
+// Rust's own macros end the program then, in the middle of its work: with no
+// server, or with a port of the router left open.
+macro_rules! print {
+    ($($text:tt)*) => {{ let _ = write!(std::io::stdout(), $($text)*); }};
+}
+macro_rules! println {
+    ($($text:tt)*) => {{ let _ = writeln!(std::io::stdout(), $($text)*); }};
+}
+macro_rules! eprintln {
+    ($($text:tt)*) => {{ let _ = writeln!(std::io::stderr(), $($text)*); }};
+}
+
 const HELP: &str = "\
 Boiii Server Maker - command line
 
@@ -1415,19 +1428,6 @@ fn show_the_way() {
     }
 }
 
-/// In `bsm status | findstr /m Running` nobody reads on after the first match.
-/// Then there is nothing left to do, and no mistake to write down.
-fn end_when_nobody_reads() {
-    let before = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |error| {
-        let text = error.payload().downcast_ref::<String>();
-        if text.is_some_and(|text| text.starts_with("failed printing to std")) {
-            std::process::exit(1);
-        }
-        before(error);
-    }));
-}
-
 fn main() {
     server::keep_output_if_asked();
     if let Err(e) = servers::choose_from_arguments() {
@@ -1435,7 +1435,6 @@ fn main() {
         std::process::exit(1);
     }
     crash::write_down(paths::data_dir());
-    end_when_nobody_reads();
     if std::env::args_os().len() == 1 && bsm_core::proc::has_own_console() {
         return show_the_way();
     }

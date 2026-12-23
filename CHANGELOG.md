@@ -130,6 +130,7 @@
 
 **Fixed**
 
+- **`bsm start`, `public` and `stop` finish their work in a script, too.** In `bsm start | findstr /m RUNNING`, or with `Select-Object -First 1` in PowerShell, nobody reads on after the first match. `bsm` ended right there: with no server, or with the router's port still open. Now it goes on to the end without a word.
 - **The window could end while a screen reader was on.** After "OK" in a message, the keyboard went back to the button it came from. If that one was gone meanwhile, Windows was told about a button that does not exist, and the window ended and opened again.
 - **After a crash, players with a long name go on from the last round, too.** The game cuts a long name after so many bytes. In Arabic, Russian and other letters that can be in the middle of one, and then this program did not find the saved game: the server began at round 1 again, and the save was missing in the list.
 - **A Workshop map or mod with a title in old letters is found.** When its author's PC did not write the title as Unicode, the map was missing in the list.
