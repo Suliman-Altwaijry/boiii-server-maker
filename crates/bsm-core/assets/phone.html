@@ -195,7 +195,7 @@ function seal(key, message) {
   return hex(sha256(joined(block(0x5c), sha256(joined(block(0x36), message)))));
 }
 
-let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", lag = "null", now = {};
+let key = location.hash.slice(1), number = "", count = 0, last = Promise.resolve(), news = null, shown = "", kept = "", gone = "", lag = "null", now = {};
 const who = hex(crypto.getRandomValues(new Uint8Array(8)));
 
 async function send(wish) {

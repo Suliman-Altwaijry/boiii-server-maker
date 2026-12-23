@@ -407,3 +407,22 @@ fn bans_are_taken_back_and_rules_are_changed() {
     );
     assert!(!seen["invite"].as_str().unwrap().contains("new"));
 }
+
+/// A name that is written nowhere else than where it is used stops the page
+/// halfway, and only a browser says so.
+#[test]
+fn the_page_declares_what_it_changes() {
+    let script = PAGE.split_once("<script nonce=\"{once}\">").unwrap().1.split_once("</script>").unwrap().0;
+    let is_name = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric());
+    let changed: Vec<&str> = script
+        .split(['\n', ';', '{', '}'])
+        .filter_map(|part| part.trim().split_once(" = "))
+        .map(|(name, _)| name)
+        .filter(|name| is_name(name))
+        .collect();
+    assert!(changed.contains(&"shown"), "{changed:?}");
+    for name in changed {
+        let declared = ["let ", "const ", ", "].map(|before| format!("{before}{name}"));
+        assert!(declared.iter().any(|words| script.contains(words)), "{name} is not declared");
+    }
+}
