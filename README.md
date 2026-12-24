@@ -8,7 +8,7 @@
 
 A desktop app for the BOIII client. Pick a map, press **Go public**, and send your friends the invite. The app sets up the server, opens the way in, and starts the server again if it crashes. Up to 8 players, weapon sets and script mods run on the server: friends need only the game, BOIII and the map.
 
-**Version:** 0.51.0 · **Platform:** Windows 10/11 (64-bit) · **License:** [MIT](LICENSE)
+**Version:** 0.52.0 · **Platform:** Windows 10/11 (64-bit) · **License:** [MIT](LICENSE)
 
 [Quick start](#quick-start) · [Going public](#going-public) · [Troubleshooting](#limitations-and-troubleshooting) · [User guide](installer/README.txt) · [Build from source](#build-from-source) · [Contributing](CONTRIBUTING.md)
 
