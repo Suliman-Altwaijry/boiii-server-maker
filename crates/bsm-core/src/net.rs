@@ -6,7 +6,7 @@ use crate::content::Needed;
 use crate::script_errors::without_colours;
 use crate::settings::Settings;
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -32,11 +32,11 @@ pub fn parse_info(response: &str) -> BTreeMap<String, String> {
 
 /// Asks a server for its info. None if nothing valid answers within `timeout`.
 pub fn query(addr: IpAddr, port: u16, timeout: Duration) -> Option<BTreeMap<String, String>> {
-    let bind: SocketAddr = match addr {
-        IpAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
-        IpAddr::V6(_) => (std::net::Ipv6Addr::UNSPECIFIED, 0).into(),
+    let any: IpAddr = match addr {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => std::net::Ipv6Addr::UNSPECIFIED.into(),
     };
-    let sock = UdpSocket::bind(bind).ok()?;
+    let sock = UdpSocket::bind((any, 0)).ok()?;
     sock.set_read_timeout(Some(timeout)).ok()?;
     let challenge =
         format!("bsm{:x}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
@@ -52,18 +52,25 @@ pub fn query(addr: IpAddr, port: u16, timeout: Duration) -> Option<BTreeMap<Stri
     Some(parse_info(&text))
 }
 
-/// True if nothing on this PC is using the UDP port. Windows lets a server
-/// have a port that another program holds on just one address, such as
-/// 127.0.0.1, and then gives that one the packets; so each is tried.
+/// True if nothing on this PC is using the UDP port, on whichever address:
+/// Windows lets a server have a port that another program holds on just one,
+/// such as 127.0.0.1, and then gives that one the packets.
+///
+/// Windows' list tells. Taking the port to see whether that works would make
+/// the firewall ask the user about this program, which nobody has to reach.
+/// It does not ask about 127.0.0.1, and that refuses a port Windows keeps.
 pub fn port_free(port: u16) -> bool {
-    let addresses = [Some(Ipv4Addr::UNSPECIFIED), Some(Ipv4Addr::LOCALHOST), default_local_ip()];
-    addresses.into_iter().flatten().all(|ip| UdpSocket::bind((ip, port)).is_ok())
+    let used = udp_table().is_some_and(|table| table.iter().any(|row| port_of(row) == port));
+    !used && UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+}
+
+fn port_of(row: &MIB_UDPROW_OWNER_PID) -> u16 {
+    u16::from_be(row.dwLocalPort as u16)
 }
 
 /// File name of the program that uses the UDP port, if Windows tells.
 pub fn port_user(port: u16) -> Option<String> {
-    let of_port = |row: &MIB_UDPROW_OWNER_PID| u16::from_be(row.dwLocalPort as u16) == port;
-    let pid = udp_table()?.iter().find(|row| of_port(row))?.dwOwningPid;
+    let pid = udp_table()?.iter().find(|row| port_of(row) == port)?.dwOwningPid;
     Some(crate::proc::info(pid)?.exe.file_name()?.to_string_lossy().to_string())
 }
 
@@ -455,9 +462,45 @@ mod tests {
         assert_eq!(port_user(held_port), Some(this_program.file_name().unwrap().to_string_lossy().into()));
         assert_eq!(port_user(1), None);
         assert_ne!(next_free_port(held_port, &[]), Some(held_port));
-        // Held on this PC's own address only.
-        let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        assert!(!port_free(local.local_addr().unwrap().port()));
+        // Held on one address only, of those that this PC has.
+        for ip in [Some(Ipv4Addr::LOCALHOST), default_local_ip()].into_iter().flatten() {
+            let one = UdpSocket::bind((ip, 0)).unwrap();
+            assert!(!port_free(one.local_addr().unwrap().port()), "{ip}");
+        }
+    }
+
+    /// Whoever takes a certain port on an address that others can reach makes
+    /// Windows' firewall ask the user about this program, and every new test
+    /// build as well. Port 0 (any that is free) and 127.0.0.1 are fine.
+    #[test]
+    fn nothing_makes_the_firewall_ask_about_this_program() {
+        let mut looked_at = 0;
+        let mut folders = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                // The page for the phone is to be reached, and its rule is made with the user's yes.
+                if path.extension().is_none_or(|e| e != "rs") || path.ends_with("phone/web.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let opens = |line: &&str| {
+                    line.contains(concat!("Socket::", "bind("))
+                        || line.contains(concat!("Listener::", "bind("))
+                };
+                for line in text.lines().filter(opens) {
+                    looked_at += 1;
+                    let fine =
+                        [", 0)", ":0\"", "LOCALHOST", "\"127.0.0.1:"].iter().any(|part| line.contains(part));
+                    assert!(fine, "{}: {}", path.display(), line.trim());
+                }
+            }
+        }
+        assert!(looked_at > 15, "{looked_at}");
     }
 
     #[test]
